@@ -282,13 +282,13 @@ function SuiteDetailsTabs({
   return (
     <div
       className={cn(
-        "flex h-(--workspace-topbar-height) shrink-0 items-center px-3 @max-[899px]/suite:pr-14",
+        "@container/suite-details-tabs flex h-(--workspace-topbar-height) shrink-0 items-center px-3 @max-[899px]/suite:pr-14",
         isElectron &&
           "@min-[900px]/suite:[-webkit-app-region:drag] @min-[900px]/suite:wco:pr-(--workspace-native-controls-inset)",
       )}
       data-suite-details-tabs=""
     >
-      <div className="[-webkit-app-region:no-drag]">
+      <div className="flex min-w-0 flex-1 items-center overflow-x-auto overflow-y-hidden py-1 [-webkit-app-region:no-drag]">
         <ToggleGroup
           aria-label={gt`Suite details`}
           variant="segmented"
@@ -358,15 +358,17 @@ function SuiteDetailsTab({
 }) {
   return (
     <SharedTooltipTrigger render={<Toggle value={value} />} label={label} side="bottom">
-      <Icon />
-      <span className="sr-only">{label}</span>
-      {count === 0 ? null : attention ? (
-        <Badge size="sm" variant="warning">
-          {count}
-        </Badge>
-      ) : (
-        <span className="text-xs tabular-nums">{count}</span>
-      )}
+      <Icon className="@max-[520px]/suite-details-tabs:hidden" />
+      <span className="flex items-center gap-1 whitespace-nowrap">
+        {label}
+        {count === 0 ? null : attention ? (
+          <Badge size="sm" variant="warning">
+            <span className="tabular-nums">{count}</span>
+          </Badge>
+        ) : (
+          <span className="text-xs tabular-nums">{count}</span>
+        )}
+      </span>
     </SharedTooltipTrigger>
   );
 }

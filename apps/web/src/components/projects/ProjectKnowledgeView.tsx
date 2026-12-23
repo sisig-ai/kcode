@@ -48,7 +48,6 @@ import {
   useProjectKnowledgeSummary,
 } from "../../state/projectKnowledge";
 import { useAtomCommand } from "../../state/use-atom-command";
-import { ProjectFavicon } from "../ProjectFavicon";
 import { Button } from "../ui/button";
 import { Menu, MenuItem, MenuItemLabel, MenuPopup, MenuTrigger } from "../ui/menu";
 import { Skeleton } from "../ui/skeleton";
@@ -327,7 +326,10 @@ function ProjectKnowledgeContent({
         className="@container/project-knowledge relative gap-3 bg-background"
       >
         <div className="flex min-w-0 flex-1 items-center gap-2">
-          <WorkspaceBreadcrumb ariaLabel={gt`Project knowledge breadcrumb`}>
+          <WorkspaceBreadcrumb
+            ariaLabel={gt`Project knowledge breadcrumb`}
+            className="min-w-0 flex-1"
+          >
             <WorkspaceBreadcrumbItem className="@max-[560px]/project-knowledge:hidden">
               <Link to="/" className="truncate text-muted-foreground hover:text-foreground">
                 <T>Threads</T>
@@ -336,27 +338,25 @@ function ProjectKnowledgeContent({
             <WorkspaceBreadcrumbSeparator className="@max-[560px]/project-knowledge:hidden">
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
-            <WorkspaceBreadcrumbItem>
-              <h1 className="flex min-w-0 items-center gap-1.5">
-                <ProjectFavicon project={project} className="size-3.5" />
-                <WorkspaceBreadcrumbText>{displayName}</WorkspaceBreadcrumbText>
-              </h1>
+            <WorkspaceBreadcrumbItem className="min-w-0 shrink flex-1">
+              <ProjectKnowledgeProjectPicker
+                environmentId={environmentId}
+                projectId={projectId}
+                tab={tab}
+                currentTitle={displayName}
+              />
             </WorkspaceBreadcrumbItem>
-            <WorkspaceBreadcrumbSeparator>
+            <WorkspaceBreadcrumbSeparator className="@max-[380px]/project-knowledge:hidden">
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
             <WorkspaceBreadcrumbItem current>
-              <WorkspaceBreadcrumbText>
-                <T>Knowledge</T>
-              </WorkspaceBreadcrumbText>
+              <h1 className="@max-[380px]/project-knowledge:sr-only min-w-0">
+                <WorkspaceBreadcrumbText>
+                  <T>Knowledge</T>
+                </WorkspaceBreadcrumbText>
+              </h1>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>
-          <ProjectKnowledgeProjectPicker
-            environmentId={environmentId}
-            projectId={projectId}
-            tab={tab}
-            currentTitle={displayName}
-          />
         </div>
         <div className="flex shrink-0 items-center gap-1">
           <ToggleGroup
@@ -373,7 +373,13 @@ function ProjectKnowledgeContent({
               return (
                 <Toggle key={entry.value} value={entry.value}>
                   <Icon aria-hidden className="size-3.5" />
-                  <span>{m(entry.label)}</span>
+                  <span
+                    className={
+                      entry.value === tab ? undefined : "@max-[560px]/project-knowledge:sr-only"
+                    }
+                  >
+                    {m(entry.label)}
+                  </span>
                 </Toggle>
               );
             })}

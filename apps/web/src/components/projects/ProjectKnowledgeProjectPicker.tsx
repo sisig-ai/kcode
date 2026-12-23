@@ -32,6 +32,7 @@ import {
   MenuRadioItemIndicator,
   MenuTrigger,
 } from "../ui/menu";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
 import { toastManager } from "../ui/toast";
 import { LinkedEnvironmentConnectNotice } from "./ProjectKnowledgeLinkedConnect";
@@ -132,15 +133,27 @@ export function ProjectKnowledgeProjectPicker({
     <Menu open={open} onOpenChange={setOpen}>
       <MenuTrigger
         render={
-          <Button variant="outline" size="xs" aria-label={gt`Choose a project and machine`} />
+          <Button
+            variant="outline"
+            size="xs"
+            className="min-w-0 max-w-full shrink"
+            aria-label={gt`Choose a project and machine`}
+          />
         }
       >
         <EnvironmentMachineIcon
           kind={machineKind(environmentId)}
           className="size-3.5 shrink-0 opacity-80"
         />
-        <span className="max-w-56 truncate">{currentTitle}</span>
-        <ChevronDownIcon className="size-3.5 text-muted-foreground" />
+        <SharedTooltipTrigger
+          render={<span className="min-w-0 truncate" />}
+          label={currentTitle}
+          side="bottom"
+          align="start"
+        >
+          {currentTitle}
+        </SharedTooltipTrigger>
+        <ChevronDownIcon className="size-3.5 shrink-0 text-muted-foreground" />
       </MenuTrigger>
       <MenuPopup align="start" width="content">
         {machines.map((machine) => (

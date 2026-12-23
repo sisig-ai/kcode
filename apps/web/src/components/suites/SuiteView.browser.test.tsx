@@ -1640,3 +1640,51 @@ it("imports a snapshot from another connected project without downloading", asyn
   await expect.element(page.getByText(/Repository: github\.com\/example\/web-app/)).toBeVisible();
   expect(click).not.toHaveBeenCalled();
 });
+
+it("keeps the Project Knowledge header from overlapping at phone width", async () => {
+  resetProjectKnowledge();
+  const styles = appendStylesheet();
+  try {
+    const container = document.createElement("div");
+    container.style.width = "390px";
+    container.style.height = "900px";
+    await using screen = await render(
+      <RegistryContext.Provider value={appAtomRegistry}>
+        <ProjectKnowledgeView
+          environmentId={environmentId}
+          projectId={knowledgeProjectId}
+          tab="memory"
+          artifact={null}
+        />
+      </RegistryContext.Provider>,
+      { container },
+    );
+    const header = screen.container.querySelector("header")!;
+    const controls = [
+      screen.getByRole("button", { name: "Choose a project and machine" }).element(),
+      screen.getByRole("button", { name: "Wiki" }).element(),
+      screen.getByRole("button", { name: "Artifacts" }).element(),
+      screen.getByRole("button", { name: "Memory" }).element(),
+      screen.getByRole("button", { name: "Project knowledge actions" }).element(),
+    ];
+    const rects = controls.map((control) => control.getBoundingClientRect());
+    for (const [index, rect] of rects.entries()) {
+      for (const other of rects.slice(index + 1)) {
+        const intersects =
+          rect.left < other.right &&
+          other.left < rect.right &&
+          rect.top < other.bottom &&
+          other.top < rect.bottom;
+        expect(intersects).toBe(false);
+      }
+    }
+    expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
+    const headerRect = header.getBoundingClientRect();
+    for (const rect of rects) {
+      expect(rect.left).toBeGreaterThanOrEqual(headerRect.left - 0.5);
+      expect(rect.right).toBeLessThanOrEqual(headerRect.right + 0.5);
+    }
+  } finally {
+    styles.remove();
+  }
+});
