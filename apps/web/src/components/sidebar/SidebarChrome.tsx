@@ -112,8 +112,6 @@ export const SidebarChromeHeader = memo(function SidebarChromeHeader({
 export function SidebarBrandWidthProbe({
   onWidthChange,
 }: {
-  /** Kept for existing callers; the probe measures both desktop and browser chrome. */
-  isElectron?: boolean;
   onWidthChange: (width: number) => void;
 }) {
   const observeWidth = (probe: HTMLDivElement) => {
