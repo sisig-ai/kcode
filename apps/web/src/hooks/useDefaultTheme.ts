@@ -3,6 +3,7 @@ import {
   sidebarRowLayoutEditedAt,
 } from "@kcode/client-runtime/thread-row-layout";
 
+import { isElectron } from "../env";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentServerConfigsAtom, themeServerSettingsAtom } from "../state/server";
@@ -79,7 +80,7 @@ function adoptDefaultTheme(): void {
   const definition = getThemeDefinition(defaultTheme);
   const storageKey = `${APPLIED_DEFAULT_THEME_STORAGE_PREFIX}${environmentId}`;
   const appliedGeneration = readAppliedGeneration(storageKey);
-  if (appliedGeneration === null && hasSharedThemeSelection()) {
+  if (!isElectron && appliedGeneration === null && hasSharedThemeSelection()) {
     writeAppliedGeneration(storageKey, defaultThemeGeneration(defaultTheme, defaultThemeSetAt));
     return;
   }
@@ -118,7 +119,7 @@ function adoptDefaultAppearance(): boolean {
     appAtomRegistry.get(themeServerSettingsAtom);
   const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
   const appliedGeneration = readAppliedGeneration(storageKey);
-  if (appliedGeneration === null && hasSharedThemeSelection()) {
+  if (!isElectron && appliedGeneration === null && hasSharedThemeSelection()) {
     return writeAppliedGeneration(
       storageKey,
       defaultThemeGeneration(defaultAppearance, defaultAppearanceSetAt),

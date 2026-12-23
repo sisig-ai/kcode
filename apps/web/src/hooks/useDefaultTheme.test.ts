@@ -1,6 +1,13 @@
 import { DEFAULT_SERVER_SETTINGS, type ServerSettings } from "@kcode/contracts";
 import { describe, expect, it, vi } from "vite-plus/test";
 
+const envState = vi.hoisted(() => ({ isElectron: false }));
+vi.mock(import("../env"), () => ({
+  get isElectron() {
+    return envState.isElectron;
+  },
+}));
+
 const server = vi.hoisted(() => ({
   settings: null as unknown as import("effect/reactivity").Atom.Writable<ServerSettings>,
   configs: null as unknown as import("effect/reactivity").Atom.Writable<
@@ -59,6 +66,7 @@ import {
   defaultThemeToApply,
   startDefaultThemeAdoption,
 } from "./useDefaultTheme";
+import { registerSharedViewStateQueries } from "./sharedViewStateBridge";
 import { getThemeSnapshot, refreshTheme } from "./useTheme";
 
 const BASE = {
@@ -123,6 +131,53 @@ describe("adopting both defaults together", () => {
   ])("$name", ({ expected, name: _name, ...defaults }) => {
     expect(adopt({ ...defaults, defaultThemeSetAt: "2026-11-13T10:00:00.000Z" })).toEqual(expected);
   });
+
+  it.each([
+    {
+      name: "records the generation without applying it in a browser",
+      isElectron: false,
+      expectedTheme: "system",
+      expectedApplied: "nightfall@2026-11-13T10:00:00.000Z",
+      shouldWrite: false,
+    },
+    {
+      name: "applies and writes the default in the desktop app",
+      isElectron: true,
+      expectedTheme: "nightfall",
+      expectedApplied: "nightfall@2026-11-13T10:00:00.000Z",
+      shouldWrite: true,
+    },
+  ])(
+    "$name when a shared theme exists",
+    ({ isElectron, expectedTheme, expectedApplied, shouldWrite }) => {
+      stubWindowStorage();
+      envState.isElectron = isElectron;
+      registerSharedViewStateQueries({
+        hasThemeSelection: () => true,
+        shouldWriteAdoptedDefaultTheme: () => shouldWrite,
+      });
+      appAtomRegistry.set(server.settings, {
+        ...DEFAULT_SERVER_SETTINGS,
+        defaultTheme: "nightfall",
+        defaultThemeSetAt: "2026-11-13T10:00:00.000Z",
+      });
+      const stop = startDefaultThemeAdoption();
+      try {
+        expect(getThemeSnapshot().theme).toBe(expectedTheme);
+        expect(window.localStorage.getItem("kcode:default-theme-applied:v2:env-1")).toBe(
+          expectedApplied,
+        );
+      } finally {
+        stop();
+        registerSharedViewStateQueries({
+          hasThemeSelection: () => false,
+          shouldWriteAdoptedDefaultTheme: () => false,
+        });
+        envState.isElectron = false;
+        vi.unstubAllGlobals();
+      }
+    },
+  );
 
   it("applies each newer agent layout once, and never over a later local edit", async () => {
     // Hosted web has no local environment; a paired server's set still applies.

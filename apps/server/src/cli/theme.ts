@@ -5,6 +5,7 @@ import * as NodeCrypto from "node:crypto";
 import * as NodeFS from "node:fs";
 
 import {
+  type DefaultAppearancePreference,
   EnvironmentThemeFile,
   EnvironmentThemeId,
   environmentThemeFileHasColors,
@@ -23,6 +24,7 @@ import { Argument, Command, Flag } from "effect/cli";
 
 import { writeFileStringAtomically } from "@kcode/shared/atomicWrite";
 import * as HostProcess from "@kcode/shared/HostProcess";
+import * as ClientViewState from "../clientViewState.ts";
 import * as ServerConfig from "../config.ts";
 import {
   acquireThemePublishLock,
@@ -31,6 +33,7 @@ import {
   readPublishedThemes,
   readThemeFileGuarded,
 } from "../environmentTheme.ts";
+import { singleAppearanceForTheme, syncSharedThemeSelection } from "../sharedThemeSelection.ts";
 import { expandHomePath, resolveBaseDir } from "../os-jank.ts";
 import { isProcessAlive, readPersistedServerRuntimeState } from "../serverRuntimeState.ts";
 import { baseDirFlag } from "./config.ts";
@@ -204,16 +207,20 @@ export const resolveSettingsPaths = Effect.fn(function* (explicitBaseDir: Option
   // A dev server with an implicit home keeps its state in `dev`; follow it unless a
   // `userdata` server is running too, the same order `kcode pair` checks.
   let derivedPaths = userdataPaths;
-  if (
-    Option.isNone(configuredBaseDir) &&
-    !(yield* hasLiveServer(userdataPaths.serverRuntimeStatePath))
-  ) {
+  let liveServer = yield* hasLiveServer(userdataPaths.serverRuntimeStatePath);
+  if (Option.isNone(configuredBaseDir) && !liveServer) {
     const devPaths = yield* ServerConfig.deriveServerPaths(baseDir, DEV_STATE_PLACEHOLDER_URL);
-    if (yield* hasLiveServer(devPaths.serverRuntimeStatePath)) derivedPaths = devPaths;
+    const devLive = yield* hasLiveServer(devPaths.serverRuntimeStatePath);
+    if (devLive) {
+      derivedPaths = devPaths;
+      liveServer = true;
+    }
   }
   return {
     settingsPath: derivedPaths.settingsPath,
     themesDir: derivedPaths.environmentThemesDir,
+    stateDir: derivedPaths.stateDir,
+    liveServer,
   };
 });
 
@@ -283,6 +290,39 @@ const writeDefaultTheme = Effect.fn(function* (input: {
           ),
         ),
   );
+});
+
+const syncThemeSelectionToSharedState = Effect.fn(function* (input: {
+  readonly stateDir: string;
+  readonly settingsPath: string;
+  readonly themesDir: string;
+  readonly liveServer: boolean;
+}) {
+  if (input.liveServer) return;
+  const { settings } = yield* readSettingsObject(input.settingsPath);
+  const readString = (key: string) => {
+    const value = settings[key];
+    return typeof value === "string" ? value : "";
+  };
+  const defaultTheme = readString("defaultTheme");
+  const appearance = readString("defaultAppearance");
+  const defaultAppearance: DefaultAppearancePreference =
+    appearance === "light" || appearance === "dark" || appearance === "system" ? appearance : "";
+  const published = yield* readPublishedThemes(input.themesDir);
+  yield* Effect.gen(function* () {
+    const clientViewState = yield* ClientViewState.ClientViewState;
+    yield* syncSharedThemeSelection(clientViewState, {
+      settings: {
+        defaultTheme,
+        defaultThemeSetAt: readString("defaultThemeSetAt"),
+        defaultAppearance,
+        defaultAppearanceSetAt: readString("defaultAppearanceSetAt"),
+      },
+      changedTheme: true,
+      changedAppearance: false,
+      singleAppearance: singleAppearanceForTheme(defaultTheme, published),
+    });
+  }).pipe(Effect.provide(ClientViewState.layerAtStateDir(input.stateDir)));
 });
 
 const publishThemeFile = Effect.fn(function* (input: {
@@ -543,6 +583,7 @@ const themeSetCommand = Command.make("set", {
       yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId }).pipe(
         Effect.onError(() => revertPublish),
       );
+      yield* syncThemeSelectionToSharedState(paths).pipe(Effect.ignoreCause({ log: true }));
       yield* cleanupPublish;
       yield* Console.log(
         targetIsFile
@@ -559,6 +600,7 @@ const themeClearCommand = Command.make("clear", { baseDir: baseDirFlag }).pipe(
     Effect.gen(function* () {
       const paths = yield* resolveSettingsPaths(flags.baseDir);
       yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId: "" });
+      yield* syncThemeSelectionToSharedState(paths).pipe(Effect.ignoreCause({ log: true }));
       yield* Console.log(`Environment theme cleared in ${paths.settingsPath}.\n`);
     }),
   ),

@@ -41,6 +41,7 @@ export class ClientViewState extends Context.Service<
     readonly set: (
       input: ClientViewStateSetInput,
     ) => Effect.Effect<ClientViewStateSetResult, ClientViewStateError>;
+    readonly getEntries: () => Effect.Effect<ReadonlyMap<ClientViewStateKey, ClientViewStateEntry>>;
     readonly subscribe: () => Effect.Effect<
       Stream.Stream<ClientViewStateEvent>,
       never,
@@ -67,11 +68,9 @@ const loadEntries = Effect.fn("ClientViewState.loadEntries")(function* (statePat
   return entries;
 });
 
-const make = Effect.gen(function* () {
+const makeAtStatePath = Effect.fn("ClientViewState.make")(function* (statePath: string) {
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
-  const config = yield* ServerConfig.ServerConfig;
-  const statePath = path.join(config.stateDir, FILE_NAME);
   const entriesRef = yield* Ref.make(yield* loadEntries(statePath));
   const changes = yield* PubSub.unbounded<ClientViewStateEntry>();
   const lock = yield* Semaphore.make(1);
@@ -139,7 +138,26 @@ const make = Effect.gen(function* () {
     );
   });
 
-  return ClientViewState.of({ set, subscribe });
+  const getEntries = Effect.fn("ClientViewState.getEntries")(function* () {
+    return new Map(yield* Ref.get(entriesRef));
+  });
+
+  return ClientViewState.of({ set, getEntries, subscribe });
+});
+
+const make = Effect.gen(function* () {
+  const path = yield* Path.Path;
+  const config = yield* ServerConfig.ServerConfig;
+  return yield* makeAtStatePath(path.join(config.stateDir, FILE_NAME));
 });
 
 export const layer = Layer.effect(ClientViewState, make);
+
+export const layerAtStateDir = (stateDir: string) =>
+  Layer.effect(
+    ClientViewState,
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      return yield* makeAtStatePath(path.join(stateDir, FILE_NAME));
+    }),
+  );

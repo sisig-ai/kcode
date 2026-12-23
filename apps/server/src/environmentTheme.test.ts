@@ -10,6 +10,7 @@ import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 
+import * as ClientViewState from "./clientViewState.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
@@ -36,6 +37,7 @@ const withEnvironmentThemes = <A, E>(
     A,
     E,
     | EnvironmentTheme.EnvironmentThemeService
+    | ClientViewState.ClientViewState
     | ServerConfig.ServerConfig
     | FileSystem.FileSystem
     | Path.Path
@@ -86,6 +88,7 @@ const withEnvironmentThemes = <A, E>(
     return yield* body.pipe(
       Effect.provide(
         EnvironmentTheme.layer.pipe(
+          Layer.provideMerge(ClientViewState.layer),
           Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
           Layer.provideMerge(layerSettings),
           Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
@@ -224,6 +227,46 @@ describe("environment theme", () => {
       { selected },
     );
   });
+
+  it.effect("syncs new defaults into existing shared theme entries", () =>
+    withEnvironmentThemes(
+      { "shared-light.json": encodeThemeFile(SHARED_THEME) },
+      Effect.gen(function* () {
+        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+        const clientViewState = yield* ClientViewState.ClientViewState;
+        yield* clientViewState.set({ key: "theme", value: "grove" });
+        yield* clientViewState.set({ key: "themeHalves", value: '{"light":"grove"}' });
+        yield* clientViewState.set({ key: "themeAppearanceMode", value: "system" });
+        yield* themes.apply({ themeId: "shared-light" });
+        let entries = yield* clientViewState.getEntries();
+        assert.equal(entries.get("theme")?.value, "shared-light");
+        assert.equal(entries.get("themeHalves")?.value, null);
+        assert.equal(entries.get("themeAppearanceMode")?.value, "light");
+
+        yield* themes.apply({ appearance: "system" });
+        entries = yield* clientViewState.getEntries();
+        assert.equal(entries.get("themeAppearanceMode")?.value, "system");
+
+        yield* themes.apply({ themeId: "kcode" });
+        entries = yield* clientViewState.getEntries();
+        assert.equal(entries.get("theme")?.value, null);
+        assert.equal(entries.get("themeHalves")?.value, null);
+      }),
+    ),
+  );
+
+  it.effect("leaves missing shared theme entries for the first desktop seed", () =>
+    withEnvironmentThemes(
+      {},
+      Effect.gen(function* () {
+        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+        const clientViewState = yield* ClientViewState.ClientViewState;
+        yield* themes.apply({ themeId: "grove" });
+        const entries = yield* clientViewState.getEntries();
+        assert.equal(entries.size, 0);
+      }),
+    ),
+  );
 
   it.effect("switches back to the stock theme after selecting another", () => {
     const selected: Array<{ readonly theme?: string; readonly appearance?: string }> = [];

@@ -21,6 +21,7 @@ import * as BackgroundPolicy from "../background/BackgroundPolicy.ts";
 import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
+import * as ClientViewState from "../clientViewState.ts";
 import * as ServerConfig from "../config.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
@@ -210,7 +211,8 @@ const layerIdentityAndStores = Layer.mergeAll(
   ServerEnvironment.layer,
   AssetSigner.layer,
   DocumentText.layer,
-  EnvironmentThemeService.layer,
+  ClientViewState.layer,
+  EnvironmentThemeService.layer.pipe(Layer.provide(ClientViewState.layer)),
   HomeWidgets.layer,
   HostResources.layer,
   ProjectStore.layer,

@@ -72,6 +72,41 @@ describe("kcode theme", () => {
     }),
   );
 
+  it.effect("updates the shared theme selection when shared theme entries exist", () =>
+    Effect.gen(function* () {
+      const baseDir = makeBaseDir();
+      writeSettings(baseDir, {});
+      const stateDir = NodePath.join(baseDir, "userdata");
+      NodeFS.mkdirSync(stateDir, { recursive: true });
+      const statePath = NodePath.join(stateDir, "client-view-state.json");
+      NodeFS.writeFileSync(
+        statePath,
+        JSON.stringify({
+          theme: { value: "grove", rev: 1 },
+          themeHalves: { value: '{"light":"grove"}', rev: 2 },
+          projectOrder: { value: '["a"]', rev: 3 },
+        }),
+      );
+
+      yield* runCli(["theme", "set", "ocean", "--base-dir", baseDir]);
+
+      const entries = JSON.parse(NodeFS.readFileSync(statePath, "utf8")) as Record<
+        string,
+        { readonly value: string | null }
+      >;
+      assert.equal(entries.theme?.value, "ocean");
+      assert.equal(entries.themeHalves?.value, null);
+      assert.equal(entries.projectOrder?.value, '["a"]');
+
+      yield* runCli(["theme", "clear", "--base-dir", baseDir]);
+      const cleared = JSON.parse(NodeFS.readFileSync(statePath, "utf8")) as Record<
+        string,
+        { readonly value: string | null }
+      >;
+      assert.equal(cleared.theme?.value, null);
+    }),
+  );
+
   it.effect("publishes a .json theme file under its filename and sets it", () =>
     Effect.gen(function* () {
       const baseDir = makeBaseDir();

@@ -6,6 +6,7 @@ import * as NodePath from "node:path";
 import {
   type DefaultAppearancePreference,
   EnvironmentTheme,
+  type ServerSettings as ServerSettingsValue,
   type ServerSettingsError,
   EnvironmentThemeFile,
   EnvironmentThemeId,
@@ -39,8 +40,10 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { lock } from "proper-lockfile";
 
+import * as ClientViewState from "./clientViewState.ts";
 import * as ServerConfig from "./config.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { singleAppearanceForTheme, syncSharedThemeSelection } from "./sharedThemeSelection.ts";
 import { watchDirectoryPath } from "./watchDirectoryReplacements.ts";
 
 const decodeEnvironmentThemeFileJsonExit = Schema.decodeUnknownExit(
@@ -349,6 +352,7 @@ const make = Effect.gen(function* () {
   const { environmentThemesDir } = yield* ServerConfig.ServerConfig;
   const fs = yield* FileSystem.FileSystem;
   const settings = yield* ServerSettings.ServerSettingsService;
+  const clientViewState = yield* ClientViewState.ClientViewState;
   // Sequence numbers let subscribers drop queued events older than their initial snapshot.
   const changes = yield* PubSub.sliding<PublishedThemes>(1);
   const published = yield* Ref.make<PublishedThemes>({ seq: 0, themes: [] });
@@ -507,7 +511,7 @@ const make = Effect.gen(function* () {
     const defaultTheme = themeId === MOBILE_DEFAULT_THEME_ID ? "" : themeId;
     const select = Effect.gen(function* () {
       const setAt = DateTime.formatIso(yield* DateTime.now);
-      yield* settings
+      return yield* settings
         .updateSettings({
           ...(defaultTheme === undefined ? {} : { defaultTheme, defaultThemeSetAt: setAt }),
           ...(appearance === undefined
@@ -522,13 +526,28 @@ const make = Effect.gen(function* () {
         })
         .pipe(Effect.mapError((cause) => new EnvironmentThemeNotSelectedError({ themeId, cause })));
     });
+    const syncSharedTheme = (
+      updated: ServerSettingsValue,
+      singleAppearance: ReturnType<typeof singleAppearanceForTheme>,
+    ) =>
+      syncSharedThemeSelection(clientViewState, {
+        settings: updated,
+        changedTheme: themeId !== undefined,
+        changedAppearance: appearance !== undefined,
+        singleAppearance,
+      }).pipe(Effect.ignoreCause({ log: true }));
     // One at a time, so a selection never sees a file that a failed publish then takes back.
     // If the theme cannot be selected, the file it replaced comes back.
     yield* publishSemaphore.withPermits(1)(
       Effect.gen(function* () {
-        if (themeId === undefined) return yield* select;
+        if (themeId === undefined) {
+          const updated = yield* select;
+          yield* syncSharedTheme(updated, null);
+          return;
+        }
+        const themes = (yield* refresh).themes;
         if (theme === undefined) {
-          const known = [...MOBILE_THEME_IDS, ...(yield* refresh).themes.map(({ id }) => id)];
+          const known = [...MOBILE_THEME_IDS, ...themes.map(({ id }) => id)];
           if (!known.includes(themeId)) {
             return yield* new EnvironmentThemeRefusedError({
               themeId,
@@ -536,10 +555,16 @@ const make = Effect.gen(function* () {
               known,
             });
           }
-          return yield* select;
+          const updated = yield* select;
+          yield* syncSharedTheme(updated, singleAppearanceForTheme(defaultTheme ?? "", themes));
+          return;
         }
         const revert = yield* publish(themeId, theme);
-        yield* select.pipe(Effect.tapError(() => revert));
+        const updated = yield* select.pipe(Effect.tapError(() => revert));
+        yield* syncSharedTheme(
+          updated,
+          singleAppearanceForTheme(defaultTheme ?? "", (yield* refresh).themes),
+        );
       }).pipe(Effect.scoped),
     );
   });

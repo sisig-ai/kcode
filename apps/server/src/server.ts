@@ -157,6 +157,7 @@ import * as ServerOwnership from "./serverOwnership.ts";
 import * as AgentAwarenessRelay from "./relay/AgentAwarenessRelay.ts";
 import { hasCloudPublicConfig } from "./cloud/publicConfig.ts";
 import * as ServerSettings from "./serverSettings.ts";
+import { singleAppearanceForTheme, syncSharedThemeSelection } from "./sharedThemeSelection.ts";
 import * as ManagedLimits from "./policy/managedLimits.ts";
 import * as ManagedPolicy from "./policy/ManagedPolicy.ts";
 import * as ProjectEnrichmentService from "./project/ProjectEnrichmentService.ts";
@@ -890,6 +891,38 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
       );
     }),
   ),
+  Layer.effectDiscard(
+    Effect.gen(function* () {
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const clientViewState = yield* ClientViewState.ClientViewState;
+      const environmentTheme = yield* EnvironmentTheme.EnvironmentThemeService;
+      const changes = yield* settings.subscribeChanges;
+      let previous = yield* settings.getSettings.pipe(Effect.orElseSucceed(() => undefined));
+      yield* changes.pipe(
+        Stream.runForEach((current) => {
+          const before = previous;
+          previous = current;
+          if (before === undefined) return Effect.void;
+          const changedTheme = current.defaultThemeSetAt !== before.defaultThemeSetAt;
+          const changedAppearance =
+            current.defaultAppearanceSetAt !== before.defaultAppearanceSetAt;
+          if (!changedTheme && !changedAppearance) return Effect.void;
+          return Effect.gen(function* () {
+            yield* syncSharedThemeSelection(clientViewState, {
+              settings: current,
+              changedTheme,
+              changedAppearance,
+              singleAppearance: singleAppearanceForTheme(
+                current.defaultTheme,
+                yield* environmentTheme.current,
+              ),
+            });
+          }).pipe(Effect.ignoreCause({ log: true }));
+        }),
+        Effect.forkScoped,
+      );
+    }),
+  ),
 ).pipe(
   Layer.provideMerge(layerOrchestrationApplication),
   // One hub, which the feeders above and the workflow store inside the runtime publish to.
@@ -904,7 +937,10 @@ const layerRuntimeCoreDependenciesBase = Layer.mergeAll(
   Layer.provideMerge(SecretResolver.layer),
   // Above the settings it writes when a theme is applied.
   Layer.provideMerge(
-    Layer.mergeAll(EnvironmentTheme.layer, HomeWidgets.layer, ClientViewState.layer),
+    Layer.mergeAll(
+      EnvironmentTheme.layer.pipe(Layer.provideMerge(ClientViewState.layer)),
+      HomeWidgets.layer,
+    ),
   ),
   Layer.provideMerge(layerServerSettings),
   Layer.provideMerge(layerSourceControlProviderRegistry),
