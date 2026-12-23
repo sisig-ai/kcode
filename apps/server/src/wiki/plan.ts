@@ -377,6 +377,10 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   let appliedCount = 0;
   let staleCount = 0;
   const used = new Map<string, string>();
+  const rejected = new Set<string>();
+  const reject = (labels: ReadonlyArray<string>) => {
+    for (const label of labels) rejected.add(label);
+  };
   const superseded: Array<{ claimId: string }> = [];
   const earlier: Array<{ claimId: string }> = [];
 
@@ -398,6 +402,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   for (const { edit, text, labels } of staged) {
     if (edit.op === "replace_section" && omittedSections.has(edit.path)) {
       staleCount += 1;
+      reject(labels);
       findings.push({
         kind: "stale",
         slug,
@@ -408,6 +413,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
     if (edit.op !== "replace_section") {
       const result = applyEdit(body, { op: edit.op, path: edit.path, text });
       if (!result.ok) {
+        reject(labels);
         findings.push(gapFinding(edit.path, result.reason));
         continue;
       }
@@ -430,6 +436,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
       if (isRefusal(verdict)) {
         const removedQuote = removed[0]!.quote;
         const addedQuote = addedClaims[0]?.quote ?? "";
+        reject(labels);
         findings.push({
           kind: "owner_conflict",
           slug,
@@ -457,12 +464,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
           path: edit.path,
           text: conflictText,
         });
-        if (result.ok) {
-          body = result.body;
-          appliedCount += 1;
-        } else {
-          findings.push(gapFinding(edit.path, result.reason));
-        }
+        if (!result.ok) findings.push(gapFinding(edit.path, result.reason));
         for (const claim of removed) {
           findings.push({
             kind: "contradiction",
@@ -470,12 +472,19 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
             detail: `"${claim.quote}" and "${added.quote}" disagree; kept both`,
           });
         }
+        if (!result.ok) {
+          reject(labels);
+          continue;
+        }
+        body = result.body;
+        appliedCount += 1;
         markUsed(labels);
         continue;
       }
 
       const result = applyEdit(body, { op: "replace_section", path: edit.path, text });
       if (!result.ok) {
+        reject(labels);
         findings.push(gapFinding(edit.path, result.reason));
         continue;
       }
@@ -487,6 +496,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
         );
         const withEarlier = appendEarlier(candidate, moved);
         if (withEarlier === null) {
+          reject(labels);
           findings.push(gapFinding(edit.path, "missing_path"));
           continue;
         }
@@ -497,6 +507,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
         sectionOwnContent(candidate, edit.path).length < oldOwn.length * 0.7
       ) {
         staleCount += 1;
+        reject(labels);
         findings.push({
           kind: "stale",
           slug,
@@ -517,6 +528,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
 
     const result = applyEdit(body, { op: "replace_section", path: edit.path, text });
     if (!result.ok) {
+      reject(labels);
       findings.push(gapFinding(edit.path, result.reason));
       continue;
     }
@@ -542,12 +554,12 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   for (const entry of plan.unused) {
     const claim = pendingByLabel.get(entry.claim);
     if (!claim) continue;
-    if (used.has(claim.claimId) || listed.has(claim.claimId)) continue;
+    if (used.has(claim.claimId) || listed.has(claim.claimId) || rejected.has(entry.claim)) continue;
     listed.add(claim.claimId);
     unused.push({ claimId: claim.claimId, reason: entry.reason });
   }
   for (const claim of pending) {
-    if (used.has(claim.claimId) || listed.has(claim.claimId)) continue;
+    if (used.has(claim.claimId) || listed.has(claim.claimId) || rejected.has(claim.label)) continue;
     unused.push({ claimId: claim.claimId, reason: "not_used" });
   }
 

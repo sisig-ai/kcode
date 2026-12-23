@@ -180,7 +180,7 @@ it("refuses to remove an owner claim and keeps the old text", () => {
   assert.isDefined(conflict);
   assert.include(conflict!.detail, "Fridays");
   assert.include(conflict!.detail, "Tuesdays");
-  assert.deepEqual(result.unused, [{ claimId: "claim-c1", reason: "off_topic" }]);
+  assert.deepEqual(result.unused, []);
 });
 
 it("keeps both sides in a conflict block when two member sources disagree", () => {
@@ -911,6 +911,54 @@ it("refuses a replace_section for a section omitted from the prompt", () => {
   assert.isTrue(
     result.findings.some(
       (finding) => finding.kind === "stale" && finding.detail.includes("omitted"),
+    ),
+  );
+});
+
+it("keeps claims from rejected edits pending during a mixed plan", () => {
+  const result = verifyPagePlan({
+    body: "## Overview\n\nExisting fact. [^s1]\n\n## Big\n\nHuge text.",
+    plan: pagePlan({
+      edits: [
+        { op: "append_to_section", path: "Overview", text: "Accepted fact. [^c1]" },
+        { op: "replace_section", path: "Big", text: "Refused replacement. [^c2]" },
+        { op: "append_to_section", path: "Missing", text: "Failed append. [^c3]" },
+      ],
+      unused: [
+        { claim: "c2", reason: "off_topic" },
+        { claim: "c3", reason: "not_durable" },
+        { claim: "c4", reason: "off_topic" },
+      ],
+    }),
+    pending: [
+      pendingClaim("c1"),
+      pendingClaim("c2"),
+      pendingClaim("c3"),
+      pendingClaim("c4"),
+      pendingClaim("c5"),
+    ],
+    applied: [],
+    nextMarkerNumber: 2,
+    omittedSections: ["Big"],
+  });
+  assert.isTrue(result.ok);
+  if (!result.ok) return;
+  assert.include(result.body, "Accepted fact. [^s2]");
+  assert.notInclude(result.body, "Refused replacement.");
+  assert.notInclude(result.body, "Failed append.");
+  assert.deepEqual(result.used, [{ claimId: "claim-c1", marker: "s2" }]);
+  assert.deepEqual(result.unused, [
+    { claimId: "claim-c4", reason: "off_topic" },
+    { claimId: "claim-c5", reason: "not_used" },
+  ]);
+  assert.isTrue(
+    result.findings.some(
+      (finding) => finding.kind === "stale" && finding.detail.includes("omitted"),
+    ),
+  );
+  assert.isTrue(
+    result.findings.some(
+      (finding) => finding.kind === "gap" && finding.detail === "missing section Missing",
     ),
   );
 });
