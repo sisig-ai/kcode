@@ -10,6 +10,7 @@ import {
   reportBody,
   reportUnit,
   splitArtifactUnits,
+  splitLargeUnit,
 } from "./units.ts";
 
 const meta: UnitMeta = {
@@ -128,4 +129,75 @@ it("recognizes only finished reports", () => {
   assert.isFalse(isFinishedReport("no header at all"));
   assert.equal(reportBody(finished), "Shipped it.");
   assert.equal(reportBody(blocked), "blocked.\n\nWaiting.");
+});
+
+const hasLoneSurrogate = (text: string): boolean => {
+  for (let index = 0; index < text.length; index += 1) {
+    const code = text.charCodeAt(index);
+    if (code >= 0xd800 && code <= 0xdbff) {
+      const next = text.charCodeAt(index + 1);
+      if (next < 0xdc00 || next > 0xdfff) return true;
+      index += 1;
+    } else if (code >= 0xdc00 && code <= 0xdfff) {
+      return true;
+    }
+  }
+  return false;
+};
+
+const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
+
+it("keeps bounded memory and report units unchanged by identity", () => {
+  const reportMeta: UnitMeta = { ...meta, sourceKind: "report" };
+  const unit = reportUnit(reportMeta, "a".repeat(13_000));
+  const result = splitLargeUnit(unit);
+  assert.lengthOf(result, 1);
+  assert.strictEqual(result[0], unit);
+});
+
+it("splits oversized reports at paragraphs within 16 KiB of UTF-8", () => {
+  const reportMeta: UnitMeta = { ...meta, sourceKind: "report" };
+  const paragraphs = Array.from(
+    { length: 20 },
+    (_, index) => `paragraph-${index} ${"é😀".repeat(200)}`,
+  );
+  const text = paragraphs.join("\n\n");
+  const unit = reportUnit(reportMeta, text);
+  assert.isAbove(utf8Bytes(unit.text), 16 * 1024);
+  const chunks = splitLargeUnit(unit);
+  assert.isAbove(chunks.length, 1);
+  for (const chunk of chunks) {
+    assert.isAtMost(utf8Bytes(chunk.text), 16 * 1024);
+    assert.equal(chunk.hash, hashText(chunk.text));
+    assert.equal(chunk.sourceKind, "report");
+    assert.isFalse(hasLoneSurrogate(chunk.text));
+  }
+  for (const paragraph of paragraphs) {
+    assert.isTrue(chunks.some((chunk) => chunk.text.includes(paragraph)));
+  }
+  assert.equal(chunks.map((chunk) => chunk.text).join("\n\n"), unit.text);
+});
+
+it("hard-splits an oversized single paragraph on code point boundaries", () => {
+  const reportMeta: UnitMeta = { ...meta, sourceKind: "report" };
+  const text = "😀".repeat(5000);
+  const unit = reportUnit(reportMeta, text);
+  const chunks = splitLargeUnit(unit);
+  assert.isAbove(chunks.length, 1);
+  for (const chunk of chunks) {
+    assert.isAtMost(utf8Bytes(chunk.text), 16 * 1024);
+    assert.isFalse(hasLoneSurrogate(chunk.text));
+  }
+  assert.equal(chunks.map((chunk) => chunk.text).join(""), text);
+});
+
+it("does not cut surrogate pairs when splitting an artifact at 6000 characters", () => {
+  const section = `## Emoji\n\n${"😀".repeat(4000)}`;
+  const units = splitArtifactUnits(meta, section);
+  assert.isAbove(units.length, 1);
+  for (const unit of units) {
+    assert.isAtMost(unit.text.length, 6000);
+    assert.isFalse(hasLoneSurrogate(unit.text));
+  }
+  assert.equal(units.map((unit) => unit.text).join(""), section);
 });

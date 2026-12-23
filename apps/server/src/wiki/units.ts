@@ -53,6 +53,33 @@ function splitParagraphs(text: string): string[] {
     .filter((paragraph) => paragraph.trim() !== "");
 }
 
+const LARGE_UNIT_MAX_BYTES = 16 * 1024;
+const textEncoder = new TextEncoder();
+
+function utf8ByteLength(text: string): number {
+  return textEncoder.encode(text).length;
+}
+
+function codePointLengthAt(text: string, index: number): number {
+  const code = text.charCodeAt(index);
+  if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+    const next = text.charCodeAt(index + 1);
+    if (next >= 0xdc00 && next <= 0xdfff) return 2;
+  }
+  return 1;
+}
+
+function safeCharEnd(text: string, start: number, maxChars: number): number {
+  if (start >= text.length) return text.length;
+  const rawEnd = Math.min(text.length, start + Math.max(1, maxChars));
+  if (rawEnd >= text.length) return text.length;
+  let end = rawEnd;
+  const code = text.charCodeAt(end - 1);
+  if (code >= 0xd800 && code <= 0xdbff) end -= 1;
+  if (end > start) return end;
+  return Math.min(text.length, start + codePointLengthAt(text, start));
+}
+
 function chunkText(text: string): string[] {
   if (text.length <= UNIT_MAX_CHARS) return [text];
 
@@ -66,16 +93,21 @@ function chunkText(text: string): string[] {
   };
   for (let paragraph of splitParagraphs(text)) {
     if (paragraph.length > UNIT_MAX_CHARS) {
+      const firstLength = codePointLengthAt(paragraph, 0);
       const room = current === "" ? 0 : UNIT_MAX_CHARS - current.length - 2;
-      if (room > 0) {
-        chunks.push(`${current}\n\n${paragraph.slice(0, room)}`);
+      if (room >= firstLength) {
+        const end = safeCharEnd(paragraph, 0, room);
+        chunks.push(`${current}\n\n${paragraph.slice(0, end)}`);
         current = "";
-        paragraph = paragraph.slice(room);
+        paragraph = paragraph.slice(end);
       } else {
         flush();
       }
-      for (let offset = 0; offset < paragraph.length; offset += UNIT_MAX_CHARS) {
-        chunks.push(paragraph.slice(offset, offset + UNIT_MAX_CHARS));
+      for (let offset = 0; offset < paragraph.length;) {
+        const end = safeCharEnd(paragraph, offset, UNIT_MAX_CHARS);
+        if (end <= offset) break;
+        chunks.push(paragraph.slice(offset, end));
+        offset = end;
       }
       continue;
     }
@@ -90,6 +122,61 @@ function chunkText(text: string): string[] {
   }
   flush();
   return chunks;
+}
+
+function hardSplitByUtf8Bytes(text: string, maxBytes: number): string[] {
+  const chunks: string[] = [];
+  let current = "";
+  let bytes = 0;
+  for (const char of text) {
+    const charBytes = utf8ByteLength(char);
+    if (bytes + charBytes > maxBytes && current !== "") {
+      chunks.push(current);
+      current = "";
+      bytes = 0;
+    }
+    current += char;
+    bytes += charBytes;
+  }
+  if (current !== "") chunks.push(current);
+  return chunks;
+}
+
+export function splitLargeUnit(unit: Unit): Unit[] {
+  if (unit.sourceKind !== "memory" && unit.sourceKind !== "report") return [unit];
+  if (utf8ByteLength(unit.text) <= LARGE_UNIT_MAX_BYTES) return [unit];
+
+  const pieces: string[] = [];
+  let current = "";
+  let currentBytes = 0;
+  const flush = () => {
+    if (current !== "") {
+      pieces.push(current);
+      current = "";
+      currentBytes = 0;
+    }
+  };
+  for (const paragraph of splitParagraphs(unit.text)) {
+    const paragraphBytes = utf8ByteLength(paragraph);
+    if (paragraphBytes > LARGE_UNIT_MAX_BYTES) {
+      flush();
+      pieces.push(...hardSplitByUtf8Bytes(paragraph, LARGE_UNIT_MAX_BYTES));
+      continue;
+    }
+    if (current === "") {
+      current = paragraph;
+      currentBytes = paragraphBytes;
+    } else if (currentBytes + 2 + paragraphBytes <= LARGE_UNIT_MAX_BYTES) {
+      current = `${current}\n\n${paragraph}`;
+      currentBytes += 2 + paragraphBytes;
+    } else {
+      flush();
+      current = paragraph;
+      currentBytes = paragraphBytes;
+    }
+  }
+  flush();
+  return pieces.map((text) => ({ ...unit, text, hash: hashText(text) }));
 }
 
 export function splitArtifactUnits(meta: UnitMeta, content: string): Unit[] {

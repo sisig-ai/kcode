@@ -257,6 +257,7 @@ interface VerifyInput {
   pending: ReadonlyArray<PendingClaim>;
   applied: ReadonlyArray<AppliedClaim>;
   nextMarkerNumber: number;
+  omittedSections?: ReadonlyArray<string>;
 }
 
 function unique<T>(values: ReadonlyArray<T>): T[] {
@@ -297,7 +298,13 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   const slug = plan.newPage?.slug ?? null;
   const pendingByLabel = new Map(pending.map((claim) => [claim.label, claim]));
   const markerByLabel = new Map<string, string>();
-  let nextMarker = input.nextMarkerNumber;
+  const existingMarkers = new Set(markersIn(input.body));
+  const existingMarkerNumber = markersIn(input.body).reduce((highest, marker) => {
+    const match = /^s(\d+)$/.exec(marker);
+    return match === null ? highest : Math.max(highest, Number(match[1]));
+  }, 0);
+  const omittedSections = new Set(input.omittedSections ?? []);
+  let nextMarker = Math.max(input.nextMarkerNumber, existingMarkerNumber + 1);
 
   const markerFor = (label: string): string => {
     const existing = markerByLabel.get(label);
@@ -330,7 +337,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
         continue;
       }
       const ids = markersIn(block.text);
-      if (ids.some((id) => !pendingByLabel.has(id))) {
+      if (ids.some((id) => !pendingByLabel.has(id) && !existingMarkers.has(id))) {
         ranges.push({ start: block.start, end: block.end });
         totalDropped += 1;
         droppedParagraphs.push({ text: block.text, reason: "unknown_marker" });
@@ -344,7 +351,8 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
     }
     let text = stripRanges(edit.text, ranges);
     const labels: string[] = [];
-    text = text.replace(/\[\^([A-Za-z0-9_-]+)\]/g, (_match, id: string) => {
+    text = text.replace(/\[\^([A-Za-z0-9_-]+)\]/g, (match, id: string) => {
+      if (existingMarkers.has(id) && !pendingByLabel.has(id)) return match;
       labels.push(id);
       return `[^${markerFor(id)}]`;
     });
@@ -378,6 +386,15 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   });
 
   for (const { edit, text, labels } of staged) {
+    if (edit.op === "replace_section" && omittedSections.has(edit.path)) {
+      staleCount += 1;
+      findings.push({
+        kind: "stale",
+        slug,
+        detail: `replace_section refused because section ${edit.path} was omitted from the prompt`,
+      });
+      continue;
+    }
     if (edit.op !== "replace_section") {
       const result = applyEdit(body, { op: edit.op, path: edit.path, text });
       if (!result.ok) {
