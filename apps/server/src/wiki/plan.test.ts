@@ -813,3 +813,349 @@ it("routes oversized units into their own extract batch under the prompt budget"
     batches.some((batch) => batch.units.some((unit) => unit.sourceRef === "memory:small")),
   );
 });
+
+it("rejects an edit that copies an existing body marker without a pending claim", () => {
+  const result = verifyPagePlan({
+    body: "## Overview\n\nExisting fact. [^s1]",
+    plan: pagePlan({
+      edits: [
+        {
+          op: "replace_section",
+          path: "Overview",
+          text: "Existing fact. [^s1]\n\nNew fact. [^c1]",
+        },
+      ],
+    }),
+    pending: [pendingClaim("c1")],
+    applied: [appliedClaim("s1")],
+    nextMarkerNumber: 2,
+  });
+  assert.isFalse(result.ok);
+  if (result.ok) return;
+  assert.equal(result.reason, "too_many_dropped");
+});
+
+it("refuses an owner replacement that reuses the owner marker beside a pending marker", () => {
+  const result = verifyPagePlan({
+    body: "## Decisions\n\nDeploy on Fridays. [^s2]\n\n## Open\n\nStill open. [^s3]",
+    plan: pagePlan({
+      edits: [
+        {
+          op: "replace_section",
+          path: "Decisions",
+          text: [
+            "Deploy on Tuesdays. [^s2] [^c1]",
+            "Fact two. [^c2]",
+            "Fact three. [^c3]",
+            "Fact four. [^c4]",
+          ].join("\n\n"),
+        },
+        { op: "append_to_section", path: "Open", text: "More open. [^c5]" },
+      ],
+    }),
+    pending: [
+      pendingClaim("c1", { sourceRef: "report:b", quote: "Deploy on Tuesdays." }),
+      pendingClaim("c2", { sourceRef: "report:c" }),
+      pendingClaim("c3", { sourceRef: "report:d" }),
+      pendingClaim("c4", { sourceRef: "report:e" }),
+      pendingClaim("c5", { sourceRef: "report:f" }),
+    ],
+    applied: [
+      appliedClaim("s2", { sourceOrigin: "owner", quote: "Deploy on Fridays." }),
+      appliedClaim("s3", { quote: "Still open." }),
+    ],
+    nextMarkerNumber: 4,
+  });
+  assert.isTrue(result.ok);
+  if (!result.ok) return;
+  assert.include(result.body, "Deploy on Fridays. [^s2]");
+  assert.notInclude(result.body, "Deploy on Tuesdays.");
+  assert.isFalse(result.used.some((entry) => entry.claimId === "claim-c1"));
+  const conflict = result.findings.find((finding) => finding.kind === "owner_conflict");
+  assert.isDefined(conflict);
+  assert.include(conflict!.detail, "Fridays");
+});
+
+it("does not list a cited claim as unused when a plan names it in both", () => {
+  const result = verifyPagePlan({
+    body: "## Overview\n\nOld text.",
+    plan: pagePlan({
+      edits: [{ op: "append_to_section", path: "Overview", text: "New fact. [^c1]" }],
+      uses: [{ marker: "c1", claim: "c1" }],
+      unused: [{ claim: "c1", reason: "off_topic" }],
+    }),
+    pending: [pendingClaim("c1")],
+    applied: [],
+    nextMarkerNumber: 1,
+  });
+  assert.isTrue(result.ok);
+  if (!result.ok) return;
+  assert.deepEqual(result.used, [{ claimId: "claim-c1", marker: "s1" }]);
+  assert.deepEqual(result.unused, []);
+});
+
+it("refuses a replace_section for a section omitted from the prompt", () => {
+  const result = verifyPagePlan({
+    body: "## Big\n\nHuge text. [^s1]",
+    plan: pagePlan({
+      edits: [{ op: "replace_section", path: "Big", text: "Replacement. [^c1]" }],
+    }),
+    pending: [pendingClaim("c1")],
+    applied: [],
+    nextMarkerNumber: 2,
+    omittedSections: ["Big"],
+  });
+  assert.isFalse(result.ok);
+  if (result.ok) return;
+  assert.equal(result.reason, "stale_replace");
+  assert.isTrue(
+    result.findings.some(
+      (finding) => finding.kind === "stale" && finding.detail.includes("omitted"),
+    ),
+  );
+});
+
+const context: PromptContext = {
+  pages: [],
+  ownerEntries: [],
+  customInstructions: "",
+};
+
+const claimRow = (
+  index: number,
+  overrides: Partial<WikiStore.WikiClaimRow> = {},
+): WikiStore.WikiClaimRow => ({
+  claimId: `claim-${String(index).padStart(2, "0")}`,
+  scopeId: "scope-1",
+  runId: "run-1",
+  sourceKind: "memory",
+  sourceRef: `memory:fact-${index}`,
+  sourceVersion: "v1",
+  sourceOrigin: "member",
+  sourceAt: "2026-01-01T00:00:00.000Z",
+  unit: null,
+  unitHash: `hash-${index}`,
+  quote: `Quote for fact ${index} is long enough.`,
+  text: `Fact number ${index}.`,
+  targetSlug: "overview",
+  targetTitle: null,
+  targetCategory: null,
+  state: "pending",
+  pageId: null,
+  marker: null,
+  dropReason: null,
+  quoteState: "ok",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  ...overrides,
+});
+
+const pageRow = (overrides: Partial<WikiStore.WikiPageRow> = {}): WikiStore.WikiPageRow => ({
+  pageId: "page-1",
+  scopeId: "scope-1",
+  slug: "overview",
+  title: "Overview",
+  category: "overview",
+  summary: "Summary.",
+  body: "## Overview\n\nExisting fact. [^s1]",
+  revision: 3,
+  state: "active",
+  compiledThrough: "",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  updatedBy: "run-0",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  ...overrides,
+});
+
+const planReply = (edits: ReadonlyArray<{ op: string; path: string; text: string }>): string =>
+  JSON.stringify({
+    baseRevision: 3,
+    summary: "Updated.",
+    edits,
+    uses: [],
+    unused: [],
+  });
+
+it.effect("weaves a same-page slice fold into one plan with unique markers", () =>
+  Effect.gen(function* () {
+    const claims = Array.from({ length: 13 }, (_, index) => claimRow(index + 1));
+    const prompts: string[] = [];
+    const replies = [
+      planReply([{ op: "append_to_section", path: "Overview", text: "Slice one. [^c1]" }]),
+      planReply([{ op: "append_to_section", path: "Overview", text: "Slice two. [^c1]" }]),
+    ];
+    const record = yield* weavePage({
+      slug: "overview",
+      claims,
+      existing: pageRow(),
+      applied: [claimRow(90, { marker: "s1", state: "applied", pageId: "page-1" })],
+      context,
+      ask: (prompt) => {
+        prompts.push(prompt);
+        return Effect.succeed(replies.shift() ?? null);
+      },
+    });
+    assert.lengthOf(prompts, 2);
+    assert.include(prompts[0]!, "Fact number 1.");
+    assert.notInclude(prompts[0]!, "Fact number 13.");
+    assert.include(prompts[1]!, "Fact number 13.");
+    assert.notInclude(prompts[1]!, "Fact number 1.");
+    assert.equal(record.outcome, "pending");
+    assert.deepEqual(
+      record.used.map((used) => used.marker),
+      ["s2", "s3"],
+    );
+    assert.include(record.afterBody, "Existing fact. [^s1]");
+    assert.include(record.afterBody, "Slice one. [^s2]");
+    assert.include(record.afterBody, "Slice two. [^s3]");
+    assert.isAtMost(new TextEncoder().encode(prompts[0]!).length, MAX_PROMPT_BYTES - 512);
+  }),
+);
+
+it.effect("leaves unseen claims pending when the daily budget runs out mid-slug", () =>
+  Effect.gen(function* () {
+    const claims = Array.from({ length: 13 }, (_, index) => claimRow(index + 1));
+    let calls = 0;
+    const record = yield* weavePage({
+      slug: "overview",
+      claims,
+      existing: pageRow(),
+      applied: [],
+      context,
+      ask: () => {
+        calls += 1;
+        if (calls === 1) {
+          return Effect.succeed(
+            planReply([{ op: "append_to_section", path: "Overview", text: "Prefix fact. [^c1]" }]),
+          );
+        }
+        return Effect.succeed(null);
+      },
+    });
+    assert.equal(calls, 2);
+    assert.equal(record.outcome, "pending");
+    assert.include(record.afterBody, "Prefix fact. [^s2]");
+    assert.deepEqual(
+      record.used.map((used) => used.claimId),
+      ["claim-01"],
+    );
+    assert.isFalse(record.unused.some((entry) => entry.claimId === "claim-13"));
+  }),
+);
+
+it.effect("retries an unparseable weave reply once with the original prompt and problem", () =>
+  Effect.gen(function* () {
+    const calls: Array<{ prompt: string; repair: string | undefined }> = [];
+    const record = yield* weavePage({
+      slug: "overview",
+      claims: [claimRow(1)],
+      existing: pageRow(),
+      applied: [],
+      context,
+      ask: (prompt, repair) => {
+        calls.push({ prompt, repair });
+        if (calls.length === 1) return Effect.succeed("not json");
+        return Effect.succeed(
+          planReply([{ op: "append_to_section", path: "Overview", text: "Retried fact. [^c1]" }]),
+        );
+      },
+    });
+    assert.lengthOf(calls, 2);
+    assert.isUndefined(calls[0]!.repair);
+    assert.equal(calls[1]!.prompt, calls[0]!.prompt);
+    assert.include(calls[1]!.repair ?? "", "no JSON object found");
+    assert.equal(record.outcome, "pending");
+    assert.include(record.afterBody, "Retried fact. [^s2]");
+  }),
+);
+
+it.effect("keeps owner claims protected across same-page slices", () =>
+  Effect.gen(function* () {
+    const claims = Array.from({ length: 13 }, (_, index) => claimRow(index + 1));
+    const owner = claimRow(99, {
+      sourceOrigin: "owner",
+      sourceRef: "memory:owner",
+      sourceAt: "2026-01-01T00:00:00.000Z",
+      quote: "Owner says Fridays.",
+      text: "Owner says Fridays.",
+      marker: "s1",
+      state: "applied",
+      pageId: "page-1",
+    });
+    const replies = [
+      planReply([{ op: "append_to_section", path: "Overview", text: "Prefix fact. [^c1]" }]),
+      planReply([{ op: "replace_section", path: "Overview", text: "Member says Tuesdays. [^c1]" }]),
+    ];
+    const record = yield* weavePage({
+      slug: "overview",
+      claims,
+      existing: pageRow({
+        body: "## Overview\n\nOwner says Fridays. [^s1]",
+      }),
+      applied: [owner],
+      context,
+      ask: () => Effect.succeed(replies.shift() ?? null),
+    });
+    assert.equal(record.outcome, "pending");
+    assert.include(record.afterBody, "Owner says Fridays. [^s1]");
+    assert.include(record.afterBody, "Prefix fact. [^s2]");
+    assert.notInclude(record.afterBody, "Member says Tuesdays.");
+    assert.isTrue(record.findings.some((finding) => finding.kind === "owner_conflict"));
+  }),
+);
+
+it.effect("rejects a replace_section for a page section omitted from the prompt", () =>
+  Effect.gen(function* () {
+    const existing = pageRow({
+      body: `## Big\n\n${"y".repeat(30_000)}\n\n## Small\n\nSmall body.`,
+    });
+    const record = yield* weavePage({
+      slug: "overview",
+      claims: [claimRow(1)],
+      existing,
+      applied: [],
+      context,
+      ask: () =>
+        Effect.succeed(
+          planReply([{ op: "replace_section", path: "Big", text: "Replacement. [^c1]" }]),
+        ),
+    });
+    assert.equal(record.outcome, "skipped");
+    assert.deepEqual(record.problems, ["stale_replace"]);
+    assert.equal(record.afterBody, existing.body);
+    assert.isTrue(record.findings.some((finding) => finding.detail.includes("omitted")));
+  }),
+);
+
+it("routes oversized units into their own extract batch under the prompt budget", () => {
+  const unitMeta = {
+    sourceKind: "memory" as const,
+    sourceRef: "memory:big",
+    sourceVersion: "v1",
+    sourceOrigin: "member" as const,
+    sourceAt: "2026-01-01T00:00:00.000Z",
+  };
+  const big: Unit = {
+    ...unitMeta,
+    path: null,
+    text: "big: " + "😀".repeat(6000),
+    hash: "hash-big",
+  };
+  const small: Unit = {
+    ...unitMeta,
+    sourceRef: "memory:small",
+    path: null,
+    text: "small: " + "a".repeat(2000),
+    hash: "hash-small",
+  };
+  const batches = extractBatches([big, small], 8000, context);
+  assert.isAbove(batches.length, 1);
+  for (const batch of batches) {
+    assert.isAtMost(new TextEncoder().encode(batch.prompt).length, MAX_PROMPT_BYTES - 512);
+    for (const unit of batch.units) {
+      assert.isAtMost(new TextEncoder().encode(unit.text).length, 16 * 1024);
+    }
+  }
+  assert.isTrue(
+    batches.some((batch) => batch.units.some((unit) => unit.sourceRef === "memory:small")),
+  );
+});

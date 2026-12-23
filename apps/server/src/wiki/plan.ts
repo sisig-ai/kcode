@@ -298,7 +298,6 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   const slug = plan.newPage?.slug ?? null;
   const pendingByLabel = new Map(pending.map((claim) => [claim.label, claim]));
   const markerByLabel = new Map<string, string>();
-  const existingMarkers = new Set(markersIn(input.body));
   const existingMarkerNumber = markersIn(input.body).reduce((highest, marker) => {
     const match = /^s(\d+)$/.exec(marker);
     return match === null ? highest : Math.max(highest, Number(match[1]));
@@ -321,7 +320,8 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   let totalDropped = 0;
 
   for (const edit of plan.edits) {
-    const blocks = parseBlocks(edit.text).filter(isMarkerBlock);
+    const allBlocks = parseBlocks(edit.text);
+    const blocks = allBlocks.filter(isMarkerBlock);
     totalNeeding += blocks.length;
     const ranges: Array<{ start: number; end: number }> = [];
     for (const block of blocks) {
@@ -337,7 +337,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
         continue;
       }
       const ids = markersIn(block.text);
-      if (ids.some((id) => !pendingByLabel.has(id) && !existingMarkers.has(id))) {
+      if (ids.some((id) => !pendingByLabel.has(id))) {
         ranges.push({ start: block.start, end: block.end });
         totalDropped += 1;
         droppedParagraphs.push({ text: block.text, reason: "unknown_marker" });
@@ -349,10 +349,20 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
         droppedParagraphs.push({ text: block.text, reason: "no_marker" });
       }
     }
+    for (const block of allBlocks) {
+      if (isMarkerBlock(block)) continue;
+      const ids = markersIn(block.text);
+      if (ids.length === 0) continue;
+      if (ids.some((id) => !pendingByLabel.has(id))) {
+        ranges.push({ start: block.start, end: block.end });
+        totalNeeding += 1;
+        totalDropped += 1;
+        droppedParagraphs.push({ text: block.text, reason: "unknown_marker" });
+      }
+    }
     let text = stripRanges(edit.text, ranges);
     const labels: string[] = [];
-    text = text.replace(/\[\^([A-Za-z0-9_-]+)\]/g, (match, id: string) => {
-      if (existingMarkers.has(id) && !pendingByLabel.has(id)) return match;
+    text = text.replace(/\[\^([A-Za-z0-9_-]+)\]/g, (_match, id: string) => {
       labels.push(id);
       return `[^${markerFor(id)}]`;
     });
@@ -532,6 +542,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   for (const entry of plan.unused) {
     const claim = pendingByLabel.get(entry.claim);
     if (!claim) continue;
+    if (used.has(claim.claimId) || listed.has(claim.claimId)) continue;
     listed.add(claim.claimId);
     unused.push({ claimId: claim.claimId, reason: entry.reason });
   }
