@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128">
+  <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop stop-color="#4A7BFF"/><stop offset="1" stop-color="#1F4CE0"/></linearGradient></defs>
+  <rect width="128" height="128" fill="url(#fill)"/>
+  <path d="M8 0V128M0 8H128M16 0V128M0 16H128M24 0V128M0 24H128M32 0V128M0 32H128M40 0V128M0 40H128M48 0V128M0 48H128M56 0V128M0 56H128M64 0V128M0 64H128M72 0V128M0 72H128M80 0V128M0 80H128M88 0V128M0 88H128M96 0V128M0 96H128M104 0V128M0 104H128M112 0V128M0 112H128M120 0V128M0 120H128" stroke="#FFFFFF" stroke-opacity="0.12" stroke-width="0.4"/>
+  <path d="M33.625 0V128M56.125 0V128M60.625 0V128M94.375 0V128M0 28H128M0 61.75H128M0 66.25H128M0 100H128" stroke="#FFFFFF" stroke-opacity="0.42" stroke-width="0.4"/>
+</svg>

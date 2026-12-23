@@ -1,0 +1,5 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 54 64">
+  <path id="bar" d="M0 0H20V64H0Z" fill="#EEF4FF"/>
+  <path id="top" d="M24 0H54A30 30 0 0 1 24 30Z" fill="#8DB4FF"/>
+  <path id="base" d="M24 64H54A30 30 0 0 0 24 34Z" fill="#3D6BFF"/>
+</svg>
