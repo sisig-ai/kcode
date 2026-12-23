@@ -20,7 +20,7 @@ export const CLIENT_VIEW_STATE_KEYS = [
 export const ClientViewStateKey = Schema.Literals(CLIENT_VIEW_STATE_KEYS);
 export type ClientViewStateKey = typeof ClientViewStateKey.Type;
 
-export const CLIENT_VIEW_STATE_VALUE_MAX_LENGTH = 262_144;
+const CLIENT_VIEW_STATE_VALUE_MAX_LENGTH = 262_144;
 
 export const ClientViewStateEntry = Schema.Struct({
   key: ClientViewStateKey,

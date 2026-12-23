@@ -91,7 +91,7 @@ export function sharedThemeSelectionWrites(input: {
   return writes;
 }
 
-export function hasSharedThemeSelectionEntries(
+function hasSharedThemeSelectionEntries(
   entries: ReadonlyMap<ClientViewStateKey, ClientViewStateEntry>,
 ): boolean {
   return THEME_SELECTION_KEYS.some((key) => entries.has(key));

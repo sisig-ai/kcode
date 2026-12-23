@@ -208,7 +208,7 @@ const websocketProtocols = (request: HttpServerRequest.HttpServerRequest) =>
     .map((protocol) => protocol.trim())
     .filter((protocol) => protocol.length > 0);
 
-export const make = Effect.gen(function* () {
+const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
   const connectionsService = yield* ClientConnections.ClientConnections;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
