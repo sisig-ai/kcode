@@ -3,9 +3,9 @@ import { T, useGT, useMessages } from "gt-react";
 
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import ChatMarkdown from "../../ChatMarkdown";
-import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { wikiMarkdownToReaderMarkdown } from "../../suites/wiki/wikiMarkdown";
+import { Knowledge } from "../KnowledgeSlots";
 import type { WikiPageState } from "./useWiki";
 import type { WikiSource } from "./wikiSource";
 
@@ -44,6 +44,7 @@ export function WikiReader({
         <ChatMarkdown
           text={wikiMarkdownToReaderMarkdown(index.indexMarkdown, knownSlugs, basePath)}
           cwd={undefined}
+          className="knowledge-prose max-w-[72ch]"
           wikiLinkPrefix={`${basePath}/`}
           onWikiLink={onWikiLink}
         />
@@ -79,28 +80,26 @@ export function WikiReader({
   return (
     <article className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto">
       <WikiHeading title={page.title} />
-      <div className="flex flex-wrap items-center gap-1.5">
-        <Badge size="sm" variant="outline">
-          <span className="capitalize">{page.category}</span>
-        </Badge>
-        <Badge size="sm" variant="secondary">
-          {gt`rev ${{ revision: page.revision }}`}
-        </Badge>
-        <span className="text-muted-foreground text-xs">
+      <Knowledge.Meta className="flex-wrap">
+        <span className="capitalize">{page.category}</span>
+        <span>{gt`rev ${{ revision: page.revision }}`}</span>
+        <span>
           {compiled.length === 0
             ? gt`never compiled`
             : gt`compiled ${{ date: formatRelativeTimeLabel(compiled, undefined, m) }}`}
         </span>
-        <span className="text-muted-foreground text-xs">
-          {gt`${{ count: page.sourceCount }} sources`}
-        </span>
-      </div>
+        <span>{gt`${{ count: page.sourceCount }} sources`}</span>
+      </Knowledge.Meta>
       {page.summary.length === 0 ? null : (
-        <p className="text-muted-foreground text-xs">{page.summary}</p>
+        <Knowledge.Prose
+          text={page.summary}
+          className="max-w-[72ch] text-pretty text-muted-foreground text-sm"
+        />
       )}
       <ChatMarkdown
         text={markdown}
         cwd={undefined}
+        className="knowledge-prose max-w-[72ch]"
         wikiLinkPrefix={`${basePath}/`}
         onWikiLink={onWikiLink}
       />

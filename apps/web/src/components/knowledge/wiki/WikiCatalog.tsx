@@ -5,12 +5,13 @@ import type {
   WikiRunSummary,
   WikiSearchHit,
 } from "@kcode/contracts";
-import { T, useGT, useMessages } from "gt-react";
+import { msg, T, useGT, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { Badge } from "../../ui/badge";
 import { Input } from "../../ui/input";
+import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import {
   WIKI_FINDING_KIND_LABELS,
   WIKI_RUN_AUTO_APPLIED_LABEL,
@@ -19,9 +20,13 @@ import {
   WIKI_RUN_STATE_LABELS,
   wikiRunSummaryText,
 } from "../../suites/wiki/wikiLabels";
+import { Knowledge } from "../KnowledgeSlots";
 import type { WikiSource } from "./wikiSource";
 
 const SEARCH_DEBOUNCE_MS = 200;
+
+const CONFLICT_MARKER_LABEL = msg("Conflict");
+const STALE_MARKER_LABEL = msg("Stale");
 
 const RUN_STATE_VARIANTS = {
   claimed: "info",
@@ -94,27 +99,41 @@ export function WikiCatalog({
     if (!categories.includes(category)) categories.push(category);
   }
 
+  const trimmedQuery = query.trim();
   const searchHits =
-    query.trim().length === 0 || hits.length === 0 ? null : (
+    trimmedQuery.length === 0 ? null : hits.length === 0 ? (
+      <p className="border-b border-border/50 px-3 py-3 text-muted-foreground text-xs">
+        <T>No matches</T>
+      </p>
+    ) : (
       <ul className="flex flex-col gap-0.5 border-b border-border/50 px-2 py-2">
         {hits.map((hit) => (
           <li key={hit.slug}>
-            <button
-              type="button"
-              className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
-              onClick={() => onOpenSlug(hit.slug)}
-            >
-              <span className="truncate font-medium text-foreground text-xs">{hit.title}</span>
+            <Knowledge.Row onClick={() => onOpenSlug(hit.slug)}>
+              <SharedTooltipTrigger
+                render={<Knowledge.RowTitle className="min-w-0" />}
+                label={hit.title}
+              >
+                {hit.title}
+              </SharedTooltipTrigger>
               <span className="line-clamp-2 text-muted-foreground text-xs">{hit.snippet}</span>
-            </button>
+            </Knowledge.Row>
           </li>
         ))}
       </ul>
     );
 
+  const pageMarkers = new Map<string, { conflict: boolean; stale: boolean }>();
   const findingCounts = new Map<WikiFindingKind, number>();
   for (const finding of lintFindings) {
     findingCounts.set(finding.kind, (findingCounts.get(finding.kind) ?? 0) + 1);
+    if (finding.slug === null) continue;
+    const marker = pageMarkers.get(finding.slug) ?? { conflict: false, stale: false };
+    if (finding.kind === "stale") marker.stale = true;
+    else if (finding.kind === "owner_conflict" || finding.kind === "contradiction") {
+      marker.conflict = true;
+    }
+    pageMarkers.set(finding.slug, marker);
   }
 
   return (
@@ -128,47 +147,52 @@ export function WikiCatalog({
           onChange={(event) => setQuery(event.target.value)}
         />
       </div>
-      {searchHits}
-      <nav aria-label={gt`Wiki catalog`} className="flex flex-col gap-3 px-2 py-2">
-        {standingOrders === undefined ? null : (
-          <WikiCatalogPage
-            page={standingOrders}
-            selected={selectedSlug === standingOrders.slug}
-            onOpen={() => onOpenSlug(standingOrders.slug)}
-          />
-        )}
-        {categories.map((category) => {
-          const pages = grouped.get(category) ?? [];
-          if (pages.length === 0) return null;
-          return (
-            <section key={category} className="flex flex-col gap-0.5">
-              <h3 className="flex items-baseline justify-between gap-2 px-2 pb-1 font-medium text-muted-foreground text-xs uppercase tracking-wide">
-                <span className="truncate">{categoryLabel(category)}</span>
-                <span className="shrink-0 tabular-nums">{pages.length}</span>
-              </h3>
-              <ul className="flex flex-col gap-0.5">
-                {pages.map((page) => (
-                  <li key={page.slug}>
-                    <WikiCatalogPage
-                      page={page}
-                      selected={selectedSlug === page.slug}
-                      onOpen={() => onOpenSlug(page.slug)}
-                    />
-                  </li>
-                ))}
-              </ul>
-            </section>
-          );
-        })}
-        {index.pages.length === 1 && standingOrders !== undefined ? (
-          <p className="px-2 text-muted-foreground text-xs">
-            <T>No pages yet.</T>
-          </p>
-        ) : null}
-      </nav>
+      {searchHits ?? (
+        <nav aria-label={gt`Wiki catalog`} className="flex flex-col gap-3 px-2 py-2">
+          {standingOrders === undefined ? null : (
+            <WikiCatalogPage
+              page={standingOrders}
+              selected={selectedSlug === standingOrders.slug}
+              markers={pageMarkers.get(standingOrders.slug)}
+              onOpen={() => onOpenSlug(standingOrders.slug)}
+            />
+          )}
+          {categories.map((category) => {
+            const pages = grouped.get(category) ?? [];
+            if (pages.length === 0) return null;
+            return (
+              <section key={category} className="flex flex-col gap-0.5">
+                <Knowledge.Heading
+                  count={pages.length}
+                  className="sticky top-0 z-10 -mx-2 bg-background px-3"
+                >
+                  {categoryLabel(category)}
+                </Knowledge.Heading>
+                <ul className="flex flex-col gap-0.5">
+                  {pages.map((page) => (
+                    <li key={page.slug}>
+                      <WikiCatalogPage
+                        page={page}
+                        selected={selectedSlug === page.slug}
+                        markers={pageMarkers.get(page.slug)}
+                        onOpen={() => onOpenSlug(page.slug)}
+                      />
+                    </li>
+                  ))}
+                </ul>
+              </section>
+            );
+          })}
+          {index.pages.length === 1 && standingOrders !== undefined ? (
+            <p className="px-2 text-muted-foreground text-xs">
+              <T>No pages yet.</T>
+            </p>
+          ) : null}
+        </nav>
+      )}
 
       <section className="flex flex-col gap-1 border-t border-border/50 px-2 py-2">
-        <h3 className="px-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+        <h3 className="px-2 font-medium text-muted-foreground text-xs">
           <T>Activity</T>
         </h3>
         {runs.length === 0 ? (
@@ -218,7 +242,7 @@ export function WikiCatalog({
       </section>
 
       <section className="flex flex-col gap-1 border-t border-border/50 px-2 py-2">
-        <h3 className="px-2 font-medium text-muted-foreground text-xs uppercase tracking-wide">
+        <h3 className="px-2 font-medium text-muted-foreground text-xs">
           <T>Health</T>
         </h3>
         {findingCounts.size === 0 ? (
@@ -248,24 +272,47 @@ export function WikiCatalog({
 function WikiCatalogPage({
   page,
   selected,
+  markers,
   onOpen,
 }: {
   readonly page: { readonly slug: string; readonly title: string; readonly summary: string };
   readonly selected: boolean;
+  readonly markers: { readonly conflict: boolean; readonly stale: boolean } | undefined;
   readonly onOpen: () => void;
 }) {
+  const m = useMessages();
   return (
-    <button
-      type="button"
+    <Knowledge.Row
       data-wiki-page={page.slug}
       aria-current={selected ? "page" : undefined}
-      className="flex w-full cursor-pointer flex-col gap-0.5 rounded-md px-2 py-1 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring aria-[current=page]:bg-accent"
       onClick={onOpen}
     >
-      <span className="truncate font-medium text-foreground text-xs">{page.title}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <SharedTooltipTrigger
+          render={<Knowledge.RowTitle className="min-w-0 flex-1" />}
+          label={page.title}
+        >
+          {page.title}
+        </SharedTooltipTrigger>
+        {markers?.conflict === true ? (
+          <Badge size="sm" variant="warning" className="shrink-0">
+            {m(CONFLICT_MARKER_LABEL)}
+          </Badge>
+        ) : null}
+        {markers?.stale === true ? (
+          <Badge size="sm" variant="warning" className="shrink-0">
+            {m(STALE_MARKER_LABEL)}
+          </Badge>
+        ) : null}
+      </span>
       {page.summary.length === 0 ? null : (
-        <span className="line-clamp-2 text-muted-foreground text-xs">{page.summary}</span>
+        <SharedTooltipTrigger
+          render={<span className="min-w-0 truncate text-muted-foreground text-xs" />}
+          label={page.summary}
+        >
+          {page.summary}
+        </SharedTooltipTrigger>
       )}
-    </button>
+    </Knowledge.Row>
   );
 }

@@ -3,9 +3,10 @@ import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import { Link } from "@tanstack/react-router";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { MoreHorizontalIcon, Settings2Icon } from "lucide-react";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
 import { useEnvironmentSettings } from "~/hooks/useSettings";
+import { observeResize } from "~/lib/observeResize";
 import { cn } from "~/lib/utils";
 import { useEnvironmentProviders } from "../../../state/environments";
 import { getTriggerDisplayModelName } from "../../chat/providerIconUtils";
@@ -60,6 +61,19 @@ export function WikiView({
   const [enabling, setEnabling] = useState(false);
   const [changingSchedule, setChangingSchedule] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
+  const [compactToolbar, setCompactToolbar] = useState(false);
+  const toolbarRef = useRef<HTMLDivElement>(null);
+  const toolbarVisible = index !== null;
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- measures the toolbar container through ResizeObserver, because the actions menu renders in a portal outside the container query
+  useLayoutEffect(() => {
+    const toolbar = toolbarRef.current;
+    if (!toolbarVisible || toolbar === null) return;
+    return observeResize(toolbar, ([entry]) => {
+      if (entry === undefined) return;
+      // Matches the @max-[22rem]/toolbar container query that hides the toolbar's Lint button.
+      setCompactToolbar(entry.contentRect.width <= 22 * 16);
+    });
+  }, [toolbarVisible]);
   const [failure, setFailure] = useState<{
     readonly title: string;
     readonly description: string;
@@ -185,6 +199,13 @@ export function WikiView({
       ? (customSelection?.model ?? "")
       : getTriggerDisplayModelName(customModel, customProvider?.driver);
   const modelLabel = customSelection === null ? source.copy.defaultModelLabel : customModelName;
+  const callsTodayLabel = gt`${plural(
+    { count: index?.callsToday ?? 0 },
+    {
+      one: part`${{ count: index?.callsToday ?? 0 }} call today`,
+      other: part`${{ count: index?.callsToday ?? 0 }} calls today`,
+    },
+  )}`;
   const wikiSettingsLabel = gt`Wiki model: ${{ model: modelLabel }}. Open Wiki settings`;
 
   const showBanner =
@@ -201,6 +222,7 @@ export function WikiView({
       {index === null ? null : (
         <SuitePageToolbar
           ariaLabel={gt`Wiki toolbar`}
+          toolbarRef={toolbarRef}
           start={
             <>
               <SharedTooltipTrigger
@@ -208,7 +230,7 @@ export function WikiView({
                   <Button
                     size="xs"
                     variant="ghost"
-                    className="text-muted-foreground"
+                    className="min-w-0 shrink text-muted-foreground"
                     render={<Link to="/settings/wiki" />}
                     aria-label={wikiSettingsLabel}
                   />
@@ -217,19 +239,18 @@ export function WikiView({
                 side="bottom"
               >
                 <Settings2Icon className="size-3.5" />
-                <span data-testid="suite-wiki-model" className="max-w-32 truncate">
+                <span data-testid="suite-wiki-model" className="min-w-0 max-w-32 truncate">
                   {modelLabel}
                 </span>
               </SharedTooltipTrigger>
-              <span className="min-w-0 truncate text-muted-foreground text-xs tabular-nums">
-                {gt`${plural(
-                  { count: index.callsToday },
-                  {
-                    one: part`${{ count: index.callsToday }} call today`,
-                    other: part`${{ count: index.callsToday }} calls today`,
-                  },
-                )}`}
-              </span>
+              <SharedTooltipTrigger
+                render={
+                  <span className="min-w-0 truncate text-muted-foreground text-xs tabular-nums" />
+                }
+                label={callsTodayLabel}
+              >
+                {callsTodayLabel}
+              </SharedTooltipTrigger>
             </>
           }
           end={
@@ -237,6 +258,7 @@ export function WikiView({
               <Button
                 size="xs"
                 variant="outline"
+                className={index.enabled ? "@max-[22rem]/toolbar:hidden" : undefined}
                 disabled={!canLint || linting || !index.enabled}
                 onClick={() => void runLint()}
               >
@@ -257,6 +279,16 @@ export function WikiView({
                     <MoreHorizontalIcon />
                   </MenuTrigger>
                   <MenuPopup align="end" width="content">
+                    {compactToolbar ? (
+                      <MenuItem
+                        disabled={!canLint || linting || !index.enabled}
+                        onClick={() => void runLint()}
+                      >
+                        <MenuItemLabel>
+                          {linting ? <T>Linting…</T> : <T>Lint wiki</T>}
+                        </MenuItemLabel>
+                      </MenuItem>
+                    ) : null}
                     <MenuItem
                       disabled={!canEnable || enabling}
                       onClick={() => void changeEnabled(false)}

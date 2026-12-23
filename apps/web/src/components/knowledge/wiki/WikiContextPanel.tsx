@@ -4,6 +4,7 @@ import { ChevronDownIcon, ChevronRightIcon } from "lucide-react";
 import { useState, type ReactNode } from "react";
 
 import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { cn } from "~/lib/utils";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import {
@@ -37,7 +38,7 @@ export function WikiContextPanel({
   return (
     <div className="flex flex-col @min-[768px]/wiki:max-h-56 @min-[768px]/wiki:overflow-y-auto @min-[1024px]/wiki:min-h-0 @min-[1024px]/wiki:flex-1 @min-[1024px]/wiki:max-h-none">
       <div className="flex items-center justify-between gap-2 px-3 py-2">
-        <h3 className="font-medium text-muted-foreground text-xs uppercase tracking-wide">
+        <h3 className="font-medium text-muted-foreground text-xs">
           <T>Context</T>
         </h3>
         <Button
@@ -110,22 +111,42 @@ function WikiCitationRow({
         ? `${citation.sourceRef} · ${citation.unit}`
         : citation.sourceRef;
   const open = citationTarget(citation);
+  const refClassName = "min-w-0 flex-1 break-words rounded-sm font-mono text-2xs text-foreground";
   return (
     <li
       id={`cite-${citation.marker}`}
-      className="flex scroll-mt-4 flex-col gap-1 rounded-md border border-border/50 p-2"
+      className="flex scroll-mt-4 flex-col gap-1.5 rounded-md border border-border/50 p-2"
       data-wiki-citation={citation.marker}
     >
-      <div className="flex flex-wrap items-center gap-1.5">
-        <span className="flex size-4 shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground text-2xs tabular-nums">
+      <div className="flex min-w-0 items-start gap-1.5">
+        <span className="mt-px flex size-4 shrink-0 items-center justify-center rounded-full bg-muted font-medium text-muted-foreground text-2xs tabular-nums">
           {number}
         </span>
-        <Badge size="sm" variant="outline">
+        <Badge size="sm" variant="outline" className="shrink-0">
           {m(WIKI_SOURCE_KIND_LABELS[citation.sourceKind])}
         </Badge>
+        {open === null ? (
+          <span className={refClassName}>{ref}</span>
+        ) : (
+          <button
+            type="button"
+            className={cn(
+              refClassName,
+              "cursor-pointer text-left hover:underline focus-visible:outline-2 focus-visible:outline-ring",
+            )}
+            onClick={open}
+          >
+            {ref}
+          </button>
+        )}
+      </div>
+      <blockquote className="border-s-2 border-border ps-2 wrap-anywhere text-foreground text-xs leading-relaxed">
+        {citation.quote}
+      </blockquote>
+      <div className="flex flex-wrap items-center gap-1.5">
         <Badge
           size="sm"
-          variant={citation.sourceOrigin === "owner" ? "default" : "secondary"}
+          variant={citation.sourceOrigin === "owner" ? "info" : "secondary"}
           data-wiki-owner={citation.sourceOrigin === "owner" ? "" : undefined}
         >
           {m(WIKI_SOURCE_ORIGIN_LABELS[citation.sourceOrigin])}
@@ -135,24 +156,10 @@ function WikiCitationRow({
             {m(quoteState)}
           </Badge>
         )}
+        <span className="text-2xs text-muted-foreground tabular-nums">
+          {formatRelativeTimeLabel(citation.sourceAt, undefined, m)}
+        </span>
       </div>
-      <blockquote className="border-s-2 border-border/70 ps-2 text-foreground text-xs italic">
-        {citation.quote}
-      </blockquote>
-      {open === null ? (
-        <p className="break-words text-muted-foreground text-xs">{ref}</p>
-      ) : (
-        <button
-          type="button"
-          className="w-fit cursor-pointer break-words rounded-md px-1 py-0.5 text-left text-muted-foreground text-xs hover:bg-accent/60 hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-          onClick={open}
-        >
-          {ref}
-        </button>
-      )}
-      <p className="text-muted-foreground text-xs opacity-70">
-        {formatRelativeTimeLabel(citation.sourceAt, undefined, m)}
-      </p>
     </li>
   );
 }
