@@ -612,7 +612,7 @@ function SuiteMemberFallbackRow({
         <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center">
           <SidebarProviderFallbackIcon />
         </span>
-        {member.title}
+        <span className="min-w-0 truncate">{member.title}</span>
       </button>
     </li>
   );

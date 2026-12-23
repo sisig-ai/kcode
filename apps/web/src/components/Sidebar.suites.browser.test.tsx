@@ -608,9 +608,9 @@ describe("sidebar Suites section", () => {
     await withSidebar(async (screen, suites) => {
       await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
       await expect.element(screen.getByText(linkedTitle, { exact: true })).toBeVisible();
-      expect(screen.getByText(linkedTitle, { exact: true }).element().className).not.toContain(
-        "opacity-70",
-      );
+      expect(
+        screen.getByText(linkedTitle, { exact: true }).element().closest("button")?.className,
+      ).not.toContain("opacity-70");
 
       await act(async () => {
         __setSuitesForTests(withLinkedSettled(suites, true));
@@ -620,9 +620,9 @@ describe("sidebar Suites section", () => {
       __setClientSettingsForTests({ ...getClientSettings(), showSettledSuiteThreads: true });
       await remountRows(screen);
       await expect.element(screen.getByText(linkedTitle, { exact: true })).toBeVisible();
-      expect(screen.getByText(linkedTitle, { exact: true }).element().className).toContain(
-        "opacity-70",
-      );
+      expect(
+        screen.getByText(linkedTitle, { exact: true }).element().closest("button")?.className,
+      ).toContain("opacity-70");
 
       const settledRow = threadItem(screen, "thread-member-settled")!;
       expect(settledRow.querySelector("[data-sidebar-row]")?.className).toContain(
