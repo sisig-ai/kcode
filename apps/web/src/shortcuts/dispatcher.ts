@@ -179,6 +179,7 @@ export function runMainWindowCommand(command: KeybindingCommand, event: Keyboard
   return false;
 }
 
+const OPEN_SETTINGS_SHORTCUT = parseKeybindingShortcut("mod+,");
 type MenuActionHandler = () => void;
 const menuActionHandlers = new Map<string, MenuActionHandler[]>();
 let menuActionInstalled = false;
@@ -200,7 +201,10 @@ function ensureMenuActionListener() {
   menuActionInstalled = true;
   window.addEventListener("keydown", (event) => {
     if (event.defaultPrevented || event.isComposing || event.repeat) return;
-    if (!matchesKeybindingShortcut(event, parseKeybindingShortcut("mod+,")!, navigator.platform))
+    if (
+      !OPEN_SETTINGS_SHORTCUT ||
+      !matchesKeybindingShortcut(event, OPEN_SETTINGS_SHORTCUT, navigator.platform)
+    )
       return;
     event.preventDefault();
     dispatchMenuAction("open-settings");
