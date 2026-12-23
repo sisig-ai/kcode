@@ -15,6 +15,7 @@ import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { useQuietThreadShell, useQuietThreadShells } from "../../state/entities";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { Knowledge } from "../knowledge/KnowledgeSlots";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -106,11 +107,14 @@ export function SuiteThreadsPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SuitePanelHeader title={<T>Threads</T>} />
+      <SuitePanelHeader
+        title={<T>Threads</T>}
+        {...(matching.length === 0 ? {} : { count: matching.length })}
+      />
       {suite.members.length === 0 ? (
-        <p className="px-3 py-4 text-muted-foreground text-xs">
+        <Knowledge.Note>
           <T>No threads yet. Ask the Suite agent to start one or to take one in.</T>
-        </p>
+        </Knowledge.Note>
       ) : (
         <>
           <SuiteListFilter
@@ -119,7 +123,7 @@ export function SuiteThreadsPanel({
             placeholder={gt`Filter threads`}
           />
           {matching.length === 0 ? (
-            <p className="px-3 py-4 text-muted-foreground text-xs">
+            <Knowledge.Note>
               {filtering ? (
                 <T>No matches</T>
               ) : (
@@ -128,7 +132,7 @@ export function SuiteThreadsPanel({
                   settled ones.
                 </T>
               )}
-            </p>
+            </Knowledge.Note>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               <ul className="flex flex-col divide-y divide-border/50">
@@ -192,23 +196,24 @@ function SuiteMemberRow({
   };
 
   return (
-    <li className="flex items-center gap-1 px-2 py-1.5">
-      <button
-        type="button"
-        className="flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-md px-1 py-1 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
-        onClick={open}
+    <li className="flex min-w-0 items-center gap-1 px-1">
+      <SharedTooltipTrigger
+        render={
+          <Knowledge.Row onClick={open} className="w-auto flex-1 flex-row items-center gap-2" />
+        }
+        label={title}
       >
         {shell !== null ? <ThreadRowLeadingStatus thread={shell} /> : null}
-        <span className="min-w-0 flex-1 truncate text-foreground text-xs">{title}</span>
+        <Knowledge.RowTitle className="flex-1">{title}</Knowledge.RowTitle>
         <Badge size="sm" variant="outline">
           {member.source === "launched" ? <T>Launched</T> : <T>Adopted</T>}
         </Badge>
         {linked ? (
-          <span className="shrink-0 text-muted-foreground text-xs">
+          <span className="shrink-0 text-muted-foreground text-2xs">
             <T>Linked machine</T>
           </span>
         ) : null}
-      </button>
+      </SharedTooltipTrigger>
       <SharedTooltipTrigger
         render={
           <Button

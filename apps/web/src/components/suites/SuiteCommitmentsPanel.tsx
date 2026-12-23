@@ -11,18 +11,28 @@ import type {
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
 import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
-import { CheckIcon, PencilIcon, Trash2Icon, TriangleAlertIcon } from "lucide-react";
-import { useState } from "react";
+import {
+  CheckIcon,
+  PencilIcon,
+  Trash2Icon,
+  TriangleAlertIcon,
+  Undo2Icon,
+  XIcon,
+} from "lucide-react";
+import { useRef, useState, type ReactNode } from "react";
 
+import { cn } from "~/lib/utils";
 import { formatUpcomingTimestamp } from "~/timestampFormat";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useQuietThreadShell } from "../../state/entities";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { Knowledge } from "../knowledge/KnowledgeSlots";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { SuiteListFilter, SuiteListMore } from "./SuiteListMore";
 import { SuitePanelHeader } from "./SuitePanelHeader";
@@ -214,11 +224,14 @@ export function SuiteCommitmentsPanel({
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SuitePanelHeader title={<T>Commitments</T>} />
+      <SuitePanelHeader
+        title={<T>Commitments</T>}
+        {...(matching.open.length === 0 ? {} : { count: matching.open.length })}
+      />
       {suite.commitments.length === 0 ? (
-        <p className="px-3 py-4 text-muted-foreground text-xs">
+        <Knowledge.Note>
           <T>No commitments yet. The Suite agent tracks what it promised here.</T>
-        </p>
+        </Knowledge.Note>
       ) : (
         <>
           <SuiteListFilter
@@ -227,27 +240,26 @@ export function SuiteCommitmentsPanel({
             placeholder={gt`Filter commitments`}
           />
           {matching.open.length === 0 && matching.closed.length === 0 ? (
-            <p className="px-3 py-4 text-muted-foreground text-xs">
+            <Knowledge.Note>
               {filtering ? (
                 <T>No matches</T>
               ) : (
                 <T>Nothing is open. Every commitment here is done or dropped.</T>
               )}
-            </p>
+            </Knowledge.Note>
           ) : (
             <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
               {matching.open.length === 0 ? (
-                <p className="px-3 py-4 text-muted-foreground text-xs">
+                <Knowledge.Note>
                   <T>Nothing is open. Every commitment here is done or dropped.</T>
-                </p>
+                </Knowledge.Note>
               ) : (
                 <>
-                  <p className="flex items-center justify-between px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
-                    <span>{gt({
+                  <Knowledge.Heading count={matching.open.length}>
+                    {gt({
                       context: "commitments group heading: not yet done, adjective",
-                    })`Open`}</span>
-                    <span className="tabular-nums">{matching.open.length}</span>
-                  </p>
+                    })`Open`}
+                  </Knowledge.Heading>
                   <ul className="flex flex-col divide-y divide-border/50">
                     {openRows.map((commitment) => (
                       <CommitmentRow
@@ -273,12 +285,9 @@ export function SuiteCommitmentsPanel({
               )}
               {matching.closed.length === 0 ? null : (
                 <>
-                  <p className="flex items-center justify-between px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
-                    <span>
-                      <T>Closed</T>
-                    </span>
-                    <span className="tabular-nums">{matching.closed.length}</span>
-                  </p>
+                  <Knowledge.Heading count={matching.closed.length}>
+                    <T>Closed</T>
+                  </Knowledge.Heading>
                   <ul className="flex flex-col divide-y divide-border/50">
                     {closedRows.map((commitment) => (
                       <CommitmentRow
@@ -306,6 +315,21 @@ export function SuiteCommitmentsPanel({
           )}
         </>
       )}
+    </div>
+  );
+}
+
+function CommitmentDetail({
+  label,
+  children,
+}: {
+  readonly label: ReactNode;
+  readonly children: ReactNode;
+}) {
+  return (
+    <div className="flex min-w-0 items-start gap-1.5 text-xs">
+      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+      <dd className="min-w-0 wrap-anywhere text-foreground">{children}</dd>
     </div>
   );
 }
@@ -339,6 +363,8 @@ function CommitmentRow({
   const [correction, setCorrection] = useState("");
   const [forgettingKey, setForgettingKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
+  const [nowMs] = useState(() => Date.now());
+  const correctionTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const threadRef =
     commitment.threadId === null
@@ -346,15 +372,27 @@ function CommitmentRow({
       : scopeThreadRef(commitment.threadEnvironmentId ?? suiteEnvironmentId, commitment.threadId);
   const threadShell = useQuietThreadShell(threadRef);
   const threadTitle = threadShell?.title.trim() ?? "";
+  const closed = isClosedCommitment(commitment);
   const due =
     commitment.dueAt === null
       ? null
       : formatUpcomingTimestamp(commitment.dueAt, timestampFormat, undefined, undefined, m);
-  const detail =
-    commitment.evidence !== null && commitment.evidence.length > 0
+  const dueAtMs = commitment.dueAt === null ? null : Date.parse(commitment.dueAt);
+  const overdue = !closed && dueAtMs !== null && !Number.isNaN(dueAtMs) && dueAtMs < nowMs;
+  const doneWhen = commitment.doneWhen.trim().length > 0 ? commitment.doneWhen : null;
+  const evidence =
+    commitment.evidence !== null && commitment.evidence.trim().length > 0
       ? commitment.evidence
-      : commitment.resolution;
-  const closed = isClosedCommitment(commitment);
+      : null;
+  const resolution =
+    commitment.resolution !== null && commitment.resolution.trim().length > 0
+      ? commitment.resolution
+      : null;
+  const detail = evidence ?? resolution;
+  const detailLabel = evidence !== null ? <T>Evidence:</T> : <T>Resolution:</T>;
+  const flag =
+    commitment.flag !== null && commitment.flag.trim().length > 0 ? commitment.flag : null;
+  const threadVisible = threadRef !== null && threadTitle.length > 0;
 
   const openThread = () => {
     if (threadRef === null) return;
@@ -372,16 +410,26 @@ function CommitmentRow({
     void navigate({ to: "/$environmentId/$threadId", params: buildThreadRouteParams(threadRef) });
   };
 
-  const startCorrecting = (key: string) => {
+  const startCorrecting = (key: string, trigger: HTMLButtonElement) => {
     const entry = entryByKey.get(key);
     if (entry === undefined) return;
+    correctionTriggerRef.current = trigger;
     setForgettingKey(null);
     setCorrection(entry.text);
     setCorrectingKey(key);
   };
 
+  const cancelCorrection = () => {
+    setCorrectingKey(null);
+    setCorrection("");
+    correctionTriggerRef.current?.focus();
+    correctionTriggerRef.current = null;
+  };
+
   const saveCorrection = async () => {
-    if (correctingKey === null) return;
+    if (correctingKey === null || saving || correction.trim().length === 0 || !canCorrect) {
+      return;
+    }
     setSaving(true);
     const saved = await onCorrect(correctingKey, correction.trim());
     setSaving(false);
@@ -399,98 +447,215 @@ function CommitmentRow({
     setForgettingKey(null);
   };
 
+  const actionButtonClassName =
+    "opacity-0 transition-opacity group-hover/key:opacity-100 group-focus-within/key:opacity-100 pointer-coarse:opacity-100";
+
   return (
-    <li className="flex flex-col gap-1.5 px-3 py-2" data-suite-commitment="">
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <span className="min-w-0 flex-1 break-words font-medium text-foreground text-xs">
-          {commitment.outcome}
-        </span>
+    <Knowledge.Card data-suite-commitment="">
+      <Knowledge.CardHeader className="items-start">
         <Badge size="sm" variant={COMMITMENT_STATE_VARIANTS[commitment.state]}>
           {m(COMMITMENT_STATE_LABELS[commitment.state])}
         </Badge>
-      </div>
-      <p className="break-words text-muted-foreground text-xs">
-        <T>
-          Done when: <Var>{commitment.doneWhen}</Var>
-        </T>
-      </p>
-      {due === null && threadRef === null ? null : (
-        <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1 text-muted-foreground text-xs">
-          {due === null ? null : (
-            <span>
+        {due === null ? null : (
+          <span
+            className={cn(
+              "min-w-0 flex-1 wrap-anywhere text-2xs tabular-nums",
+              overdue ? "font-medium text-warning-foreground" : "text-muted-foreground",
+            )}
+          >
+            {overdue ? (
+              <T>
+                Overdue: <Var>{due}</Var>
+              </T>
+            ) : (
               <T>
                 Due <Var>{due}</Var>
               </T>
-            </span>
+            )}
+          </span>
+        )}
+        <Knowledge.CardActions>
+          {closed ? (
+            <SharedTooltipTrigger
+              render={
+                <Button
+                  size="icon-xs"
+                  variant="outline"
+                  disabled={!canUpdate}
+                  onClick={() => onSetState("open")}
+                />
+              }
+              label={<T>Reopen</T>}
+            >
+              <Undo2Icon aria-hidden />
+              <span className="sr-only">
+                <T>Reopen</T>
+              </span>
+            </SharedTooltipTrigger>
+          ) : (
+            <>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="outline"
+                    disabled={!canUpdate}
+                    onClick={() => onSetState("done")}
+                  />
+                }
+                label={<T>Mark done</T>}
+              >
+                <CheckIcon aria-hidden />
+                <span className="sr-only">
+                  <T>Mark done</T>
+                </span>
+              </SharedTooltipTrigger>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="icon-xs"
+                    variant="ghost"
+                    disabled={!canUpdate}
+                    onClick={() => onSetState("dropped")}
+                  />
+                }
+                label={<T>Drop</T>}
+              >
+                <XIcon aria-hidden />
+                <span className="sr-only">
+                  <T>Drop</T>
+                </span>
+              </SharedTooltipTrigger>
+            </>
           )}
-          {threadRef === null || threadTitle.length === 0 ? null : (
-            <Button size="micro" variant="link" onClick={openThread}>
-              {threadTitle}
-            </Button>
+        </Knowledge.CardActions>
+      </Knowledge.CardHeader>
+      <Knowledge.Prose
+        text={commitment.outcome}
+        className={closed ? "text-muted-foreground" : "font-medium"}
+      />
+      {doneWhen === null && detail === null && flag === null && !threadVisible ? null : (
+        <dl className="flex flex-col gap-1">
+          {doneWhen === null ? null : (
+            <CommitmentDetail label={<T>Done when:</T>}>
+              <span className="whitespace-pre-wrap">{doneWhen}</span>
+            </CommitmentDetail>
           )}
-        </div>
-      )}
-      {commitment.flag === null ? null : (
-        <p className="flex items-start gap-1 text-warning-foreground text-xs">
-          <TriangleAlertIcon aria-hidden className="mt-0.5 size-3 shrink-0 stroke-current" />
-          <span className="min-w-0 break-words">{commitment.flag}</span>
-        </p>
-      )}
-      {detail === null || detail.length === 0 ? null : (
-        <p className="line-clamp-2 whitespace-pre-wrap break-words text-muted-foreground text-xs">
-          {detail}
-        </p>
+          {detail === null ? null : (
+            <CommitmentDetail label={detailLabel}>
+              <span className="whitespace-pre-wrap">{detail}</span>
+            </CommitmentDetail>
+          )}
+          {flag === null ? null : (
+            <CommitmentDetail label={<T>Flag:</T>}>
+              <span className="flex min-w-0 items-start gap-1">
+                <TriangleAlertIcon
+                  aria-hidden
+                  className="mt-0.5 size-3 shrink-0 text-warning-foreground"
+                />
+                <span className="min-w-0 whitespace-pre-wrap">{flag}</span>
+              </span>
+            </CommitmentDetail>
+          )}
+          {threadVisible ? (
+            <CommitmentDetail label={<T>Thread:</T>}>
+              <SharedTooltipTrigger
+                render={
+                  <Button
+                    size="micro"
+                    variant="link"
+                    className="max-w-full justify-start"
+                    onClick={openThread}
+                  />
+                }
+                label={threadTitle}
+              >
+                <span className="min-w-0 truncate">{threadTitle}</span>
+              </SharedTooltipTrigger>
+            </CommitmentDetail>
+          ) : null}
+        </dl>
       )}
       {commitment.reliesOn.length === 0 ? null : (
         <div className="flex flex-col gap-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="text-muted-foreground text-xs">
+          <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
+            <span className="shrink-0 text-muted-foreground text-xs">
               <T>Relies on:</T>
             </span>
-            {commitment.reliesOn.map((key) => (
-              <span
-                key={key}
-                className="inline-flex items-center gap-0.5 rounded-sm border border-border/60 pr-0.5 pl-1.5"
-              >
-                <span className="min-w-0 truncate text-foreground text-xs">{key}</span>
-                {entryByKey.has(key) ? (
-                  <>
-                    <Button
-                      size="icon-tiny"
-                      variant="ghost"
-                      aria-label={gt`Correct ${{ key }}`}
-                      disabled={!canCorrect}
-                      onClick={() => startCorrecting(key)}
-                    >
-                      <PencilIcon />
-                    </Button>
-                    <Button
-                      size="icon-tiny"
-                      variant="ghost"
-                      aria-label={gt`Forget ${{ key }}`}
-                      disabled={!canForget}
-                      onClick={() => {
-                        setCorrectingKey(null);
-                        setForgettingKey(key);
-                      }}
-                    >
-                      <Trash2Icon />
-                    </Button>
-                  </>
-                ) : null}
-              </span>
-            ))}
+            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
+              {commitment.reliesOn.map((key) => {
+                const correctLabel = gt`Correct ${{ key }}`;
+                const forgetLabel = gt`Forget ${{ key }}`;
+                return (
+                  <span
+                    key={key}
+                    className="group/key flex max-w-full min-w-0 items-center gap-0.5 rounded-sm border border-border/60 pr-0.5 pl-1.5"
+                  >
+                    <Knowledge.Key value={key} />
+                    {entryByKey.has(key) ? (
+                      <span className={actionButtonClassName}>
+                        <SharedTooltipTrigger
+                          render={
+                            <Button
+                              size="icon-tiny"
+                              variant="ghost"
+                              aria-label={correctLabel}
+                              disabled={!canCorrect}
+                              onClick={(event) => startCorrecting(key, event.currentTarget)}
+                            />
+                          }
+                          label={correctLabel}
+                        >
+                          <PencilIcon aria-hidden />
+                        </SharedTooltipTrigger>
+                        <SharedTooltipTrigger
+                          render={
+                            <Button
+                              size="icon-tiny"
+                              variant="ghost"
+                              aria-label={forgetLabel}
+                              disabled={!canForget}
+                              onClick={() => {
+                                setCorrectingKey(null);
+                                setForgettingKey(key);
+                              }}
+                            />
+                          }
+                          label={forgetLabel}
+                        >
+                          <Trash2Icon aria-hidden />
+                        </SharedTooltipTrigger>
+                      </span>
+                    ) : null}
+                  </span>
+                );
+              })}
+            </div>
           </div>
           {correctingKey === null ? null : (
-            <div className="flex flex-col gap-1">
-              <Input
-                size="compact"
+            <div className="flex min-w-0 flex-col gap-1">
+              <Textarea
+                size="sm"
+                rows={2}
                 value={correction}
                 aria-label={gt`Correction for ${{ key: correctingKey }}`}
+                autoFocus
                 onChange={(event) => setCorrection(event.target.value)}
+                onKeyDown={(event) => {
+                  if (event.key === "Escape") {
+                    event.preventDefault();
+                    event.stopPropagation();
+                    cancelCorrection();
+                    return;
+                  }
+                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                    event.preventDefault();
+                    void saveCorrection();
+                  }
+                }}
               />
               <div className="flex items-center justify-end gap-1">
-                <Button size="micro" variant="ghost" onClick={() => setCorrectingKey(null)}>
+                <Button size="micro" variant="ghost" onClick={cancelCorrection}>
                   <T>Cancel</T>
                 </Button>
                 <Button
@@ -523,38 +688,6 @@ function CommitmentRow({
           )}
         </div>
       )}
-      <div className="flex flex-wrap items-center gap-1">
-        {closed ? (
-          <Button
-            size="micro"
-            variant="outline"
-            disabled={!canUpdate}
-            onClick={() => onSetState("open")}
-          >
-            <T>Reopen</T>
-          </Button>
-        ) : (
-          <>
-            <Button
-              size="micro"
-              variant="outline"
-              disabled={!canUpdate}
-              onClick={() => onSetState("done")}
-            >
-              <CheckIcon />
-              <T>Mark done</T>
-            </Button>
-            <Button
-              size="micro"
-              variant="ghost"
-              disabled={!canUpdate}
-              onClick={() => onSetState("dropped")}
-            >
-              <T>Drop</T>
-            </Button>
-          </>
-        )}
-      </div>
-    </li>
+    </Knowledge.Card>
   );
 }

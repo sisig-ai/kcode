@@ -23,10 +23,11 @@ import {
 import { useState } from "react";
 
 import { cn } from "~/lib/utils";
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { parseTimestampDate } from "~/timestampFormat";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { Knowledge } from "../knowledge/KnowledgeSlots";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { toastManager } from "../ui/toast";
@@ -71,12 +72,15 @@ export function SuiteNeedsYouPanel({
   const [reviewRunId, setReviewRunId] = useState<string | null>(null);
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <SuitePanelHeader title={<T>Needs you</T>} />
+      <SuitePanelHeader
+        title={<T>Needs you</T>}
+        {...(suite.needsYou.length === 0 ? {} : { count: suite.needsYou.length })}
+      />
       <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
         {suite.needsYou.length === 0 ? (
-          <p className="px-3 py-4 text-muted-foreground text-xs">
+          <Knowledge.Note>
             <T>Nothing needs you.</T>
-          </p>
+          </Knowledge.Note>
         ) : (
           <ul className="flex flex-col divide-y divide-border/50">
             {suite.needsYou.map((item) => (
@@ -90,13 +94,13 @@ export function SuiteNeedsYouPanel({
             ))}
           </ul>
         )}
-        <p className="px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
+        <Knowledge.Heading>
           <T>Background activity</T>
-        </p>
+        </Knowledge.Heading>
         {suite.activity.length === 0 ? (
-          <p className="px-3 pb-4 text-muted-foreground text-xs">
+          <Knowledge.Note>
             <T>No background checks yet.</T>
-          </p>
+          </Knowledge.Note>
         ) : (
           <ul className="flex flex-col divide-y divide-border/50">
             {suite.activity.map((activity) => (
@@ -135,7 +139,7 @@ function NeedsYouRow({
   const [dismissing, setDismissing] = useState(false);
   const proposalRunId = item.proposalRunId;
   const Icon = NEEDS_YOU_KIND_ICONS[item.kind];
-  const since = formatRelativeTimeLabel(item.since, undefined, m);
+  const hasSince = parseTimestampDate(item.since) !== null;
   const threadRef =
     item.threadId === null
       ? null
@@ -171,67 +175,76 @@ function NeedsYouRow({
   };
 
   return (
-    <li className="flex flex-col gap-1.5 px-3 py-2" data-suite-needs-you={item.id}>
-      <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-        <Icon aria-hidden className="size-3 shrink-0 stroke-2 text-muted-foreground" />
-        <span className="min-w-0 flex-1 break-words font-medium text-foreground text-xs">
+    <Knowledge.Card data-suite-needs-you={item.id}>
+      <Knowledge.CardHeader className="items-start">
+        <Icon aria-hidden className="mt-0.5 size-3.5 shrink-0 stroke-2 text-muted-foreground" />
+        <span className="min-w-0 flex-1 wrap-anywhere font-medium text-foreground text-xs">
           {item.title}
         </span>
         <Badge size="sm" variant={NEEDS_YOU_KIND_VARIANTS[item.kind]}>
           {m(NEEDS_YOU_KIND_LABELS[item.kind])}
         </Badge>
-      </div>
+      </Knowledge.CardHeader>
       {item.detail === null || item.detail.length === 0 ? null : (
-        <p className="line-clamp-2 whitespace-pre-wrap break-words text-muted-foreground text-xs">
-          {item.detail}
-        </p>
+        <p className="whitespace-pre-wrap wrap-anywhere text-foreground text-xs">{item.detail}</p>
       )}
-      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-        {since.length === 0 ? null : (
-          <span className="text-muted-foreground text-xs">{gt`Since ${{ since }}`}</span>
-        )}
-        {threadRef === null ? null : (
-          <Button size="micro" variant="link" onClick={openThread}>
-            <T>Open thread</T>
-          </Button>
-        )}
-        {proposalRunId === undefined ? null : (
-          <Button size="micro" variant="outline" onClick={() => onReview(proposalRunId)}>
-            <T>Review</T>
-          </Button>
-        )}
-        {item.kind !== "needs_user" ? null : (
-          <Button
-            size="micro"
-            variant="outline"
-            disabled={!canDismiss || dismissing}
-            onClick={() => void dismissItem()}
-          >
-            <T>Dismiss</T>
-          </Button>
-        )}
+      <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
+        {hasSince ? (
+          <Knowledge.Meta separated={false} className="flex-wrap">
+            <span>
+              <T>Since</T>
+            </span>
+            <Knowledge.Time timestamp={item.since} />
+          </Knowledge.Meta>
+        ) : null}
+        <div className="ms-auto flex flex-wrap items-center gap-1">
+          {threadRef === null ? null : (
+            <Button size="micro" variant="link" onClick={openThread}>
+              <T>Open thread</T>
+            </Button>
+          )}
+          {proposalRunId === undefined ? null : (
+            <Button size="micro" variant="outline" onClick={() => onReview(proposalRunId)}>
+              <T>Review</T>
+            </Button>
+          )}
+          {item.kind !== "needs_user" ? null : (
+            <Button
+              size="micro"
+              variant="outline"
+              disabled={!canDismiss || dismissing}
+              onClick={() => void dismissItem()}
+            >
+              <T>Dismiss</T>
+            </Button>
+          )}
+        </div>
       </div>
-    </li>
+    </Knowledge.Card>
   );
 }
 
 function ActivityRow({ activity }: { readonly activity: SuiteActivity }) {
-  const gt = useGT();
   const m = useMessages();
   const [expanded, setExpanded] = useState(false);
   const outcome = activity.outcome ?? "running";
-  const time = formatRelativeTimeLabel(activity.dispatchedAt, undefined, m);
-  const line = gt`Background check · ${{ outcome: m(BACKGROUND_OUTCOME_LABELS[outcome]) }} · ${{ time }}`;
 
   return (
-    <li className="flex flex-col px-1" data-suite-activity={activity.id}>
-      <button
-        type="button"
+    <li className="flex min-w-0 flex-col px-1" data-suite-activity={activity.id}>
+      <Knowledge.Row
         aria-expanded={expanded}
         onClick={() => setExpanded((value) => !value)}
-        className="flex min-w-0 cursor-pointer items-center gap-1.5 rounded-md px-2 py-1.5 text-left focus-visible:outline-2 focus-visible:outline-ring"
+        className="flex-row items-center gap-1.5"
       >
-        <span className="min-w-0 flex-1 truncate text-foreground text-xs">{line}</span>
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <Knowledge.RowTitle>
+            <T>Background check</T>
+          </Knowledge.RowTitle>
+          <Knowledge.Meta>
+            <span>{m(BACKGROUND_OUTCOME_LABELS[outcome])}</span>
+            <Knowledge.Time timestamp={activity.dispatchedAt} />
+          </Knowledge.Meta>
+        </span>
         {activity.catchUp ? (
           <Badge size="sm" variant="outline">
             <T>Catch-up</T>
@@ -244,11 +257,11 @@ function ActivityRow({ activity }: { readonly activity: SuiteActivity }) {
             expanded && "rotate-180",
           )}
         />
-      </button>
+      </Knowledge.Row>
       {expanded ? (
-        <div className="flex flex-col gap-1.5 px-2 pb-2">
+        <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2">
           {activity.summary === null || activity.summary.length === 0 ? null : (
-            <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
+            <p className="whitespace-pre-wrap wrap-anywhere text-foreground text-xs">
               {activity.summary}
             </p>
           )}
@@ -259,7 +272,7 @@ function ActivityRow({ activity }: { readonly activity: SuiteActivity }) {
               </span>
               <ul className="flex flex-col gap-0.5">
                 {activity.reasons.map((reason) => (
-                  <li key={reason} className="break-words text-foreground text-xs">
+                  <li key={reason} className="wrap-anywhere text-foreground text-xs">
                     {reason}
                   </li>
                 ))}
@@ -273,7 +286,7 @@ function ActivityRow({ activity }: { readonly activity: SuiteActivity }) {
               </span>
               <ul className="flex flex-col gap-0.5">
                 {activity.checked.map((checked) => (
-                  <li key={checked} className="break-words text-foreground text-xs">
+                  <li key={checked} className="wrap-anywhere text-foreground text-xs">
                     {checked}
                   </li>
                 ))}
