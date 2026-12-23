@@ -1066,7 +1066,7 @@ export const make = Effect.gen(function* () {
             }),
           ),
         ),
-        ownedDataCleanup.clear(environmentId),
+        ...(options?.recordRemoval === false ? [] : [ownedDataCleanup.clear(environmentId)]),
       ],
       { concurrency: "unbounded", discard: true },
     );

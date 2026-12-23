@@ -1160,6 +1160,8 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
           label: input.label,
           source: "shared" as const,
           expiresAt: DateTime.makeUnsafe(now + 30 * 24 * 60 * 60 * 1000),
+          urls: input.urls.map((url) => new URL(url).origin),
+          ...(input.desktopLocal === true ? { desktopLocal: true } : {}),
         },
       ];
       clientConnectionShareCalls.push(input);

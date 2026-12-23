@@ -4,7 +4,6 @@ import {
   WS_METHODS,
   sessionGrantsScope,
 } from "@kcode/contracts";
-import { isLocalLoopbackHost } from "@kcode/shared/hostClassification";
 import * as Clock from "effect/Clock";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -83,23 +82,42 @@ const directUrlsFor = (
   return first === undefined ? null : [first, ...rest];
 };
 
-const isLoopbackOrSsh = (prepared: PreparedConnection, urls: ReadonlyArray<string>) => {
-  if (prepared.target._tag === "SshConnectionTarget") return true;
-  const first = urls[0];
-  if (first === undefined) return false;
+const originOf = (url: string): string | null => {
   try {
-    return isLocalLoopbackHost(new URL(first).hostname);
+    return new URL(url).origin;
   } catch {
-    return false;
+    return null;
   }
 };
 
-const sameUrls = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) =>
-  left.length === right.length && left.every((url, index) => url === right[index]);
+const sameOrigins = (left: ReadonlyArray<string>, right: ReadonlyArray<string>) => {
+  const leftOrigins = new Set(
+    left.flatMap((url) => {
+      const origin = originOf(url);
+      return origin === null ? [] : [origin];
+    }),
+  );
+  const rightOrigins = new Set(
+    right.flatMap((url) => {
+      const origin = originOf(url);
+      return origin === null ? [] : [origin];
+    }),
+  );
+  return (
+    leftOrigins.size === rightOrigins.size &&
+    [...leftOrigins].every((origin) => rightOrigins.has(origin))
+  );
+};
+
+const DESKTOP_LOCAL_CONNECTION_ID_PREFIX = "local:";
 
 export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironments")(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const lastShared = new Map<EnvironmentId, ReadonlyArray<string>>();
+  const lastTried = new Map<
+    EnvironmentId,
+    { readonly urls: ReadonlyArray<string>; readonly succeeded: boolean }
+  >();
+  const seen = new Set<EnvironmentId>();
 
   const connectedPrimary = Effect.gen(function* () {
     const entries = yield* SubscriptionRef.get(registry.entries);
@@ -180,10 +198,15 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
     }
     const connections = listed.success.connections;
     const entries = yield* SubscriptionRef.get(registry.entries);
+    for (const environmentId of entries.keys()) seen.add(environmentId);
     for (const connection of connections) {
       if (connection.source !== "shared" || connection.environmentId === primaryId) continue;
       const entry = entries.get(connection.environmentId);
-      if (entry !== undefined && entry.enabled) continue;
+      if (entry !== undefined) {
+        if (entry.enabled) continue;
+      } else if (!seen.has(connection.environmentId) && connection.desktopLocal === true) {
+        continue;
+      }
       yield* registry
         .run(
           primaryId,
@@ -194,7 +217,7 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         .pipe(
           Effect.tap(() =>
             Effect.sync(() => {
-              lastShared.delete(connection.environmentId);
+              lastTried.delete(connection.environmentId);
             }),
           ),
           Effect.catch((error) =>
@@ -227,12 +250,18 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
       if (urls === null) continue;
       const existing = sharedById.get(environmentId);
       if (existing !== undefined) {
-        const unexpired = !DateTime.isLessThanOrEqualTo(existing.expiresAt, cutoff);
-        const remembered = lastShared.get(environmentId);
-        const changed =
-          isLoopbackOrSsh(prepared, urls) &&
-          (remembered === undefined || !sameUrls(remembered, urls));
-        if (unexpired && !changed) continue;
+        const expiringSoon = DateTime.isLessThanOrEqualTo(existing.expiresAt, cutoff);
+        if (!expiringSoon) {
+          if (existing.urls === undefined) continue;
+          const current = originOf(prepared.httpBaseUrl);
+          if (current !== null && existing.urls.some((url) => originOf(url) === current)) {
+            continue;
+          }
+        }
+        const tried = lastTried.get(environmentId);
+        if (tried !== undefined && sameOrigins(tried.urls, urls)) {
+          if (!tried.succeeded || !expiringSoon) continue;
+        }
       }
       const credential = yield* mintClientConnectionPairingCode(prepared, entry.target.label).pipe(
         Effect.asSome,
@@ -244,6 +273,10 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         ),
       );
       if (Option.isNone(credential)) continue;
+      lastTried.set(environmentId, { urls, succeeded: false });
+      const desktopLocal =
+        entry.target._tag === "BearerConnectionTarget" &&
+        entry.target.connectionId.startsWith(DESKTOP_LOCAL_CONNECTION_ID_PREFIX);
       const shared = yield* registry
         .run(
           primaryId,
@@ -252,6 +285,7 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
             label: entry.target.label,
             urls,
             credential: credential.value,
+            ...(desktopLocal ? { desktopLocal: true } : {}),
           }),
         )
         .pipe(Effect.result);
@@ -262,12 +296,17 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         });
         continue;
       }
-      lastShared.set(environmentId, urls);
+      lastTried.set(environmentId, { urls, succeeded: true });
     }
   });
 
   const entryChanges = Stream.fromEffect(SubscriptionRef.get(registry.entries)).pipe(
     Stream.concat(SubscriptionRef.changes(registry.entries)),
+    Stream.tap((entries) =>
+      Effect.sync(() => {
+        for (const environmentId of entries.keys()) seen.add(environmentId);
+      }),
+    ),
   );
   const entriesState = entryChanges.pipe(
     Stream.map((entries) => ({

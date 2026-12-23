@@ -1,5 +1,6 @@
 import {
   ORCHESTRATION_V2_WS_METHODS,
+  PeerLinkError,
   WS_METHODS,
   OrchestrationV2ShellStreamItem,
   SuitesSnapshot,
@@ -252,6 +253,40 @@ describe("Spec: Linked Environment Adoption", () => {
     },
   );
 
+  it.effect(
+    "keeps owned data when a link disappears automatically and clears it on user removal",
+    () => {
+      const { primary, linked } = linkedHosts();
+      return Story.make({
+        name: "linked-environment-owned-data-kept-on-automatic-removal",
+        connection: browserConnection,
+        hosts: [primary, linked],
+      })(
+        setPeerLinks(primary, [linked]),
+        Story.Client.setPlatformPrimary(primary),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+        setPeerLinks(primary, []),
+        Story.Network.wakeup("application-active"),
+        Connection.awaitAbsent(linked),
+        Story.do("verify automatic removal kept owned data", (state) =>
+          Effect.sync(() => {
+            expect(state.storage.ownedDataCleared).not.toContain(linked.environmentId);
+          }),
+        ),
+        setPeerLinks(primary, [linked]),
+        Story.Network.wakeup("application-active"),
+        Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+        Story.Client.remove(linked),
+        Story.do("verify user removal cleared owned data", (state) =>
+          Effect.sync(() => {
+            expect(state.storage.ownedDataCleared).toContain(linked.environmentId);
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("renews an expired linked session once per page load", () => {
     const { primary, linked } = linkedHosts();
     return Story.make({
@@ -291,6 +326,64 @@ describe("Spec: Linked Environment Adoption", () => {
       Story.settle(12),
       expectPairClientCalls(primary, [linked, linked]),
       Story.Client.expectPhase(linked, "blocked"),
+    );
+  });
+
+  it.effect("renews again on the next trigger after a failed renewal", () => {
+    const { primary, linked } = linkedHosts();
+    let pairAttempts = 0;
+    return Story.make({
+      name: "linked-environment-renewal-retries-after-failure",
+      connection: browserConnection,
+      hosts: [primary, linked],
+    })(
+      setPeerLinks(primary, [linked]),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+      expectPairClientCalls(primary, [linked]),
+      Story.Host.configure(primary, "fail the first renewal pairing", (host) => {
+        host.setPairClient((input) => {
+          pairAttempts += 1;
+          if (pairAttempts === 1) {
+            return Effect.fail(
+              new PeerLinkError({ reason: "unreachable", message: "pairing busy" }),
+            );
+          }
+          return {
+            type: "credential" as const,
+            environmentId: input.environmentId,
+            label: input.label,
+            urls: [],
+            credential: "peer-client-credential-recovered",
+            expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+          };
+        });
+      }),
+      Story.Host.configure(linked, "expire session", (host) => {
+        host.setWebSocketTicketFault({
+          status: 401,
+          credentialFailureReason: "session_expired",
+          once: true,
+        });
+      }),
+      Story.Host.dropSockets(linked),
+      Story.Client.awaitPhase(linked, "backoff"),
+      Story.Client.retryNow(linked),
+      Story.Client.awaitPhase(linked, "blocked"),
+      Story.do("await the failed renewal pairing", (state) =>
+        state.host(primary).awaitPairClientCalls(2),
+      ),
+      Story.settle(20),
+      Story.do("verify the failed renewal was not retried immediately", (state) =>
+        Effect.sync(() => {
+          expect(state.host(primary).pairClientCalls).toHaveLength(2);
+        }),
+      ),
+      Story.Client.expectPhase(linked, "blocked"),
+      Story.Client.reconnect(primary, { minGeneration: 2 }),
+      Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+      expectPairClientCalls(primary, [linked, linked, linked]),
     );
   });
 
@@ -511,22 +604,30 @@ describe("Spec: Shared Desktop Connections", () => {
       Story.Client.awaitConnected(target, { minGeneration: 1 }),
       Story.Client.awaitConnected(direct, { minGeneration: 1 }),
       Story.Host.configure(primary, "add existing unexpired shares", (host) => {
-        host.setClientConnections(
-          [target, direct].map((shared) => ({
-            environmentId: shared.environmentId,
-            label: shared.options.label ?? shared.environmentId,
-            source: "shared" as const,
+        host.setClientConnections([
+          {
+            environmentId: target.environmentId,
+            label: target.options.label ?? target.environmentId,
+            source: "shared",
             expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
-          })),
-        );
+            urls: ["http://127.0.0.1:3999"],
+          },
+          {
+            environmentId: direct.environmentId,
+            label: direct.options.label ?? direct.environmentId,
+            source: "shared",
+            expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+          },
+        ]);
       }),
       Story.Client.setPlatformPrimary(primary),
       Story.Client.awaitConnected(primary, { minGeneration: 1 }),
       Story.do("await reading client connections", (state) =>
         state.host(primary).awaitClientConnectionListCalls(1),
       ),
-      Story.do("await re-sharing the loopback environment", (state) =>
-        state.host(primary).awaitClientConnectionShareCalls(1),
+      Story.do(
+        "await re-sharing the environment whose stored urls miss the current address",
+        (state) => state.host(primary).awaitClientConnectionShareCalls(1),
       ),
       Story.settle(20),
       Story.do("remember list calls", (state) =>
@@ -618,6 +719,76 @@ describe("Spec: Shared Desktop Connections", () => {
             [removed.environmentId, disabled.environmentId].sort(),
           );
           expect(state.host(primary).clientConnections).toEqual([]);
+        }),
+      ),
+    );
+  });
+
+  it.effect("does not unshare a desktop-local backend that has not registered yet", () => {
+    const primary = sharingHosts().primary;
+    const localBackend = Story.Host.define("env-share-local-backend", {
+      label: "WSL Backend",
+      httpBaseUrl: "http://127.0.0.1:3790",
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        peerLinks: true,
+        clientConnections: true,
+      },
+    });
+    const removedWhileDown = Story.Host.define("env-share-removed-down", {
+      label: "Removed While Down",
+      httpBaseUrl: "http://127.0.0.1:3791",
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        peerLinks: true,
+        clientConnections: true,
+      },
+    });
+    return Story.make({
+      name: "share-keeps-slow-desktop-local-backend",
+      connection: { shareSavedEnvironments: true },
+      hosts: [primary, localBackend, removedWhileDown],
+    })(
+      Story.Host.configure(primary, "list existing shared connections", (host) => {
+        host.setClientConnections([
+          {
+            environmentId: localBackend.environmentId,
+            label: localBackend.options.label ?? localBackend.environmentId,
+            source: "shared",
+            expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+            urls: [localBackend.options.httpBaseUrl],
+            desktopLocal: true,
+          },
+          {
+            environmentId: removedWhileDown.environmentId,
+            label: removedWhileDown.options.label ?? removedWhileDown.environmentId,
+            source: "shared",
+            expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+            urls: [removedWhileDown.options.httpBaseUrl],
+          },
+        ]);
+      }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.do("await reading client connections", (state) =>
+        state.host(primary).awaitClientConnectionListCalls(1),
+      ),
+      Story.do("await unsharing the removed environment", (state) =>
+        state.host(primary).awaitClientConnectionUnshareCalls(1),
+      ),
+      Story.settle(20),
+      Story.do("verify only the removed environment was unshared", (state) =>
+        Effect.sync(() => {
+          const host = state.host(primary);
+          expect(host.clientConnectionUnshareCalls).toEqual([removedWhileDown.environmentId]);
+          expect(host.clientConnections).toEqual([
+            expect.objectContaining({
+              environmentId: localBackend.environmentId,
+              source: "shared",
+            }),
+          ]);
         }),
       ),
     );

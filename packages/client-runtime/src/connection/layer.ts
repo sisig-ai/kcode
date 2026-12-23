@@ -336,19 +336,23 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
             return Effect.logDebug("A linked environment does not pair clients.", {
               environmentId,
               reason: result.reason,
-            });
+            }).pipe(Effect.as(false));
           }
-          if (result.environmentId !== environmentId) return Effect.void;
-          return onboarding.registerLinked({
-            environmentId,
-            ...proxyUrlsFor(options.origin, environmentId),
-            credential: result.credential,
-            ...(replace ? { replace: true } : {}),
-          });
+          if (result.environmentId !== environmentId) return Effect.succeed(false);
+          return onboarding
+            .registerLinked({
+              environmentId,
+              ...proxyUrlsFor(options.origin, environmentId),
+              credential: result.credential,
+              ...(replace ? { replace: true } : {}),
+            })
+            .pipe(Effect.as(true));
         }),
-        Effect.asVoid,
         Effect.catch((error) =>
-          Effect.logDebug("Could not connect to a linked environment.", { environmentId, error }),
+          Effect.logDebug("Could not connect to a linked environment.", {
+            environmentId,
+            error,
+          }).pipe(Effect.as(false)),
         ),
       );
 
@@ -417,17 +421,10 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
           const primary = yield* connectedPrimary;
           if (primary === undefined || primary.environmentId === environmentId) return;
           if (!(yield* hasPairScope(primary.environmentId))) return;
-          if (
-            yield* Ref.modify(renewed, (current) => {
-              if (current.has(environmentId)) return [true, current] as const;
-              const next = new Set(current);
-              next.add(environmentId);
-              return [false, next] as const;
-            })
-          ) {
-            return;
+          const renewedNow = yield* pairAndRegister(primary, environmentId, true);
+          if (renewedNow) {
+            yield* Ref.update(renewed, (current) => new Set(current).add(environmentId));
           }
-          yield* pairAndRegister(primary, environmentId, true);
         }),
       );
 
