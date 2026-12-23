@@ -12,7 +12,7 @@ import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
 
 import { subscribe } from "../src/rpc/client.ts";
-import type { HostRef, StoryStep } from "../testkit/story/Runner.ts";
+import type { ClientStoryState, HostRef, StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
 const { Auth, Connection, Shell } = Story;
@@ -486,34 +486,57 @@ describe("Spec: Shared Desktop Connections", () => {
 
   it.effect("does not repeat an existing unexpired share after a reconnect", () => {
     const { primary, target } = sharingHosts();
+    const direct = Story.Host.define("env-share-direct-target", {
+      label: "Direct Workstation",
+      httpBaseUrl: "http://192.168.1.50:3784",
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        peerLinks: true,
+        clientConnections: true,
+      },
+    });
     let listCallsBeforeReconnect = 0;
+    const pairingTokens = (state: ClientStoryState, host: HostRef) =>
+      state
+        .host(host)
+        .httpRequests.filter((request) => request.pathname === "/api/auth/pairing-token");
     return Story.make({
       name: "share-not-repeated-after-reconnect",
       connection: { shareSavedEnvironments: true },
-      hosts: [primary, target],
+      hosts: [primary, target, direct],
     })(
       Story.Client.registerBearer(target),
+      Story.Client.registerBearer(direct),
       Story.Client.awaitConnected(target, { minGeneration: 1 }),
-      Story.Host.configure(primary, "add an existing unexpired share", (host) => {
-        host.setClientConnections([
-          {
-            environmentId: target.environmentId,
-            label: target.options.label ?? target.environmentId,
-            source: "shared",
+      Story.Client.awaitConnected(direct, { minGeneration: 1 }),
+      Story.Host.configure(primary, "add existing unexpired shares", (host) => {
+        host.setClientConnections(
+          [target, direct].map((shared) => ({
+            environmentId: shared.environmentId,
+            label: shared.options.label ?? shared.environmentId,
+            source: "shared" as const,
             expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
-          },
-        ]);
+          })),
+        );
       }),
       Story.Client.setPlatformPrimary(primary),
       Story.Client.awaitConnected(primary, { minGeneration: 1 }),
       Story.do("await reading client connections", (state) =>
         state.host(primary).awaitClientConnectionListCalls(1),
       ),
+      Story.do("await re-sharing the loopback environment", (state) =>
+        state.host(primary).awaitClientConnectionShareCalls(1),
+      ),
       Story.settle(20),
       Story.do("remember list calls", (state) =>
         Effect.sync(() => {
           listCallsBeforeReconnect = state.host(primary).clientConnectionListCalls;
-          expect(state.host(primary).clientConnectionShareCalls).toEqual([]);
+          expect(
+            state.host(primary).clientConnectionShareCalls.map((call) => call.environmentId),
+          ).toEqual([target.environmentId]);
+          expect(pairingTokens(state, target)).toHaveLength(1);
+          expect(pairingTokens(state, direct)).toHaveLength(0);
         }),
       ),
       Story.Client.reconnect(primary, { minGeneration: 2 }),
@@ -523,12 +546,11 @@ describe("Spec: Shared Desktop Connections", () => {
       Story.settle(20),
       Story.do("verify the share was not repeated", (state) =>
         Effect.sync(() => {
-          expect(state.host(primary).clientConnectionShareCalls).toEqual([]);
           expect(
-            state
-              .host(target)
-              .httpRequests.filter((request) => request.pathname === "/api/auth/pairing-token"),
-          ).toHaveLength(0);
+            state.host(primary).clientConnectionShareCalls.map((call) => call.environmentId),
+          ).toEqual([target.environmentId]);
+          expect(pairingTokens(state, target)).toHaveLength(1);
+          expect(pairingTokens(state, direct)).toHaveLength(0);
         }),
       ),
     );

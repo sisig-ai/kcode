@@ -231,8 +231,7 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         const remembered = lastShared.get(environmentId);
         const changed =
           isLoopbackOrSsh(prepared, urls) &&
-          remembered !== undefined &&
-          !sameUrls(remembered, urls);
+          (remembered === undefined || !sameUrls(remembered, urls));
         if (unexpired && !changed) continue;
       }
       const credential = yield* mintClientConnectionPairingCode(prepared, entry.target.label).pipe(
