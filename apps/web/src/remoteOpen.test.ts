@@ -4,7 +4,7 @@ import {
   SshConnectionProfile,
   SshConnectionTarget,
 } from "@kcode/client-runtime/connection";
-import { buildRemoteOpenUrl, EnvironmentId } from "@kcode/contracts";
+import { REMOTE_CAPABLE_EDITOR_IDS, buildRemoteOpenUrl, EnvironmentId } from "@kcode/contracts";
 import * as Option from "effect/Option";
 import { describe, expect, it } from "vite-plus/test";
 
@@ -132,7 +132,7 @@ describe("resolveRemoteOpenState", () => {
 });
 
 describe("remoteFallbackEditors", () => {
-  it("keeps the VS Code fallback for remote links on a Mac", () => {
+  it("offers every remote-capable editor for remote links on a Mac", () => {
     expect(
       remoteFallbackEditors({
         userAgent:
@@ -140,7 +140,7 @@ describe("remoteFallbackEditors", () => {
         platform: "MacIntel",
         maxTouchPoints: 0,
       }),
-    ).toEqual(["vscode"]);
+    ).toEqual(REMOTE_CAPABLE_EDITOR_IDS);
   });
 });
 

@@ -161,12 +161,10 @@ export function useRemoteOpenState(environmentId: EnvironmentId | null): RemoteO
   return useRemoteOpenResolution(environmentId).state;
 }
 
-const REMOTE_FALLBACK_EDITORS: ReadonlyArray<EditorId> = ["vscode"];
-
-// Phone and tablet browsers have no desktop editor to receive a vscode:// remote link.
+// Phone and tablet browsers have no desktop editor to receive a remote editor link.
 export function remoteFallbackEditors(identity: BrowserIdentity): ReadonlyArray<EditorId> {
   const os = browserClientOs(identity);
-  return os === "iOS" || os === "Android" ? [] : REMOTE_FALLBACK_EDITORS;
+  return os === "iOS" || os === "Android" ? [] : REMOTE_CAPABLE_EDITOR_IDS;
 }
 
 // Probed once per page: installed editors rarely change, and the probe spawns processes.
