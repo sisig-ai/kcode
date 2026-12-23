@@ -15,6 +15,7 @@ import {
   useManagedRelayHostRequests,
   useManagedTunnelUsage,
 } from "../../cloud/managedRelayState";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { relayFailureReason } from "../../cloud/relayFailureReason";
 import { relayEnvironmentDiscovery } from "../../state/relay";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -264,7 +265,7 @@ export function KCodeConnectUserProfilePage() {
           ? {
               actionProps: {
                 children: gt`Copy trace ID`,
-                onClick: () => void navigator.clipboard?.writeText(traceId),
+                onClick: () => void writeTextToClipboard(traceId).catch(() => undefined),
               },
               actionVariant: "outline",
             }

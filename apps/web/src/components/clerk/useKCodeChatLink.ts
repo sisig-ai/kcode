@@ -13,6 +13,7 @@ import {
 } from "../../cloud/managedRelayState";
 import { readLocalApi } from "../../localApi";
 import { useAtomCommand } from "../../state/use-atom-command";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { toastManager } from "../ui/toast";
 
 function reportFailure(title: string, cause: unknown, m: M) {
@@ -25,7 +26,7 @@ function reportFailure(title: string, cause: unknown, m: M) {
       ? {
           secondaryActionProps: {
             children: m(msg("Copy trace ID")),
-            onClick: () => void navigator.clipboard?.writeText(traceId),
+            onClick: () => void writeTextToClipboard(traceId).catch(() => undefined),
           },
         }
       : undefined,

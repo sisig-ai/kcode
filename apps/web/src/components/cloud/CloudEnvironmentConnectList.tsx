@@ -39,6 +39,7 @@ import { useRelayEnvironmentDiscovery, useRetainedRelayEnvironments } from "~/st
 import { useAtomCommand } from "~/state/use-atom-command";
 import { ConnectionStatusDot } from "../ConnectionStatusDot";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
+import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { ITEM_ROW_CLASSNAME, ITEM_ROW_INNER_CLASSNAME } from "../settings/itemRows";
 import { Checkbox } from "../ui/checkbox";
 import { Button } from "../ui/button";
@@ -203,7 +204,7 @@ export function CloudEnvironmentConnectRows({
         ? {
             secondaryActionProps: {
               children: gt`Copy trace ID`,
-              onClick: () => void navigator.clipboard?.writeText(traceId),
+              onClick: () => void writeTextToClipboard(traceId).catch(() => undefined),
             },
           }
         : undefined,
