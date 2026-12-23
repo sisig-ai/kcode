@@ -2595,7 +2595,6 @@
   "1ccb63be368ad475": [["environment"], " now has another way to connect."],
   "1cd07ed99a80c170": "Commit and pull request writing",
   "1cd9f4b9279781b9": "Failed to copy MCP URL to the clipboard.",
-  "1ce80527564916b0": [["author"], " · ", ["date"]],
   "1ce8ed8a85af072d": [["used"], "% used · ", ["timeLeft"], "% of the window left"],
   "1cf2373daf02a8f3": "Turn on project knowledge for a project to give it a wiki.",
   "1cf82eac83527dee": "Battery saver",
@@ -3777,7 +3776,6 @@
   "2a38ecc77815d9a8": "Agents keep waiting while the system frees up memory.",
   "2a435a2cd78d4894": "Could not stop the background check",
   "2a453f0b6ad9d1a2": "Expiry",
-  "2a478db739aa7026": "Link card",
   "2a4f4579de5fe8cc": [
     "This environment is managed by ",
     {
@@ -5031,6 +5029,8 @@
   "36e52cafc2686202": "Connect to this environment to change its icon.",
   "36e77667a9ed5c1a": "Purple",
   "36e79f10e316305e": "Preview limited to 1,000 pages.",
+  "d018016efa59ce5b": "Conflict",
+  "7a3ecdbd47bd6023": "Stale",
   "36e9e783c4619af1": "That file is not a project knowledge snapshot.",
   "36ece9a6a959f73c": "Could not start the clone.",
   "36f90da0385c22bf": ["Connecting to ", ["target"], "…"],
@@ -10291,7 +10291,6 @@
   "6a79152ed8331ff2": "Git initialization failed",
   "6a7eefcdebd51956": "The environment credential is invalid.",
   "6a7f69bef2f46ade": ["in ", ["hours"], "h"],
-  "6a848cf3f08f83c7": ["Since ", ["since"]],
   "6a88a05cfa0ac542": "Dropped claims",
   "6a89b55580e58502": "Search environments",
   "6a8b89b94e69fc3b": "Copy",
@@ -10722,6 +10721,7 @@
     ]
   ],
   "6ddaa7b4e9749a6d": "An artifact with this name already exists.",
+  "e76a8886a977ac45": "Filter artifacts",
   "6dea28e4ed139a6b": "Good evening",
   "6df173423afc9e8e": "Before the cache expires (beta)",
   "6df4c22a9ae17336": "Manage usage",
@@ -10881,6 +10881,7 @@
   "6eefc4a4a2fea182": "Code",
   "6efe47ed9a984825": "Transcript cleanup failed",
   "6f04b8b53894d05c": "Back to artifact list",
+  "be53fcb88a74fd09": "Edit",
   "6f06b922ea9c03e7": "Machine not in this app",
   "6f07262f55e55748": "Connected",
   "6f0b47519a5e3916": "Port forwarding needs the desktop app.",
@@ -11147,6 +11148,8 @@
   "728196a992e71c49": "Remove this project everywhere",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "No background checks yet.",
+  "e21bfe5194a59cbc": "Since",
+  "b17542906fb535b8": "Background check",
   "7287d28a4bf28db4": "Select fewer than 200,000 cells to copy.",
   "728bf6edd6312270": [["host"], " starts iOS Simulators in the cloud with Expo Simulators."],
   "728c07da35340d07": "Un-settle",
@@ -13553,13 +13556,6 @@
   "8997cba2abc2b94f": "Only apps you approve can use it. You can turn it off in Settings.",
   "899d14ca4313cbfc": "Could not deregister the server.",
   "899ec4546eafb0cc": "Full access here",
-  "89a029aa46de4000": [
-    "Done when: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "89a040a6dd89cf27": "Check KCode Connect",
   "89a13c7190850571": "All repositories",
   "89a3fea6475d9385": ["Open ", ["path"], " in editor"],
@@ -14824,6 +14820,15 @@
   "986d460ef539bde2": "Expand composer",
   "98707f319f98bb28": "No comments yet.",
   "987796c2241442d7": "Closed",
+  "3ffc5fa62f338f86": "Evidence:",
+  "82b6ce98a5ba819a": "Resolution:",
+  "a9018d98874f3c09": [
+    "Overdue: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "987f9aa263ef7cfd": "Rewind chat to before this message. Your prompt and attachments return to the composer. “Revert repositories too” also undoes your own edits in this thread’s repository worktrees. Files in the project folder itself stay as they are.",
   "987ff891b1715764": [
     "From your ",
@@ -19664,6 +19669,7 @@
   ],
   "c8e5d8e9e51be6fb": "Reload",
   "c8f0f8e2a96c2780": "Edit artifact",
+  "2a8a7cfaba4be02b": "Select an artifact",
   "c8f1a564df775b96": "Rename",
   "c90f05b0ffda7189": [
     "synced",
@@ -19680,6 +19686,9 @@
   "c92235c56e643800": [["provider"], " provider status"],
   "c92657bb7f2293ff": "Needs approval",
   "c9279c7c59fe6067": "Drop",
+  "fe3d93e81ab47e7c": "Done when:",
+  "b0e6799f324ba022": "Flag:",
+  "5485835634db6262": "Thread:",
   "c92c71007261fb79": "Review submitted",
   "c92ee2b4eb62994b": ["This app downloaded nothing, not ", ["version"], " or newer."],
   "c935146ed628e321": "This preview exceeds the size limit. Changes shown are incomplete.",
@@ -20907,6 +20916,7 @@
   "d53c97cf01e3411f": "Good morning",
   "d53e5e16b5632f2a": "Use variables with !, &&, ||, and parentheses.",
   "d54c69d8ad2dd857": ["Unlink ", ["cardKey"]],
+  "94b26746c473c788": "Link card",
   "d55514f06c3526dd": "Rename the settings sections",
   "d55b31cfbd775004": "Could not start a side chat.",
   "d5604fd43cb6d42a": ["Open this thread on ", ["label"], " to see this visual."],
@@ -21431,7 +21441,6 @@
   "d9616016cec56426": ["Make sure KCode is running on ", ["host"], "."],
   "d963b815412a7698": "Copy shortcut",
   "d967b0104ee266d8": "Has conflicts",
-  "d9693b809aee697f": ["Background check · ", ["outcome"], " · ", ["time"]],
   "d97769037cd3f5c1": "Personal Skill",
   "d97b3b273277772c": "Fit image",
   "d97bd3895f42af39": "Relay rejected an expired environment link proof.",
@@ -23144,6 +23153,7 @@
   "eb9a5eca00ab1289": "Set up an MCP server",
   "eb9b861bbe2728a8": ["Linked ", ["label"]],
   "eba0952029b22fe8": "Memories",
+  "58a56cb3f0905132": "Show more",
   "eba79691ca074ef8": "None",
   "ebabfd5ade14ab44": "Review comment",
   "ebae9b409a1fa046": "Open VSX returned an unexpectedly large manifest.",

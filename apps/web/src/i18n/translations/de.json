@@ -2607,7 +2607,6 @@
   "1ccb63be368ad475": [["environment"], " hat jetzt eine weitere Verbindungsmöglichkeit."],
   "1cd07ed99a80c170": "Commit- und Pull-Request-Texte",
   "1cd9f4b9279781b9": "Die MCP-URL konnte nicht in die Zwischenablage kopiert werden.",
-  "1ce80527564916b0": [["author"], " · ", ["date"]],
   "1ce8ed8a85af072d": [["used"], " % verbraucht · ", ["timeLeft"], " % des Zeitfensters übrig"],
   "1cf2373daf02a8f3": "Schalte Projektwissen für ein Projekt ein, damit es ein Wiki erhält.",
   "1cf82eac83527dee": "Energiesparen",
@@ -3799,7 +3798,6 @@
   "2a38ecc77815d9a8": "Agents warten immer wieder, während das System Arbeitsspeicher freigibt.",
   "2a435a2cd78d4894": "Die Hintergrundprüfung konnte nicht gestoppt werden",
   "2a453f0b6ad9d1a2": "Ablauf",
-  "2a478db739aa7026": "Karte verknüpfen",
   "2a4f4579de5fe8cc": [
     "Diese Umgebung wird von ",
     {
@@ -5062,6 +5060,8 @@
   "36e52cafc2686202": "Verbinde dich mit dieser Umgebung, um ihr Symbol zu ändern.",
   "36e77667a9ed5c1a": "Lila",
   "36e79f10e316305e": "Vorschau auf 1.000 Seiten begrenzt.",
+  "d018016efa59ce5b": "Konflikt",
+  "7a3ecdbd47bd6023": "Veraltet",
   "36e9e783c4619af1": "Diese Datei ist kein Projektwissens-Snapshot.",
   "36ece9a6a959f73c": "Das Klonen konnte nicht gestartet werden.",
   "36f90da0385c22bf": ["Verbindung zu ", ["target"], " wird hergestellt…"],
@@ -10409,7 +10409,6 @@
   "6a79152ed8331ff2": "Git-Initialisierung fehlgeschlagen",
   "6a7eefcdebd51956": "Die Zugangsdaten der Umgebung sind ungültig.",
   "6a7f69bef2f46ade": ["in ", ["hours"], " Std."],
-  "6a848cf3f08f83c7": ["Seit ", ["since"]],
   "6a88a05cfa0ac542": "Verworfene Aussagen",
   "6a89b55580e58502": "Umgebungen durchsuchen",
   "6a8b89b94e69fc3b": "Kopieren",
@@ -10860,6 +10859,7 @@
     ]
   ],
   "6ddaa7b4e9749a6d": "Ein Artefakt mit diesem Namen existiert bereits.",
+  "e76a8886a977ac45": "Artefakte filtern",
   "6dea28e4ed139a6b": "Guten Abend",
   "6df173423afc9e8e": "Bevor der Cache abläuft (Beta)",
   "6df4c22a9ae17336": "Nutzung verwalten",
@@ -11018,6 +11018,7 @@
   "6eefc4a4a2fea182": "Code",
   "6efe47ed9a984825": "Transkriptbereinigung fehlgeschlagen",
   "6f04b8b53894d05c": "Zurück zur Artefaktliste",
+  "be53fcb88a74fd09": "Bearbeiten",
   "6f06b922ea9c03e7": "Rechner nicht in dieser App",
   "6f07262f55e55748": "Verbunden",
   "6f0b47519a5e3916": "Portweiterleitung braucht die Desktop-App.",
@@ -11292,6 +11293,8 @@
   "728196a992e71c49": "Dieses Projekt überall entfernen",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Noch keine Hintergrundprüfungen.",
+  "e21bfe5194a59cbc": "Seit",
+  "b17542906fb535b8": "Hintergrundprüfung",
   "7287d28a4bf28db4": "Wähle weniger als 200.000 Zellen zum Kopieren aus.",
   "728bf6edd6312270": [["host"], " startet iOS-Simulatoren in der Cloud mit Expo Simulators."],
   "728c07da35340d07": "Erledigt aufheben",
@@ -13714,13 +13717,6 @@
   "8997cba2abc2b94f": "Nur von dir genehmigte Apps können sie nutzen. Du kannst sie in den Einstellungen abschalten.",
   "899d14ca4313cbfc": "Der Server konnte nicht abgemeldet werden.",
   "899ec4546eafb0cc": "Vollzugriff hier",
-  "89a029aa46de4000": [
-    "Erledigt, wenn: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "89a040a6dd89cf27": "Check KCode Connect",
   "89a13c7190850571": "Alle Repositorys",
   "89a3fea6475d9385": [["path"], " im Editor öffnen"],
@@ -15006,6 +15002,15 @@
   "986d460ef539bde2": "Eingabefeld vergrößern",
   "98707f319f98bb28": "Noch keine Kommentare.",
   "987796c2241442d7": "Geschlossen",
+  "3ffc5fa62f338f86": "Nachweis:",
+  "82b6ce98a5ba819a": "Lösung:",
+  "a9018d98874f3c09": [
+    "Überfällig: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "987f9aa263ef7cfd": "Chat auf den Stand vor dieser Nachricht zurückspulen. Dein Prompt und deine Anhänge kehren ins Eingabefeld zurück. „Auch Repositorys zurücksetzen“ macht auch deine eigenen Änderungen in den Repository-Worktrees dieses Threads rückgängig. Dateien im Projektordner selbst bleiben unverändert.",
   "987ff891b1715764": [
     "Aus deinem ",
@@ -19925,6 +19930,7 @@
   ],
   "c8e5d8e9e51be6fb": "Neu laden",
   "c8f0f8e2a96c2780": "Artefakt bearbeiten",
+  "2a8a7cfaba4be02b": "Artefakt auswählen",
   "c8f1a564df775b96": "Umbenennen",
   "c90f05b0ffda7189": [
     "synchronisiert",
@@ -19941,6 +19947,9 @@
   "c92235c56e643800": ["Status des Anbieters ", ["provider"]],
   "c92657bb7f2293ff": "Genehmigung nötig",
   "c9279c7c59fe6067": "Verwerfen",
+  "fe3d93e81ab47e7c": "Erledigt, wenn:",
+  "b0e6799f324ba022": "Markierung:",
+  "5485835634db6262": "Thread:",
   "c92c71007261fb79": "Review abgeschickt",
   "c92ee2b4eb62994b": ["Diese App hat nichts heruntergeladen, weder ", ["version"], " noch neuer."],
   "c935146ed628e321": "Diese Vorschau überschreitet das Größenlimit. Die angezeigten Änderungen sind unvollständig.",
@@ -21208,6 +21217,7 @@
   "d53c97cf01e3411f": "Guten Morgen",
   "d53e5e16b5632f2a": "Verwende Variablen mit !, &&, || und Klammern.",
   "d54c69d8ad2dd857": ["Entknüpfen: ", ["cardKey"]],
+  "94b26746c473c788": "Karte verknüpfen",
   "d55514f06c3526dd": "Die Einstellungsbereiche umbenennen",
   "d55b31cfbd775004": "Nebenchat konnte nicht gestartet werden.",
   "d5604fd43cb6d42a": ["Öffne diesen Thread auf ", ["label"], ", um diese Darstellung zu sehen."],
@@ -21730,7 +21740,6 @@
   "d9616016cec56426": ["Make sure KCode is running on ", ["host"], "."],
   "d963b815412a7698": "Tastenkürzel kopieren",
   "d967b0104ee266d8": "Hat Konflikte",
-  "d9693b809aee697f": ["Hintergrundprüfung · ", ["outcome"], " · ", ["time"]],
   "d97769037cd3f5c1": "Persönlicher Skill",
   "d97b3b273277772c": "Bild einpassen",
   "d97bd3895f42af39": "Das Relay hat einen abgelaufenen Nachweis für die Umgebungsverknüpfung abgelehnt.",
@@ -23473,6 +23482,7 @@
   "eb9a5eca00ab1289": "MCP-Server einrichten",
   "eb9b861bbe2728a8": [["label"], " verknüpft"],
   "eba0952029b22fe8": "Erinnerungen",
+  "58a56cb3f0905132": "Mehr anzeigen",
   "eba79691ca074ef8": "Keine",
   "ebabfd5ade14ab44": "Review-Kommentar",
   "ebae9b409a1fa046": "Open VSX hat ein unerwartet großes Manifest zurückgegeben.",

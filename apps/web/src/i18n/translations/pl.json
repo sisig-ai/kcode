@@ -2764,7 +2764,6 @@
   "1ccb63be368ad475": ["Środowisko ", ["environment"], " ma teraz inny sposób połączenia."],
   "1cd07ed99a80c170": "Pisanie commitów i pull requestów",
   "1cd9f4b9279781b9": "Nie udało się skopiować adresu URL MCP do schowka.",
-  "1ce80527564916b0": [["author"], " · ", ["date"]],
   "1ce8ed8a85af072d": ["Wykorzystano ", ["used"], "% · okna zostało ", ["timeLeft"], "%"],
   "1cf2373daf02a8f3": "Włącz wiedzę projektu, aby dać projektowi wiki.",
   "1cf82eac83527dee": "Oszczędzanie baterii",
@@ -4040,7 +4039,6 @@
   "2a38ecc77815d9a8": "Agenci ciągle czekają, aż system zwolni pamięć.",
   "2a435a2cd78d4894": "Nie udało się zatrzymać sprawdzenia w tle",
   "2a453f0b6ad9d1a2": "Ważność",
-  "2a478db739aa7026": "Powiąż kartę",
   "2a4f4579de5fe8cc": [
     "To środowisko jest zarządzane przez ",
     {
@@ -5354,6 +5352,8 @@
   "36e52cafc2686202": "Połącz się z tym środowiskiem, aby zmienić jego ikonę.",
   "36e77667a9ed5c1a": "Purpurowy",
   "36e79f10e316305e": "Podgląd ograniczony do 1000 stron.",
+  "d018016efa59ce5b": "Konflikt",
+  "7a3ecdbd47bd6023": "Nieaktualne",
   "36e9e783c4619af1": "Ten plik nie jest migawką wiedzy projektu.",
   "36ece9a6a959f73c": "Nie udało się rozpocząć klonowania.",
   "36f90da0385c22bf": ["Łączenie z ", ["target"], "…"],
@@ -11055,7 +11055,6 @@
   "6a79152ed8331ff2": "Inicjalizacja gita nie powiodła się",
   "6a7eefcdebd51956": "Poświadczenie środowiska jest nieprawidłowe.",
   "6a7f69bef2f46ade": ["za ", ["hours"], " godz."],
-  "6a848cf3f08f83c7": ["Od ", ["since"]],
   "6a88a05cfa0ac542": "Odrzucone twierdzenia",
   "6a89b55580e58502": "Szukaj środowisk",
   "6a8b89b94e69fc3b": "Kopiuj",
@@ -11555,6 +11554,7 @@
     ]
   ],
   "6ddaa7b4e9749a6d": "Artefakt o tej nazwie już istnieje.",
+  "e76a8886a977ac45": "Filtruj artefakty",
   "6dea28e4ed139a6b": "Dobry wieczór",
   "6df173423afc9e8e": "Zanim wygaśnie pamięć podręczna (beta)",
   "6df4c22a9ae17336": "Zarządzaj użyciem",
@@ -11716,6 +11716,7 @@
   "6eefc4a4a2fea182": "Kod",
   "6efe47ed9a984825": "Czyszczenie transkrypcji nie powiodło się",
   "6f04b8b53894d05c": "Wróć do listy artefaktów",
+  "be53fcb88a74fd09": "Edytuj",
   "6f06b922ea9c03e7": "Komputer nie jest w tej aplikacji",
   "6f07262f55e55748": "Połączono",
   "6f0b47519a5e3916": "Przekierowanie portów wymaga aplikacji desktopowej.",
@@ -12002,6 +12003,8 @@
   "728196a992e71c49": "Usuń ten projekt wszędzie",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Nie ma jeszcze sprawdzeń w tle.",
+  "e21bfe5194a59cbc": "Początek",
+  "b17542906fb535b8": "Sprawdzenie w tle",
   "7287d28a4bf28db4": "Zaznacz mniej niż 200 000 komórek, aby skopiować.",
   "728bf6edd6312270": [["host"], " uruchamia symulatory iOS w chmurze za pomocą Expo Simulators."],
   "728c07da35340d07": "Cofnij dokończenie",
@@ -14592,13 +14595,6 @@
   "8997cba2abc2b94f": "Mogą go używać tylko aplikacje, które zatwierdzisz. Możesz go wyłączyć w Ustawieniach.",
   "899d14ca4313cbfc": "Nie udało się wyrejestrować serwera.",
   "899ec4546eafb0cc": "Pełny dostęp tutaj",
-  "89a029aa46de4000": [
-    "Gotowe, gdy: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "89a040a6dd89cf27": "Check KCode Connect",
   "89a13c7190850571": "Wszystkie repozytoria",
   "89a3fea6475d9385": ["Otwórz ", ["path"], " w edytorze"],
@@ -15945,6 +15941,15 @@
   "986d460ef539bde2": "Rozwiń kompozytor",
   "98707f319f98bb28": "Brak komentarzy.",
   "987796c2241442d7": "Zamknięto",
+  "3ffc5fa62f338f86": "Dowody:",
+  "82b6ce98a5ba819a": "Rozwiązanie:",
+  "a9018d98874f3c09": [
+    "Po terminie: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "987f9aa263ef7cfd": "Przewiń czat do miejsca przed tą wiadomością. Twój prompt i załączniki wracają do kompozytora. Opcja “Przywróć też repozytoria” cofa również Twoje własne edycje w worktree repozytoriów tego wątku. Pliki w samym folderze projektu pozostają bez zmian.",
   "987ff891b1715764": [
     "Z Twojej historii ",
@@ -21316,6 +21321,7 @@
   ],
   "c8e5d8e9e51be6fb": "Przeładuj",
   "c8f0f8e2a96c2780": "Edytuj artefakt",
+  "2a8a7cfaba4be02b": "Wybierz artefakt",
   "c8f1a564df775b96": "Zmień nazwę",
   "c90f05b0ffda7189": [
     "zsynchronizowano",
@@ -21332,6 +21338,9 @@
   "c92235c56e643800": ["Status dostawcy ", ["provider"]],
   "c92657bb7f2293ff": "Wymaga zatwierdzenia",
   "c9279c7c59fe6067": "Porzuć",
+  "fe3d93e81ab47e7c": "Gotowe, gdy:",
+  "b0e6799f324ba022": "Flaga:",
+  "5485835634db6262": "Wątek:",
   "c92c71007261fb79": "Przesłano przegląd",
   "c92ee2b4eb62994b": ["Ta aplikacja nic nie pobrała, ani ", ["version"], ", ani nowszego."],
   "c935146ed628e321": "Ten podgląd przekracza limit rozmiaru. Wyświetlone zmiany są niekompletne.",
@@ -22668,6 +22677,7 @@
   "d53c97cf01e3411f": "Dzień dobry",
   "d53e5e16b5632f2a": "Używaj zmiennych z !, &&, || i nawiasów.",
   "d54c69d8ad2dd857": ["Odłącz: ", ["cardKey"]],
+  "94b26746c473c788": "Powiąż kartę",
   "d55514f06c3526dd": "Zmień nazwy sekcji ustawień",
   "d55b31cfbd775004": "Nie udało się rozpocząć czatu bocznego.",
   "d5604fd43cb6d42a": ["Otwórz ten wątek na ", ["label"], ", aby zobaczyć ten element wizualny."],
@@ -23209,7 +23219,6 @@
   "d9616016cec56426": ["Make sure KCode is running on ", ["host"], "."],
   "d963b815412a7698": "Kopiuj skrót",
   "d967b0104ee266d8": "Z konfliktami",
-  "d9693b809aee697f": ["Sprawdzenie w tle · ", ["outcome"], " · ", ["time"]],
   "d97769037cd3f5c1": "Umiejętność osobista",
   "d97b3b273277772c": "Dopasuj obraz",
   "d97bd3895f42af39": "Relay odrzuciło wygasły dowód powiązania środowiska.",
@@ -25040,6 +25049,7 @@
   "eb9a5eca00ab1289": "Skonfiguruj serwer MCP",
   "eb9b861bbe2728a8": ["Powiązano ", ["label"]],
   "eba0952029b22fe8": "Wspomnienia",
+  "58a56cb3f0905132": "Pokaż więcej",
   "eba79691ca074ef8": "Brak",
   "ebabfd5ade14ab44": "Komentarz przeglądu",
   "ebae9b409a1fa046": "Open VSX zwróciło nieoczekiwanie duży manifest.",

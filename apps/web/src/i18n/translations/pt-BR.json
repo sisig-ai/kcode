@@ -2616,7 +2616,6 @@
   "1ccb63be368ad475": [["environment"], " agora tem outra forma de conexão."],
   "1cd07ed99a80c170": "Escrita de commits e pull requests",
   "1cd9f4b9279781b9": "Falha ao copiar a URL do MCP para a área de transferência.",
-  "1ce80527564916b0": [["author"], " · ", ["date"]],
   "1ce8ed8a85af072d": [["used"], "% usado · ", ["timeLeft"], "% da janela restante"],
   "1cf2373daf02a8f3": "Ative o conhecimento do projeto para dar um wiki a ele.",
   "1cf82eac83527dee": "Economia de bateria",
@@ -3817,7 +3816,6 @@
   "2a38ecc77815d9a8": "Os agentes ficam esperando enquanto o sistema libera memória.",
   "2a435a2cd78d4894": "Não foi possível parar a verificação em segundo plano",
   "2a453f0b6ad9d1a2": "Validade",
-  "2a478db739aa7026": "Vincular cartão",
   "2a4f4579de5fe8cc": [
     "Este ambiente é gerenciado por ",
     {
@@ -5069,6 +5067,8 @@
   "36e52cafc2686202": "Conecte-se a este ambiente para alterar o ícone.",
   "36e77667a9ed5c1a": "Roxo",
   "36e79f10e316305e": "Pré-visualização limitada a 1.000 páginas.",
+  "d018016efa59ce5b": "Conflito",
+  "7a3ecdbd47bd6023": "Desatualizado",
   "36e9e783c4619af1": "Esse arquivo não é um snapshot de conhecimento do projeto.",
   "36ece9a6a959f73c": "Não foi possível iniciar o clone.",
   "36f90da0385c22bf": ["Conectando a ", ["target"], "…"],
@@ -10399,7 +10399,6 @@
   "6a79152ed8331ff2": "Falha ao inicializar o Git",
   "6a7eefcdebd51956": "A credencial do ambiente é inválida.",
   "6a7f69bef2f46ade": ["em ", ["hours"], " h"],
-  "6a848cf3f08f83c7": ["Desde ", ["since"]],
   "6a88a05cfa0ac542": "Alegações descartadas",
   "6a89b55580e58502": "Pesquisar ambientes",
   "6a8b89b94e69fc3b": "Copiar",
@@ -10835,6 +10834,7 @@
     ]
   ],
   "6ddaa7b4e9749a6d": "Já existe um artefato com esse nome.",
+  "e76a8886a977ac45": "Filtrar artefatos",
   "6dea28e4ed139a6b": "Boa noite",
   "6df173423afc9e8e": "Antes de o cache expirar (beta)",
   "6df4c22a9ae17336": "Gerenciar uso",
@@ -10994,6 +10994,7 @@
   "6eefc4a4a2fea182": "Código",
   "6efe47ed9a984825": "Falha ao limpar a transcrição",
   "6f04b8b53894d05c": "Voltar à lista de artefatos",
+  "be53fcb88a74fd09": "Editar",
   "6f06b922ea9c03e7": "Máquina fora deste app",
   "6f07262f55e55748": "Conectado",
   "6f0b47519a5e3916": "O encaminhamento de portas precisa do app para desktop.",
@@ -11268,6 +11269,8 @@
   "728196a992e71c49": "Remover este projeto de todos os lugares",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Ainda não há verificações em segundo plano.",
+  "e21bfe5194a59cbc": "Desde",
+  "b17542906fb535b8": "Verificação em segundo plano",
   "7287d28a4bf28db4": "Selecione menos de 200.000 células para copiar.",
   "728bf6edd6312270": [["host"], " inicia iOS Simulators na nuvem com o Expo Simulators."],
   "728c07da35340d07": "Reabrir",
@@ -13710,13 +13713,6 @@
   "8997cba2abc2b94f": "Só os apps que você aprovar podem usá-lo. Você pode desativá-lo nas Configurações.",
   "899d14ca4313cbfc": "Não foi possível cancelar o registro do servidor.",
   "899ec4546eafb0cc": "Acesso total aqui",
-  "89a029aa46de4000": [
-    "Concluído quando: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "89a040a6dd89cf27": "Check KCode Connect",
   "89a13c7190850571": "Todos os repositórios",
   "89a3fea6475d9385": ["Abrir ", ["path"], " no editor"],
@@ -14993,6 +14989,15 @@
   "986d460ef539bde2": "Expandir o editor de mensagens",
   "98707f319f98bb28": "Nenhum comentário ainda.",
   "987796c2241442d7": "Fechado",
+  "3ffc5fa62f338f86": "Evidências:",
+  "82b6ce98a5ba819a": "Resolução:",
+  "a9018d98874f3c09": [
+    "Atrasado: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "987f9aa263ef7cfd": "Volta o chat para antes desta mensagem. Seu prompt e seus anexos voltam para o editor de mensagens. “Reverter repositórios também” desfaz também suas próprias edições nos worktrees de repositório desta thread. Os arquivos na própria pasta do projeto permanecem como estão.",
   "987ff891b1715764": [
     "Do seu histórico do ",
@@ -19897,6 +19902,7 @@
   ],
   "c8e5d8e9e51be6fb": "Recarregar",
   "c8f0f8e2a96c2780": "Editar artefato",
+  "2a8a7cfaba4be02b": "Selecione um artefato",
   "c8f1a564df775b96": "Renomear",
   "c90f05b0ffda7189": [
     "sincronizado",
@@ -19913,6 +19919,9 @@
   "c92235c56e643800": ["Status do provedor ", ["provider"]],
   "c92657bb7f2293ff": "Precisa de aprovação",
   "c9279c7c59fe6067": "Descartar",
+  "fe3d93e81ab47e7c": "Concluído quando:",
+  "b0e6799f324ba022": "Sinalização:",
+  "5485835634db6262": "Thread:",
   "c92c71007261fb79": "Revisão enviada",
   "c92ee2b4eb62994b": ["Este app não baixou nada, nem ", ["version"], " nem mais recente."],
   "c935146ed628e321": "Esta pré-visualização excede o limite de tamanho. As alterações mostradas estão incompletas.",
@@ -21158,6 +21167,7 @@
   "d53c97cf01e3411f": "Bom dia",
   "d53e5e16b5632f2a": "Use variáveis com !, &&, || e parênteses.",
   "d54c69d8ad2dd857": ["Desvincular ", ["cardKey"]],
+  "94b26746c473c788": "Vincular cartão",
   "d55514f06c3526dd": "Renomear as seções de configurações",
   "d55b31cfbd775004": "Não foi possível iniciar um chat paralelo.",
   "d5604fd43cb6d42a": ["Abra este thread em ", ["label"], " para ver este visual."],
@@ -21681,7 +21691,6 @@
   "d9616016cec56426": ["Make sure KCode is running on ", ["host"], "."],
   "d963b815412a7698": "Copiar atalho",
   "d967b0104ee266d8": "Tem conflitos",
-  "d9693b809aee697f": ["Verificação em segundo plano · ", ["outcome"], " · ", ["time"]],
   "d97769037cd3f5c1": "Skill pessoal",
   "d97b3b273277772c": "Ajustar imagem",
   "d97bd3895f42af39": "O relay rejeitou uma prova de vínculo de ambiente expirada.",
@@ -23411,6 +23420,7 @@
   "eb9a5eca00ab1289": "Configurar um servidor MCP",
   "eb9b861bbe2728a8": [["label"], " vinculado"],
   "eba0952029b22fe8": "Memórias",
+  "58a56cb3f0905132": "Mostrar mais",
   "eba79691ca074ef8": "Nenhum",
   "ebabfd5ade14ab44": "Comentário de revisão",
   "ebae9b409a1fa046": "O Open VSX retornou um manifesto inesperadamente grande.",

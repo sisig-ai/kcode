@@ -2632,7 +2632,6 @@
   "1ccb63be368ad475": [["environment"], " dispose maintenant d’un autre moyen de connexion."],
   "1cd07ed99a80c170": "Rédaction des commits et des pull requests",
   "1cd9f4b9279781b9": "Impossible de copier l’URL MCP dans le presse-papiers.",
-  "1ce80527564916b0": [["author"], " · ", ["date"]],
   "1ce8ed8a85af072d": [["used"], " % utilisé · ", ["timeLeft"], " % de la fenêtre restant"],
   "1cf2373daf02a8f3": "Activez les connaissances du projet pour donner un wiki à un projet.",
   "1cf82eac83527dee": "Économie de batterie",
@@ -3823,7 +3822,6 @@
   "2a38ecc77815d9a8": "Les agents attendent sans cesse que le système libère de la mémoire.",
   "2a435a2cd78d4894": "Impossible d’arrêter la vérification en arrière-plan",
   "2a453f0b6ad9d1a2": "Expiration",
-  "2a478db739aa7026": "Lier une carte",
   "2a4f4579de5fe8cc": [
     "Cet environnement est géré par ",
     {
@@ -5091,6 +5089,8 @@
   "36e52cafc2686202": "Connectez-vous à cet environnement pour changer son icône.",
   "36e77667a9ed5c1a": "Pourpre",
   "36e79f10e316305e": "Aperçu limité à 1 000 pages.",
+  "d018016efa59ce5b": "Conflit",
+  "7a3ecdbd47bd6023": "Obsolète",
   "36e9e783c4619af1": "Ce fichier n'est pas un instantané de connaissances de projet.",
   "36ece9a6a959f73c": "Impossible de lancer le clonage.",
   "36f90da0385c22bf": ["Connexion à ", ["target"], "…"],
@@ -10437,7 +10437,6 @@
   "6a79152ed8331ff2": "Échec de l’initialisation de Git",
   "6a7eefcdebd51956": "Les identifiants de l’environnement ne sont pas valides.",
   "6a7f69bef2f46ade": ["dans ", ["hours"], " h"],
-  "6a848cf3f08f83c7": ["Depuis ", ["since"]],
   "6a88a05cfa0ac542": "Affirmations écartées",
   "6a89b55580e58502": "Rechercher des environnements",
   "6a8b89b94e69fc3b": "Copier",
@@ -10885,6 +10884,7 @@
     ]
   ],
   "6ddaa7b4e9749a6d": "Un artefact porte déjà ce nom.",
+  "e76a8886a977ac45": "Filtrer les artefacts",
   "6dea28e4ed139a6b": "Bonsoir",
   "6df173423afc9e8e": "Avant l’expiration du cache (bêta)",
   "6df4c22a9ae17336": "Gérer l’utilisation",
@@ -11044,6 +11044,7 @@
   "6eefc4a4a2fea182": "Code",
   "6efe47ed9a984825": "Échec du nettoyage de la transcription",
   "6f04b8b53894d05c": "Retour à la liste des artefacts",
+  "be53fcb88a74fd09": "Modifier",
   "6f06b922ea9c03e7": "Machine absente de cette app",
   "6f07262f55e55748": "Connecté",
   "6f0b47519a5e3916": "La redirection de ports nécessite l’app de bureau.",
@@ -11318,6 +11319,8 @@
   "728196a992e71c49": "Supprimer ce projet partout",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Aucune vérification en arrière-plan pour l’instant.",
+  "e21bfe5194a59cbc": "Début",
+  "b17542906fb535b8": "Vérification en arrière-plan",
   "7287d28a4bf28db4": "Sélectionnez moins de 200 000 cellules à copier.",
   "728bf6edd6312270": [
     ["host"],
@@ -13760,13 +13763,6 @@
   "8997cba2abc2b94f": "Seules les apps que vous approuvez peuvent l’utiliser. Vous pouvez le désactiver dans les Paramètres.",
   "899d14ca4313cbfc": "Impossible de désinscrire le serveur.",
   "899ec4546eafb0cc": "Accès complet ici",
-  "89a029aa46de4000": [
-    "Terminé quand : ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "89a040a6dd89cf27": "Check KCode Connect",
   "89a13c7190850571": "Tous les dépôts",
   "89a3fea6475d9385": ["Ouvrir ", ["path"], " dans l’éditeur"],
@@ -15051,6 +15047,15 @@
   "986d460ef539bde2": "Agrandir la zone de saisie",
   "98707f319f98bb28": "Pas encore de commentaire.",
   "987796c2241442d7": "Fermé",
+  "3ffc5fa62f338f86": "Preuves :",
+  "82b6ce98a5ba819a": "Résolution :",
+  "a9018d98874f3c09": [
+    "En retard : ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "987f9aa263ef7cfd": "Ramène la discussion avant ce message. Votre prompt et vos pièces jointes reviennent dans la zone de saisie. « Annuler aussi les dépôts » annule également vos propres modifications dans les worktrees de dépôt de ce fil. Les fichiers du dossier du projet lui-même restent tels quels.",
   "987ff891b1715764": [
     "Depuis votre historique ",
@@ -19966,6 +19971,7 @@
   ],
   "c8e5d8e9e51be6fb": "Recharger",
   "c8f0f8e2a96c2780": "Modifier l’artefact",
+  "2a8a7cfaba4be02b": "Sélectionnez un artefact",
   "c8f1a564df775b96": "Renommer",
   "c90f05b0ffda7189": [
     "synchronisé",
@@ -19982,6 +19988,9 @@
   "c92235c56e643800": ["Statut du fournisseur ", ["provider"]],
   "c92657bb7f2293ff": "Approbation requise",
   "c9279c7c59fe6067": "Abandonner",
+  "fe3d93e81ab47e7c": "Terminé quand :",
+  "b0e6799f324ba022": "Alerte :",
+  "5485835634db6262": "Fil :",
   "c92c71007261fb79": "Revue soumise",
   "c92ee2b4eb62994b": ["Cette app n’a rien téléchargé, ni ", ["version"], " ni plus récent."],
   "c935146ed628e321": "Cet aperçu dépasse la taille limite. Les modifications affichées sont incomplètes.",
@@ -21234,6 +21243,7 @@
   "d53c97cf01e3411f": "Bonjour",
   "d53e5e16b5632f2a": "Utilisez des variables avec !, &&, || et des parenthèses.",
   "d54c69d8ad2dd857": ["Dissocier ", ["cardKey"]],
+  "94b26746c473c788": "Lier une carte",
   "d55514f06c3526dd": "Renommer les sections des réglages",
   "d55b31cfbd775004": "Impossible de démarrer une discussion annexe.",
   "d5604fd43cb6d42a": ["Ouvrez ce fil sur ", ["label"], " pour voir ce visuel."],
@@ -21757,7 +21767,6 @@
   "d9616016cec56426": ["Make sure KCode is running on ", ["host"], "."],
   "d963b815412a7698": "Copier le raccourci",
   "d967b0104ee266d8": "A des conflits",
-  "d9693b809aee697f": ["Vérification en arrière-plan · ", ["outcome"], " · ", ["time"]],
   "d97769037cd3f5c1": "Skill personnel",
   "d97b3b273277772c": "Ajuster l’image",
   "d97bd3895f42af39": "Le relais a rejeté une preuve d’association d’environnement expirée.",
@@ -23495,6 +23504,7 @@
   "eb9a5eca00ab1289": "Configurer un serveur MCP",
   "eb9b861bbe2728a8": [["label"], " associé"],
   "eba0952029b22fe8": "Souvenirs",
+  "58a56cb3f0905132": "Afficher plus",
   "eba79691ca074ef8": "Aucun",
   "ebabfd5ade14ab44": "Commentaire de revue",
   "ebae9b409a1fa046": "Open VSX a renvoyé un manifeste anormalement volumineux.",

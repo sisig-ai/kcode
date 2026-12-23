@@ -2600,7 +2600,6 @@
   "1ccb63be368ad475": [["environment"], " har nu ytterligare ett sätt att ansluta."],
   "1cd07ed99a80c170": "Skrivande av commits och pull requests",
   "1cd9f4b9279781b9": "Kunde inte kopiera MCP-URL:en till urklipp.",
-  "1ce80527564916b0": [["author"], " · ", ["date"]],
   "1ce8ed8a85af072d": [["used"], " % använt · ", ["timeLeft"], " % av fönstret kvar"],
   "1cf2373daf02a8f3": "Slå på projektkunskap för ett projekt för att ge det en wiki.",
   "1cf82eac83527dee": "Batterisparläge",
@@ -3795,7 +3794,6 @@
   "2a38ecc77815d9a8": "Agenterna väntar hela tiden medan systemet frigör minne.",
   "2a435a2cd78d4894": "Det gick inte att stoppa bakgrundskontrollen",
   "2a453f0b6ad9d1a2": "Utgång",
-  "2a478db739aa7026": "Länka kort",
   "2a4f4579de5fe8cc": [
     "Den här miljön hanteras av ",
     {
@@ -5046,6 +5044,8 @@
   "36e52cafc2686202": "Anslut till den här miljön för att ändra dess ikon.",
   "36e77667a9ed5c1a": "Lila",
   "36e79f10e316305e": "Förhandsvisningen är begränsad till 1 000 sidor.",
+  "d018016efa59ce5b": "Konflikt",
+  "7a3ecdbd47bd6023": "Inaktuell",
   "36e9e783c4619af1": "Filen är inte en projektkunskapssnapshot.",
   "36ece9a6a959f73c": "Kunde inte starta kloningen.",
   "36f90da0385c22bf": ["Ansluter till ", ["target"], "…"],
@@ -10333,7 +10333,6 @@
   "6a79152ed8331ff2": "Git-initieringen misslyckades",
   "6a7eefcdebd51956": "Miljöns autentiseringsuppgift är ogiltig.",
   "6a7f69bef2f46ade": ["om ", ["hours"], " h"],
-  "6a848cf3f08f83c7": ["Sedan ", ["since"]],
   "6a88a05cfa0ac542": "Borttagna påståenden",
   "6a89b55580e58502": "Sök miljöer",
   "6a8b89b94e69fc3b": "Kopiera",
@@ -10772,6 +10771,7 @@
     ]
   ],
   "6ddaa7b4e9749a6d": "Det finns redan en artefakt med det namnet.",
+  "e76a8886a977ac45": "Filtrera artefakter",
   "6dea28e4ed139a6b": "God kväll",
   "6df173423afc9e8e": "Innan cachen går ut (beta)",
   "6df4c22a9ae17336": "Hantera användning",
@@ -10931,6 +10931,7 @@
   "6eefc4a4a2fea182": "Kod",
   "6efe47ed9a984825": "Det gick inte att städa transkriptionen",
   "6f04b8b53894d05c": "Tillbaka till artefaktlistan",
+  "be53fcb88a74fd09": "Redigera",
   "6f06b922ea9c03e7": "Datorn finns inte i den här appen",
   "6f07262f55e55748": "Ansluten",
   "6f0b47519a5e3916": "Portvidarebefordring kräver skrivbordsappen.",
@@ -11201,6 +11202,8 @@
   "728196a992e71c49": "Ta bort projektet överallt",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Inga bakgrundskontroller än.",
+  "e21bfe5194a59cbc": "Start",
+  "b17542906fb535b8": "Bakgrundskontroll",
   "7287d28a4bf28db4": "Markera färre än 200 000 celler för att kopiera.",
   "728bf6edd6312270": [["host"], " startar iOS-simulatorer i molnet med Expo Simulators."],
   "728c07da35340d07": "Markera som ej klar",
@@ -13622,13 +13625,6 @@
   "8997cba2abc2b94f": "Bara appar du godkänner kan använda den. Du kan stänga av det i Inställningar.",
   "899d14ca4313cbfc": "Kunde inte avregistrera servern.",
   "899ec4546eafb0cc": "Full åtkomst här",
-  "89a029aa46de4000": [
-    "Klart när: ",
-    {
-      "i": 1,
-      "v": "v"
-    }
-  ],
   "89a040a6dd89cf27": "Check KCode Connect",
   "89a13c7190850571": "Alla repon",
   "89a3fea6475d9385": ["Öppna ", ["path"], " i redigeraren"],
@@ -14892,6 +14888,15 @@
   "986d460ef539bde2": "Expandera inmatningsfältet",
   "98707f319f98bb28": "Inga kommentarer än.",
   "987796c2241442d7": "Stängd",
+  "3ffc5fa62f338f86": "Bevis:",
+  "82b6ce98a5ba819a": "Lösning:",
+  "a9018d98874f3c09": [
+    "Försenad: ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "987f9aa263ef7cfd": "Spola tillbaka chatten till före det här meddelandet. Din prompt och dina bilagor kommer tillbaka till inmatningsfältet. ”Återställ även repon” ångrar också dina egna ändringar i trådens repo-worktrees. Filer i själva projektmappen lämnas som de är.",
   "987ff891b1715764": [
     "Från din ",
@@ -19767,6 +19772,7 @@
   ],
   "c8e5d8e9e51be6fb": "Läs in igen",
   "c8f0f8e2a96c2780": "Redigera artefakt",
+  "2a8a7cfaba4be02b": "Välj en artefakt",
   "c8f1a564df775b96": "Byt namn",
   "c90f05b0ffda7189": [
     "synkad",
@@ -19783,6 +19789,9 @@
   "c92235c56e643800": ["Status för leverantören ", ["provider"]],
   "c92657bb7f2293ff": "Behöver godkännande",
   "c9279c7c59fe6067": "Avför",
+  "fe3d93e81ab47e7c": "Klart när:",
+  "b0e6799f324ba022": "Flagg:",
+  "5485835634db6262": "Tråd:",
   "c92c71007261fb79": "Granskningen skickades",
   "c92ee2b4eb62994b": ["Appen laddade inte ned något, varken ", ["version"], " eller nyare."],
   "c935146ed628e321": "Den här förhandsvisningen överskrider storleksgränsen. Ändringarna som visas är ofullständiga.",
@@ -21022,6 +21031,7 @@
   "d53c97cf01e3411f": "God morgon",
   "d53e5e16b5632f2a": "Använd variabler med !, &&, || och parenteser.",
   "d54c69d8ad2dd857": ["Koppla bort: ", ["cardKey"]],
+  "94b26746c473c788": "Länka kort",
   "d55514f06c3526dd": "Byt namn på inställningsavsnitten",
   "d55b31cfbd775004": "Kunde inte starta en sidochatt.",
   "d5604fd43cb6d42a": [
@@ -21544,7 +21554,6 @@
   "d9616016cec56426": ["Make sure KCode is running on ", ["host"], "."],
   "d963b815412a7698": "Kopiera kortkommando",
   "d967b0104ee266d8": "Har konflikter",
-  "d9693b809aee697f": ["Bakgrundskontroll · ", ["outcome"], " · ", ["time"]],
   "d97769037cd3f5c1": "Personlig färdighet",
   "d97b3b273277772c": "Anpassa bild",
   "d97bd3895f42af39": "Reläet avvisade ett utgånget bevis för miljölänken.",
@@ -23270,6 +23279,7 @@
   "eb9a5eca00ab1289": "Konfigurera en MCP-server",
   "eb9b861bbe2728a8": ["Länkade ", ["label"]],
   "eba0952029b22fe8": "Minnen",
+  "58a56cb3f0905132": "Visa mer",
   "eba79691ca074ef8": "Inga",
   "ebabfd5ade14ab44": "Granskningskommentar",
   "ebae9b409a1fa046": "Open VSX returnerade ett oväntat stort manifest.",
