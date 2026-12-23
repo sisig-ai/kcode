@@ -27,6 +27,7 @@ import { parseTimestampDate } from "~/timestampFormat";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { InlineProse } from "../knowledge/InlineProse";
 import { Knowledge } from "../knowledge/KnowledgeSlots";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -186,7 +187,9 @@ function NeedsYouRow({
         </Badge>
       </Knowledge.CardHeader>
       {item.detail === null || item.detail.length === 0 ? null : (
-        <p className="whitespace-pre-wrap wrap-anywhere text-foreground text-xs">{item.detail}</p>
+        <p className="whitespace-pre-wrap wrap-anywhere text-foreground text-xs">
+          <InlineProse text={item.detail} />
+        </p>
       )}
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         {hasSince ? (
@@ -262,7 +265,7 @@ function ActivityRow({ activity }: { readonly activity: SuiteActivity }) {
         <div className="flex flex-col gap-1.5 px-2 pt-1 pb-2">
           {activity.summary === null || activity.summary.length === 0 ? null : (
             <p className="whitespace-pre-wrap wrap-anywhere text-foreground text-xs">
-              {activity.summary}
+              <InlineProse text={activity.summary} />
             </p>
           )}
           {activity.reasons.length === 0 ? null : (

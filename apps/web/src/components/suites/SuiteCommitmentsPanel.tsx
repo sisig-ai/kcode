@@ -28,6 +28,7 @@ import { useQuietThreadShell } from "../../state/entities";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { buildThreadRouteParams } from "../../threadRoutes";
+import { InlineProse } from "../knowledge/InlineProse";
 import { Knowledge } from "../knowledge/KnowledgeSlots";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
@@ -327,10 +328,10 @@ function CommitmentDetail({
   readonly children: ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 items-start gap-1.5 text-xs">
-      <dt className="shrink-0 text-muted-foreground">{label}</dt>
+    <>
+      <dt className="whitespace-nowrap text-muted-foreground">{label}</dt>
       <dd className="min-w-0 wrap-anywhere text-foreground">{children}</dd>
-    </div>
+    </>
   );
 }
 
@@ -419,7 +420,7 @@ function CommitmentRow({
     setCorrectingKey(key);
   };
 
-  const cancelCorrection = () => {
+  const closeCorrection = () => {
     setCorrectingKey(null);
     setCorrection("");
     correctionTriggerRef.current?.focus();
@@ -434,8 +435,7 @@ function CommitmentRow({
     const saved = await onCorrect(correctingKey, correction.trim());
     setSaving(false);
     if (!saved) return;
-    setCorrectingKey(null);
-    setCorrection("");
+    closeCorrection();
   };
 
   const confirmForget = async () => {
@@ -452,7 +452,7 @@ function CommitmentRow({
 
   return (
     <Knowledge.Card data-suite-commitment="">
-      <Knowledge.CardHeader className="items-start">
+      <Knowledge.CardHeader className="min-h-0 items-start">
         <Badge size="sm" variant={COMMITMENT_STATE_VARIANTS[commitment.state]}>
           {m(COMMITMENT_STATE_LABELS[commitment.state])}
         </Badge>
@@ -479,7 +479,7 @@ function CommitmentRow({
             <SharedTooltipTrigger
               render={
                 <Button
-                  size="icon-xs"
+                  size="icon-tiny"
                   variant="outline"
                   disabled={!canUpdate}
                   onClick={() => onSetState("open")}
@@ -497,7 +497,7 @@ function CommitmentRow({
               <SharedTooltipTrigger
                 render={
                   <Button
-                    size="icon-xs"
+                    size="icon-tiny"
                     variant="outline"
                     disabled={!canUpdate}
                     onClick={() => onSetState("done")}
@@ -513,7 +513,7 @@ function CommitmentRow({
               <SharedTooltipTrigger
                 render={
                   <Button
-                    size="icon-xs"
+                    size="icon-tiny"
                     variant="ghost"
                     disabled={!canUpdate}
                     onClick={() => onSetState("dropped")}
@@ -532,18 +532,26 @@ function CommitmentRow({
       </Knowledge.CardHeader>
       <Knowledge.Prose
         text={commitment.outcome}
-        className={closed ? "text-muted-foreground" : "font-medium"}
+        className={closed ? "text-muted-foreground" : "font-normal text-foreground"}
       />
-      {doneWhen === null && detail === null && flag === null && !threadVisible ? null : (
-        <dl className="flex flex-col gap-1">
+      {doneWhen === null &&
+      detail === null &&
+      flag === null &&
+      !threadVisible &&
+      commitment.reliesOn.length === 0 ? null : (
+        <dl className="grid grid-cols-[auto_minmax(0,1fr)] items-start gap-x-1.5 gap-y-1 text-xs">
           {doneWhen === null ? null : (
             <CommitmentDetail label={<T>Done when:</T>}>
-              <span className="whitespace-pre-wrap">{doneWhen}</span>
+              <span className="whitespace-pre-wrap">
+                <InlineProse text={doneWhen} />
+              </span>
             </CommitmentDetail>
           )}
           {detail === null ? null : (
             <CommitmentDetail label={detailLabel}>
-              <span className="whitespace-pre-wrap">{detail}</span>
+              <span className="whitespace-pre-wrap">
+                <InlineProse text={detail} />
+              </span>
             </CommitmentDetail>
           )}
           {flag === null ? null : (
@@ -553,7 +561,9 @@ function CommitmentRow({
                   aria-hidden
                   className="mt-0.5 size-3 shrink-0 text-warning-foreground"
                 />
-                <span className="min-w-0 whitespace-pre-wrap">{flag}</span>
+                <span className="min-w-0 whitespace-pre-wrap">
+                  <InlineProse text={flag} />
+                </span>
               </span>
             </CommitmentDetail>
           )}
@@ -574,119 +584,125 @@ function CommitmentRow({
               </SharedTooltipTrigger>
             </CommitmentDetail>
           ) : null}
-        </dl>
-      )}
-      {commitment.reliesOn.length === 0 ? null : (
-        <div className="flex flex-col gap-1">
-          <div className="flex min-w-0 flex-wrap items-start gap-x-2 gap-y-1">
-            <span className="shrink-0 text-muted-foreground text-xs">
-              <T>Relies on:</T>
-            </span>
-            <div className="flex min-w-0 flex-1 flex-wrap items-center gap-1.5">
-              {commitment.reliesOn.map((key) => {
-                const correctLabel = gt`Correct ${{ key }}`;
-                const forgetLabel = gt`Forget ${{ key }}`;
-                return (
-                  <span
-                    key={key}
-                    className="group/key flex max-w-full min-w-0 items-center gap-0.5 rounded-sm border border-border/60 pr-0.5 pl-1.5"
-                  >
-                    <Knowledge.Key value={key} />
-                    {entryByKey.has(key) ? (
-                      <span className={actionButtonClassName}>
-                        <SharedTooltipTrigger
-                          render={
-                            <Button
-                              size="icon-tiny"
-                              variant="ghost"
-                              aria-label={correctLabel}
-                              disabled={!canCorrect}
-                              onClick={(event) => startCorrecting(key, event.currentTarget)}
-                            />
-                          }
-                          label={correctLabel}
-                        >
-                          <PencilIcon aria-hidden />
-                        </SharedTooltipTrigger>
-                        <SharedTooltipTrigger
-                          render={
-                            <Button
-                              size="icon-tiny"
-                              variant="ghost"
-                              aria-label={forgetLabel}
-                              disabled={!canForget}
-                              onClick={() => {
-                                setCorrectingKey(null);
-                                setForgettingKey(key);
-                              }}
-                            />
-                          }
-                          label={forgetLabel}
-                        >
-                          <Trash2Icon aria-hidden />
-                        </SharedTooltipTrigger>
+          {commitment.reliesOn.length === 0 ? null : (
+            <CommitmentDetail label={<T>Relies on:</T>}>
+              <div className="flex min-w-0 flex-col gap-1">
+                <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+                  {commitment.reliesOn.map((key) => {
+                    const correctLabel = gt`Correct ${{ key }}`;
+                    const forgetLabel = gt`Forget ${{ key }}`;
+                    const hasActions = entryByKey.has(key);
+                    return (
+                      <span
+                        key={key}
+                        className={cn(
+                          "group/key relative flex max-w-full min-w-0 items-center rounded-sm border border-border/60 py-0.5 pr-1.5 pl-1.5",
+                          hasActions && "pointer-coarse:pr-10",
+                        )}
+                      >
+                        <Knowledge.Key value={key} className="leading-none" />
+                        {hasActions ? (
+                          <span
+                            className={cn(
+                              "absolute inset-y-0 end-0 flex items-center gap-0.5 rounded-sm bg-background ps-1 pe-0.5 pointer-events-none group-hover/key:pointer-events-auto group-focus-within/key:pointer-events-auto pointer-coarse:pointer-events-auto",
+                              actionButtonClassName,
+                            )}
+                          >
+                            <SharedTooltipTrigger
+                              render={
+                                <Button
+                                  size="icon-tiny"
+                                  variant="ghost"
+                                  aria-label={correctLabel}
+                                  disabled={!canCorrect}
+                                  onClick={(event) => startCorrecting(key, event.currentTarget)}
+                                />
+                              }
+                              label={correctLabel}
+                            >
+                              <PencilIcon aria-hidden />
+                            </SharedTooltipTrigger>
+                            <SharedTooltipTrigger
+                              render={
+                                <Button
+                                  size="icon-tiny"
+                                  variant="ghost"
+                                  aria-label={forgetLabel}
+                                  disabled={!canForget}
+                                  onClick={() => {
+                                    setCorrectingKey(null);
+                                    setForgettingKey(key);
+                                  }}
+                                />
+                              }
+                              label={forgetLabel}
+                            >
+                              <Trash2Icon aria-hidden />
+                            </SharedTooltipTrigger>
+                          </span>
+                        ) : null}
                       </span>
-                    ) : null}
-                  </span>
-                );
-              })}
-            </div>
-          </div>
-          {correctingKey === null ? null : (
-            <div className="flex min-w-0 flex-col gap-1">
-              <Textarea
-                size="sm"
-                rows={2}
-                value={correction}
-                aria-label={gt`Correction for ${{ key: correctingKey }}`}
-                autoFocus
-                onChange={(event) => setCorrection(event.target.value)}
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") {
-                    event.preventDefault();
-                    event.stopPropagation();
-                    cancelCorrection();
-                    return;
-                  }
-                  if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-                    event.preventDefault();
-                    void saveCorrection();
-                  }
-                }}
-              />
-              <div className="flex items-center justify-end gap-1">
-                <Button size="micro" variant="ghost" onClick={cancelCorrection}>
-                  <T>Cancel</T>
-                </Button>
-                <Button
-                  size="micro"
-                  disabled={saving || correction.trim().length === 0 || !canCorrect}
-                  onClick={() => void saveCorrection()}
-                >
-                  <T>Save</T>
-                </Button>
+                    );
+                  })}
+                </div>
+                {correctingKey === null ? null : (
+                  <div className="flex min-w-0 flex-col gap-1">
+                    <Textarea
+                      size="sm"
+                      rows={2}
+                      value={correction}
+                      aria-label={gt`Correction for ${{ key: correctingKey }}`}
+                      autoFocus
+                      onChange={(event) => setCorrection(event.target.value)}
+                      onKeyDown={(event) => {
+                        if (event.key === "Escape") {
+                          event.preventDefault();
+                          event.stopPropagation();
+                          closeCorrection();
+                          return;
+                        }
+                        if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
+                          event.preventDefault();
+                          void saveCorrection();
+                        }
+                      }}
+                    />
+                    <div className="flex items-center justify-end gap-1">
+                      <Button size="micro" variant="ghost" onClick={closeCorrection}>
+                        <T>Cancel</T>
+                      </Button>
+                      <Button
+                        size="micro"
+                        disabled={saving || correction.trim().length === 0 || !canCorrect}
+                        onClick={() => void saveCorrection()}
+                      >
+                        <T>Save</T>
+                      </Button>
+                    </div>
+                  </div>
+                )}
+                {forgettingKey === null ? null : (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <p className="min-w-0 flex-1 text-foreground text-xs">
+                      <T>Forget this memory?</T>
+                    </p>
+                    <Button size="micro" variant="ghost" onClick={() => setForgettingKey(null)}>
+                      <T>Cancel</T>
+                    </Button>
+                    <Button
+                      size="micro"
+                      variant="destructive"
+                      disabled={saving || !canForget}
+                      onClick={() => void confirmForget()}
+                    >
+                      <T>Forget</T>
+                    </Button>
+                  </div>
+                )}
               </div>
-            </div>
+            </CommitmentDetail>
           )}
-          {forgettingKey === null ? null : (
-            <div className="flex flex-wrap items-center gap-1.5">
-              <p className="min-w-0 flex-1 text-foreground text-xs">
-                <T>Forget this memory?</T>
-              </p>
-              <Button size="micro" variant="ghost" onClick={() => setForgettingKey(null)}>
-                <T>Cancel</T>
-              </Button>
-              <Button
-                size="micro"
-                variant="destructive"
-                disabled={saving || !canForget}
-                onClick={() => void confirmForget()}
-              >
-                <T>Forget</T>
-              </Button>
-            </div>
-          )}
-        </div>
+        </dl>
       )}
     </Knowledge.Card>
   );
