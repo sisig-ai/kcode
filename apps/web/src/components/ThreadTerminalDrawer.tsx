@@ -55,6 +55,7 @@ import { Button } from "~/components/ui/button";
 import { PanelTabCloseButton } from "~/components/ui/panel-tab-close-button";
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { readTextFromClipboard, writeTextToClipboard } from "~/hooks/useCopyToClipboard";
+import { focusedClipboard } from "../threadPopoutStore";
 import { cn } from "~/lib/utils";
 import { type TerminalContextSelection } from "~/lib/terminalContext";
 import {
@@ -461,16 +462,25 @@ function terminalContextMenuItems(
   options: {
     hasSelection: boolean;
     canAddToChat?: boolean;
+    canPaste?: boolean;
     readOnly?: boolean;
   },
 ): ContextMenuItem<TerminalContextMenuAction>[] {
-  const { hasSelection, canAddToChat = true } = options;
+  const { hasSelection, canAddToChat = true, canPaste = true } = options;
   return [
     ...terminalSelectionMenuItems(m, { canAddToChat }).map((item) => ({
       ...item,
       disabled: !hasSelection,
     })),
-    { id: "paste", label: m(msg("Paste")), ...(options.readOnly ? { disabled: true } : {}) },
+    ...(canPaste
+      ? [
+          {
+            id: "paste" as const,
+            label: m(msg("Paste")),
+            ...(options.readOnly ? { disabled: true } : {}),
+          },
+        ]
+      : []),
     { id: "select-all", label: m(msg({ context: "select all terminal text" })`Select all`) },
     { id: "scroll-to-bottom", label: m(msg("Jump to latest")) },
   ];
@@ -1000,6 +1010,9 @@ function TerminalSessionViewport({
             terminalContextMenuItems(readMessages(), {
               hasSelection: selectionAction !== null,
               canAddToChat: canAddSelectionToChat(),
+              canPaste:
+                window.desktopBridge !== undefined ||
+                typeof focusedClipboard()?.readText === "function",
               readOnly: !hasTerminalWriteAccess(),
             }),
             { x: event.clientX, y: event.clientY },
