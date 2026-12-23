@@ -354,6 +354,7 @@ function ProjectKnowledgeContent({
                 <WorkspaceBreadcrumbText>
                   <T>Knowledge</T>
                 </WorkspaceBreadcrumbText>
+                <span className="sr-only"> {displayName}</span>
               </h1>
             </WorkspaceBreadcrumbItem>
           </WorkspaceBreadcrumb>

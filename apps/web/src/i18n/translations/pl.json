@@ -12003,7 +12003,13 @@
   "728196a992e71c49": "Usuń ten projekt wszędzie",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Nie ma jeszcze sprawdzeń w tle.",
-  "e21bfe5194a59cbc": "Początek",
+  "4fa6b88890a92589": [
+    "Od ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "b17542906fb535b8": "Sprawdzenie w tle",
   "7287d28a4bf28db4": "Zaznacz mniej niż 200 000 komórek, aby skopiować.",
   "728bf6edd6312270": [["host"], " uruchamia symulatory iOS w chmurze za pomocą Expo Simulators."],

@@ -11319,7 +11319,13 @@
   "728196a992e71c49": "Supprimer ce projet partout",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Aucune vérification en arrière-plan pour l’instant.",
-  "e21bfe5194a59cbc": "Début",
+  "4fa6b88890a92589": [
+    "Depuis ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "b17542906fb535b8": "Vérification en arrière-plan",
   "7287d28a4bf28db4": "Sélectionnez moins de 200 000 cellules à copier.",
   "728bf6edd6312270": [

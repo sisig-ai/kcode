@@ -11293,7 +11293,13 @@
   "728196a992e71c49": "Dieses Projekt überall entfernen",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Noch keine Hintergrundprüfungen.",
-  "e21bfe5194a59cbc": "Seit",
+  "4fa6b88890a92589": [
+    "Seit ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "b17542906fb535b8": "Hintergrundprüfung",
   "7287d28a4bf28db4": "Wähle weniger als 200.000 Zellen zum Kopieren aus.",
   "728bf6edd6312270": [["host"], " startet iOS-Simulatoren in der Cloud mit Expo Simulators."],

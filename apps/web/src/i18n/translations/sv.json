@@ -11202,7 +11202,13 @@
   "728196a992e71c49": "Ta bort projektet överallt",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Inga bakgrundskontroller än.",
-  "e21bfe5194a59cbc": "Start",
+  "4fa6b88890a92589": [
+    "Sedan ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "b17542906fb535b8": "Bakgrundskontroll",
   "7287d28a4bf28db4": "Markera färre än 200 000 celler för att kopiera.",
   "728bf6edd6312270": [["host"], " startar iOS-simulatorer i molnet med Expo Simulators."],

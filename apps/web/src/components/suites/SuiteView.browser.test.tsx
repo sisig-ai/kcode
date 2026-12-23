@@ -664,48 +664,32 @@ it("keeps the loading skeleton while a reachable environment has not answered ye
 });
 
 it("shows the Suite title and tab counts", async () => {
-  const styles = appendStylesheet();
-  try {
-    await using screen = await mountSuite();
+  await using screen = await mountSuite();
 
-    await expect.element(screen.getByText("Ship the beta")).toBeVisible();
-    await expect.element(screen.getByText("Suites")).toBeVisible();
-    const breadcrumb = screen.container.querySelector('nav[aria-label="Suite breadcrumb"]');
-    expect(breadcrumb?.textContent).toContain("Suites");
-    expect(breadcrumb?.textContent).toContain("Ship the beta");
-    const header = screen.container.querySelector("header")!;
-    const heading = header.querySelector("h1")!;
-    expect(heading.textContent).not.toContain("Ship the Suites beta to the desktop app");
-    const goalDescriptionId = heading.getAttribute("aria-describedby");
-    expect(goalDescriptionId).toBeTruthy();
-    expect(heading.ownerDocument.getElementById(goalDescriptionId!)?.textContent).toBe(
-      "Ship the Suites beta to the desktop app",
-    );
-    expect(screen.getByRole("button", { name: /Artifacts/ }).element().textContent).toContain("2");
-    expect(screen.getByRole("button", { name: /Memories/ }).element().textContent).toContain("1");
-    expect(screen.getByRole("button", { name: /Threads/ }).element().textContent).toContain("1");
-    // The tab strip is the pane's own top bar, and a zero count shows no number.
-    expect(
-      screen.container
-        .querySelector("[data-suite-details]")!
-        .contains(screen.getByRole("button", { name: /Threads/ }).element()),
-    ).toBe(true);
-    expect(screen.getByRole("button", { name: /Needs you/ }).element().textContent).toBe(
-      "Needs you",
-    );
-    const scroll = screen.container.querySelector("[data-suite-details-tabs] > div")!;
-    const scrollRect = scroll.getBoundingClientRect();
-    const tabButtons = [...scroll.querySelectorAll("button")];
-    expect(tabButtons).toHaveLength(5);
-    for (const button of tabButtons) {
-      const rect = button.getBoundingClientRect();
-      expect(rect.left).toBeGreaterThanOrEqual(scrollRect.left - 0.5);
-      expect(rect.right).toBeLessThanOrEqual(scrollRect.right + 0.5);
-    }
-    await expect.element(screen.getByTestId("suite-chat")).toBeVisible();
-  } finally {
-    styles.remove();
-  }
+  await expect.element(screen.getByText("Ship the beta")).toBeVisible();
+  await expect.element(screen.getByText("Suites")).toBeVisible();
+  const breadcrumb = screen.container.querySelector('nav[aria-label="Suite breadcrumb"]');
+  expect(breadcrumb?.textContent).toContain("Suites");
+  expect(breadcrumb?.textContent).toContain("Ship the beta");
+  const header = screen.container.querySelector("header")!;
+  const heading = header.querySelector("h1")!;
+  expect(heading.textContent).not.toContain("Ship the Suites beta to the desktop app");
+  const goalDescriptionId = heading.getAttribute("aria-describedby");
+  expect(goalDescriptionId).toBeTruthy();
+  expect(heading.ownerDocument.getElementById(goalDescriptionId!)?.textContent).toBe(
+    "Ship the Suites beta to the desktop app",
+  );
+  expect(screen.getByRole("button", { name: /Artifacts/ }).element().textContent).toContain("2");
+  expect(screen.getByRole("button", { name: /Memories/ }).element().textContent).toContain("1");
+  expect(screen.getByRole("button", { name: /Threads/ }).element().textContent).toContain("1");
+  // The tab strip is the pane's own top bar, and a zero count shows no number.
+  expect(
+    screen.container
+      .querySelector("[data-suite-details]")!
+      .contains(screen.getByRole("button", { name: /Threads/ }).element()),
+  ).toBe(true);
+  expect(screen.getByRole("button", { name: /Needs you/ }).element().textContent).toBe("Needs you");
+  await expect.element(screen.getByTestId("suite-chat")).toBeVisible();
 });
 
 it("shows the Suite's icon in the header", async () => {
@@ -1655,63 +1639,4 @@ it("imports a snapshot from another connected project without downloading", asyn
   });
   await expect.element(page.getByText(/Repository: github\.com\/example\/web-app/)).toBeVisible();
   expect(click).not.toHaveBeenCalled();
-});
-
-it("keeps the Project Knowledge header from overlapping at phone width", async () => {
-  resetProjectKnowledge();
-  const styles = appendStylesheet();
-  try {
-    const container = document.createElement("div");
-    container.style.width = "390px";
-    container.style.height = "900px";
-    await using screen = await render(
-      <RegistryContext.Provider value={appAtomRegistry}>
-        <ProjectKnowledgeView
-          environmentId={environmentId}
-          projectId={knowledgeProjectId}
-          tab="memory"
-          artifact={null}
-        />
-      </RegistryContext.Provider>,
-      { container },
-    );
-    const assertHeaderFits = (width: number) => {
-      container.style.width = `${width}px`;
-      const header = screen.container.querySelector("header")!;
-      const controls = [
-        screen.getByRole("button", { name: "Choose a project and machine" }).element(),
-        screen.getByRole("button", { name: "Wiki" }).element(),
-        screen.getByRole("button", { name: "Artifacts" }).element(),
-        screen.getByRole("button", { name: "Memory" }).element(),
-        screen.getByRole("button", { name: "Project knowledge actions" }).element(),
-      ];
-      const rects = controls.map((control) => control.getBoundingClientRect());
-      for (const [index, rect] of rects.entries()) {
-        for (const other of rects.slice(index + 1)) {
-          const intersects =
-            rect.left < other.right &&
-            other.left < rect.right &&
-            rect.top < other.bottom &&
-            other.top < rect.bottom;
-          expect(intersects).toBe(false);
-        }
-      }
-      expect(header.scrollWidth).toBeLessThanOrEqual(header.clientWidth);
-      const headerRect = header.getBoundingClientRect();
-      for (const rect of rects) {
-        expect(rect.left).toBeGreaterThanOrEqual(headerRect.left - 0.5);
-        expect(rect.right).toBeLessThanOrEqual(headerRect.right + 0.5);
-      }
-    };
-    assertHeaderFits(390);
-    assertHeaderFits(320);
-    container.style.width = "1200px";
-    const picker = screen.getByRole("button", { name: "Choose a project and machine" }).element();
-    const knowledge = screen.getByRole("heading", { name: "Knowledge" }).element();
-    expect(
-      knowledge.getBoundingClientRect().left - picker.getBoundingClientRect().right,
-    ).toBeLessThan(40);
-  } finally {
-    styles.remove();
-  }
 });

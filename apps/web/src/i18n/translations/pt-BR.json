@@ -11269,7 +11269,13 @@
   "728196a992e71c49": "Remover este projeto de todos os lugares",
   "728272aea901dc41": "Ask Maestro…",
   "7283ed83e6f4fb5b": "Ainda não há verificações em segundo plano.",
-  "e21bfe5194a59cbc": "Desde",
+  "4fa6b88890a92589": [
+    "Desde ",
+    {
+      "i": 1,
+      "v": "v"
+    }
+  ],
   "b17542906fb535b8": "Verificação em segundo plano",
   "7287d28a4bf28db4": "Selecione menos de 200.000 células para copiar.",
   "728bf6edd6312270": [["host"], " inicia iOS Simulators na nuvem com o Expo Simulators."],

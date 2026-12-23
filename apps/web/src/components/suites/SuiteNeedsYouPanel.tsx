@@ -10,7 +10,7 @@ import type {
 } from "@kcode/contracts";
 import { useAtomValue } from "@effect/atom-react";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { msg, T, useGT, useMessages, Var, type Msg } from "gt-react";
 import {
   ChevronDownIcon,
   ClockIcon,
@@ -194,10 +194,9 @@ function NeedsYouRow({
       <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1.5">
         {hasSince ? (
           <Knowledge.Meta separated={false} className="flex-wrap">
-            <span>
-              <T>Since</T>
-            </span>
-            <Knowledge.Time timestamp={item.since} />
+            <T>
+              Since <Var>{<Knowledge.Time timestamp={item.since} />}</Var>
+            </T>
           </Knowledge.Meta>
         ) : null}
         <div className="ms-auto flex flex-wrap items-center gap-1">

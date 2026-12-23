@@ -23,6 +23,7 @@ import { useRef, useState, type ReactNode } from "react";
 
 import { cn } from "~/lib/utils";
 import { formatUpcomingTimestamp } from "~/timestampFormat";
+import { useNowMinute } from "../../hooks/useNowMinute";
 import { useClientSettings } from "../../hooks/useSettings";
 import { useQuietThreadShell } from "../../state/entities";
 import { suiteCommands } from "../../state/suites";
@@ -360,11 +361,11 @@ function CommitmentRow({
   const m = useMessages();
   const navigate = useNavigate();
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const nowMinute = useNowMinute();
   const [correctingKey, setCorrectingKey] = useState<string | null>(null);
   const [correction, setCorrection] = useState("");
   const [forgettingKey, setForgettingKey] = useState<string | null>(null);
   const [saving, setSaving] = useState(false);
-  const [nowMs] = useState(() => Date.now());
   const correctionTriggerRef = useRef<HTMLButtonElement | null>(null);
 
   const threadRef =
@@ -379,6 +380,7 @@ function CommitmentRow({
       ? null
       : formatUpcomingTimestamp(commitment.dueAt, timestampFormat, undefined, undefined, m);
   const dueAtMs = commitment.dueAt === null ? null : Date.parse(commitment.dueAt);
+  const nowMs = Date.parse(`${nowMinute}:00.000Z`);
   const overdue = !closed && dueAtMs !== null && !Number.isNaN(dueAtMs) && dueAtMs < nowMs;
   const doneWhen = commitment.doneWhen.trim().length > 0 ? commitment.doneWhen : null;
   const evidence =
@@ -655,6 +657,7 @@ function CommitmentRow({
                       autoFocus
                       onChange={(event) => setCorrection(event.target.value)}
                       onKeyDown={(event) => {
+                        if (event.nativeEvent.isComposing) return;
                         if (event.key === "Escape") {
                           event.preventDefault();
                           event.stopPropagation();
