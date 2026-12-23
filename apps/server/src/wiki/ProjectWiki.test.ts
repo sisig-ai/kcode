@@ -3,6 +3,7 @@ import { type ModelSelection, ProjectId, ThreadId, TextGenerationError } from "@
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as SqlClient from "effect/sql/SqlClient";
@@ -40,6 +41,23 @@ interface Harness {
   replies: string[];
   fallback: ((prompt: string) => string) | null;
   failGeneration: boolean;
+  generationErrorDetail: string | null;
+  duringGenerate:
+    | Effect.Effect<void>
+    | ((input: {
+        readonly prompt: string;
+        readonly stage: "extract" | "weave";
+      }) => Effect.Effect<void>)
+    | null;
+  failWhen:
+    | ((input: {
+        readonly prompt: string;
+        readonly stage: "extract" | "weave";
+        readonly index: number;
+      }) => string | null)
+    | null;
+  active: { extract: number; weave: number };
+  highWater: { extract: number; weave: number };
   readonly threadIds: Map<string, ThreadId[]>;
   readonly projections: Map<string, unknown>;
   setThread: (
@@ -85,6 +103,63 @@ const weaveReply = (input: {
 
 const newPage = (slug: string, title: string, category: string) => ({ slug, title, category });
 
+const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
+
+interface ExtractUnitBlock {
+  readonly id: string;
+  readonly kind: string;
+  readonly ref: string;
+  readonly path: string | null;
+  readonly text: string;
+}
+
+const extractUnitBlocks = (prompt: string): ExtractUnitBlock[] =>
+  [
+    ...prompt.matchAll(
+      /<unit id="(u\d+)" kind="([^"]+)" ref="([^"]+)"(?: path="([^"]*)")?>\n([\s\S]*?)\n<\/unit>/g,
+    ),
+  ].map((match) => ({
+    id: match[1]!,
+    kind: match[2]!,
+    ref: match[3]!,
+    path: match[4] ?? null,
+    text: match[5]!,
+  }));
+
+const pendingClaimLabels = (prompt: string): string[] =>
+  [...prompt.matchAll(/^\[\^(c\d+)\] \(/gm)].map((match) => match[1]!);
+
+const replyFromUnits = (prompt: string, targetOf: (block: ExtractUnitBlock) => string): string =>
+  extractReply(
+    extractUnitBlocks(prompt).map((block) => {
+      const quote = block.text.replace(/\s+/g, " ").trim().slice(0, 120);
+      return quote.length < 12
+        ? { unit: block.id, nothingDurable: true }
+        : {
+            unit: block.id,
+            claims: [claim({ text: quote, quote, target: targetOf(block) })],
+          };
+    }),
+  );
+
+const plansFromPending = (prompt: string, textPrefix = "Durable note"): string => {
+  const labels = pendingClaimLabels(prompt);
+  if (labels.length === 0) {
+    return JSON.stringify({ baseRevision: 0, summary: "No change.", edits: [] });
+  }
+  return weaveReply({
+    edits: [
+      {
+        op: prompt.includes("Page: [[") ? "append_to_section" : "add_section",
+        path: "Notes",
+        text: labels.map((label) => `${textPrefix} ${label} [^${label}]`).join("\n\n"),
+      },
+    ],
+    uses: labels.map((label) => ({ marker: label, claim: label })),
+    unused: [],
+  });
+};
+
 const projectionOf = (threadId: ThreadId, model: ModelSelection | null, atMs = BASE_MS) =>
   ({
     thread: {
@@ -124,12 +199,27 @@ const drain = (turns = 120) =>
     }
   });
 
+/** Advances TestClock through timeout retry backoff without real time. */
+const settleRetries = (cycles = 6) =>
+  Effect.gen(function* () {
+    for (let cycle = 0; cycle < cycles; cycle += 1) {
+      yield* drain(40);
+      yield* TestClock.adjust("10 seconds");
+    }
+    yield* drain(200);
+  });
+
 const makeTest = () => {
   const harness: Harness = {
     calls: [],
     replies: [],
     fallback: null,
     failGeneration: false,
+    generationErrorDetail: null,
+    duringGenerate: null,
+    failWhen: null,
+    active: { extract: 0, weave: 0 },
+    highWater: { extract: 0, weave: 0 },
     threadIds: new Map(),
     projections: new Map(),
     setThread: (projectId, threadId, model, atMs) => {
@@ -181,24 +271,48 @@ const makeTest = () => {
       readonly prompt: string;
       readonly modelSelection: ModelSelection;
       readonly timeoutMs?: number | undefined;
-    }) =>
-      Effect.gen(function* () {
+    }) => {
+      const stage: "extract" | "weave" = input.prompt.startsWith("# Extract claims")
+        ? "extract"
+        : "weave";
+      return Effect.gen(function* () {
+        const index = harness.calls.length;
         harness.calls.push({
           prompt: input.prompt,
           modelSelection: input.modelSelection,
           timeoutMs: input.timeoutMs,
         });
+        harness.active[stage] += 1;
+        harness.highWater[stage] = Math.max(harness.highWater[stage], harness.active[stage]);
+        const during = harness.duringGenerate;
+        if (during !== null) {
+          yield* typeof during === "function" ? during({ prompt: input.prompt, stage }) : during;
+        }
         if (harness.failGeneration) {
           return yield* new TextGenerationError({
             operation: "generateAdvice",
-            detail: "boom",
+            detail: harness.generationErrorDetail ?? "boom",
+          });
+        }
+        const failure = harness.failWhen?.({ prompt: input.prompt, stage, index }) ?? null;
+        if (failure !== null) {
+          return yield* new TextGenerationError({
+            operation: "generateAdvice",
+            detail: failure,
           });
         }
         const scripted = harness.replies.shift();
         const advice =
           scripted ?? (harness.fallback === null ? "" : harness.fallback(input.prompt));
         return { advice };
-      })) as never,
+      }).pipe(
+        Effect.ensuring(
+          Effect.sync(() => {
+            harness.active[stage] -= 1;
+          }),
+        ),
+      );
+    }) as never,
   } as never);
   const wikiLayer = ProjectWiki.layer.pipe(
     Layer.provide(
@@ -733,6 +847,360 @@ it.effect("two projects that share page_id, claim_id and run_id stay fully isola
       assert.lengthOf(aRows, 1);
       assert.equal(aRows[0]?.state, "undone");
       yield* assertNoWorkspacePath(sql, WORKSPACE_ROOT);
+    }),
+  );
+});
+
+it.effect(
+  "extract and weave stay under byte caps, split long memories, and stop at four concurrent calls",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedProject(sql, PROJECT);
+        harness.setThread(PROJECT, THREAD, CODEX);
+        for (let index = 1; index <= 8; index += 1) {
+          yield* seedPage(sql, PROJECT, {
+            pageId: `page-${index}`,
+            slug: `page-${index}`,
+            body: "## Notes\n\nOld text.",
+          });
+        }
+        for (let index = 1; index <= 160; index += 1) {
+          const number = String(index).padStart(3, "0");
+          yield* seedMemory(
+            sql,
+            PROJECT,
+            `tiny-${number}`,
+            `Tiny memory ${number} keeps widget ${number} on and stays durable.`,
+            "member",
+            iso(BASE_MS - 3_600_000 + index),
+          );
+        }
+        yield* seedMemory(
+          sql,
+          PROJECT,
+          "long-memory",
+          `Long memory fact ${"word ".repeat(3300)} end of long memory.`,
+          "member",
+          iso(BASE_MS - 3_000_000),
+        );
+        const extractGate = yield* Deferred.make<void>();
+        const extractFour = yield* Deferred.make<void>();
+        const weaveGate = yield* Deferred.make<void>();
+        const weaveFour = yield* Deferred.make<void>();
+        let releaseExtract = false;
+        let releaseWeave = false;
+        harness.duringGenerate = ({ stage }) => {
+          if (stage === "extract" && !releaseExtract) {
+            return Effect.gen(function* () {
+              if (harness.active.extract === 4) {
+                yield* Deferred.succeed(extractFour, undefined);
+              }
+              yield* Deferred.await(extractGate);
+            });
+          }
+          if (stage === "weave" && !releaseWeave) {
+            return Effect.gen(function* () {
+              if (harness.active.weave === 4) {
+                yield* Deferred.succeed(weaveFour, undefined);
+              }
+              yield* Deferred.await(weaveGate);
+            });
+          }
+          return Effect.void;
+        };
+        let invalidOnce = true;
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            if (invalidOnce) {
+              invalidOnce = false;
+              return "not json";
+            }
+            return replyFromUnits(prompt, (block) =>
+              block.ref === "long-memory"
+                ? "page-1"
+                : `page-${(Number(block.ref.slice(5)) % 8) + 1}`,
+            );
+          }
+          return plansFromPending(prompt);
+        };
+        yield* TestClock.setTime(BASE_MS);
+        yield* wiki.setEnabled(PROJECT, true);
+        const runId = yield* wiki.synthesize(PROJECT);
+        yield* Deferred.await(extractFour);
+        yield* drain(20);
+        assert.equal(harness.active.extract, 4);
+        assert.equal(harness.highWater.extract, 4);
+        assert.isTrue(
+          ((yield* wiki.readRun(PROJECT, runId)).run.summary ?? "").startsWith("Extracting 0/"),
+        );
+        releaseExtract = true;
+        yield* Deferred.succeed(extractGate, undefined);
+        yield* Deferred.await(weaveFour);
+        yield* drain(20);
+        assert.equal(harness.active.weave, 4);
+        assert.equal(harness.highWater.weave, 4);
+        assert.isTrue(
+          ((yield* wiki.readRun(PROJECT, runId)).run.summary ?? "").startsWith("Weaving 0/"),
+        );
+        releaseWeave = true;
+        yield* Deferred.succeed(weaveGate, undefined);
+        yield* drain(2000);
+        assert.equal((yield* wiki.readRun(PROJECT, runId)).run.state, "planned");
+        assert.isAtMost(
+          Math.max(...harness.calls.map((call) => utf8Bytes(call.prompt))),
+          32 * 1024,
+        );
+        const repair = harness.calls.find((call) =>
+          call.prompt.includes("Your previous reply was rejected"),
+        );
+        assert.isDefined(repair);
+        assert.isAtMost(utf8Bytes(repair!.prompt), 32 * 1024);
+        const extractPrompts = harness.calls
+          .filter((call) => call.prompt.startsWith("# Extract claims"))
+          .map((call) => call.prompt);
+        const units = extractPrompts.flatMap((prompt) => extractUnitBlocks(prompt));
+        const unitCounts = extractPrompts.map((prompt) => extractUnitBlocks(prompt).length);
+        assert.equal(Math.max(...unitCounts), 32);
+        const longMemoryUnits = units.filter((unit) => unit.ref === "long-memory");
+        assert.isAtLeast(longMemoryUnits.length, 2);
+        assert.isTrue(longMemoryUnits.every((unit) => utf8Bytes(unit.text) <= 16 * 1024));
+        assert.isAtMost(harness.highWater.extract, 4);
+        assert.isAtMost(harness.highWater.weave, 4);
+      }),
+    );
+  },
+);
+
+it.effect("changing one project source only reweaves its page and no change makes no call", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedProject(sql, PROJECT);
+      harness.setThread(PROJECT, THREAD, CODEX);
+      yield* seedPage(sql, PROJECT, {
+        pageId: "page-alpha",
+        slug: "alpha",
+        body: "## Notes\n\nOld alpha.",
+      });
+      yield* seedPage(sql, PROJECT, {
+        pageId: "page-beta",
+        slug: "beta",
+        body: "## Notes\n\nOld beta.",
+      });
+      yield* seedMemory(sql, PROJECT, "m-alpha", "Alpha project fact is durable.");
+      yield* seedMemory(sql, PROJECT, "m-beta", "Beta project fact is durable.");
+      harness.fallback = (prompt) => {
+        if (prompt.startsWith("# Extract claims")) {
+          return replyFromUnits(prompt, (block) => (block.ref === "m-alpha" ? "alpha" : "beta"));
+        }
+        return plansFromPending(prompt);
+      };
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.setEnabled(PROJECT, true);
+      const firstRun = yield* wiki.synthesize(PROJECT);
+      yield* drain();
+      assert.lengthOf((yield* wiki.readRun(PROJECT, firstRun)).pages, 2);
+      yield* wiki.applyRun(PROJECT, firstRun);
+
+      yield* sql`
+        UPDATE project_memories
+        SET text = 'Alpha project fact changed.', updated_at = ${iso(BASE_MS + 60_000)}
+        WHERE project_id = ${PROJECT} AND key = 'm-alpha'
+      `;
+      const callsBeforeSecond = harness.calls.length;
+      const secondRun = yield* wiki.synthesize(PROJECT);
+      yield* drain();
+      const secondCalls = harness.calls.slice(callsBeforeSecond);
+      assert.equal(
+        secondCalls.filter((call) => call.prompt.startsWith("# Extract claims")).length,
+        1,
+      );
+      assert.equal(
+        secondCalls.filter((call) => call.prompt.startsWith("# Weave claims")).length,
+        1,
+      );
+      const secondExtract = secondCalls.find((call) =>
+        call.prompt.startsWith("# Extract claims"),
+      )!.prompt;
+      assert.include(secondExtract, 'ref="m-alpha"');
+      assert.notInclude(secondExtract, 'ref="m-beta"');
+      const secondWeave = secondCalls.find((call) =>
+        call.prompt.startsWith("# Weave claims"),
+      )!.prompt;
+      assert.include(secondWeave, "Page: [[alpha]]");
+      assert.notInclude(secondWeave, "Page: [[beta]]");
+      const secondDetail = yield* wiki.readRun(PROJECT, secondRun);
+      assert.lengthOf(secondDetail.pages, 1);
+      assert.equal(secondDetail.pages[0]?.slug, "alpha");
+      yield* wiki.applyRun(PROJECT, secondRun);
+      const pages = yield* pageRows(sql, PROJECT);
+      assert.equal(pages.find((page) => page.slug === "alpha")?.revision, 3);
+      assert.equal(pages.find((page) => page.slug === "beta")?.revision, 2);
+
+      const callsBeforeThird = harness.calls.length;
+      const thirdRun = yield* wiki.synthesize(PROJECT);
+      yield* drain();
+      assert.equal(harness.calls.length, callsBeforeThird);
+      assert.equal((yield* wiki.readRun(PROJECT, thirdRun)).run.state, "noop");
+    }),
+  );
+});
+
+it.effect("rejects a project reply over 16 KiB and retries with a bounded repair prompt", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedProject(sql, PROJECT);
+      harness.setThread(PROJECT, THREAD, CODEX);
+      yield* seedMemory(sql, PROJECT, "bounded", "Bounded project fact is durable and recorded.");
+      harness.fallback = (prompt) => {
+        if (prompt.startsWith("# Extract claims")) {
+          if (!prompt.includes("Your previous reply was rejected")) {
+            return "x".repeat(16 * 1024 + 1);
+          }
+          return replyFromUnits(prompt, () => "bounded");
+        }
+        return plansFromPending(prompt);
+      };
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.setEnabled(PROJECT, true);
+      const runId = yield* wiki.synthesize(PROJECT);
+      yield* drain(300);
+      assert.equal(harness.calls.length, 3);
+      assert.isTrue(harness.calls[0]?.prompt.startsWith("# Extract claims") ?? false);
+      assert.include(harness.calls[1]?.prompt ?? "", "Your previous reply was rejected");
+      assert.isTrue(harness.calls.every((call) => utf8Bytes(call.prompt) <= 32 * 1024));
+      const detail = yield* wiki.readRun(PROJECT, runId);
+      assert.equal(detail.run.state, "planned");
+      assert.lengthOf(detail.pages, 1);
+    }),
+  );
+});
+
+it.effect(
+  "a timed-out project page leaves good siblings applicable and retries only the failed page",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedProject(sql, PROJECT);
+        harness.setThread(PROJECT, THREAD, CODEX);
+        yield* seedPage(sql, PROJECT, {
+          pageId: "page-good-a",
+          slug: "good-a",
+          body: "## Notes\n\nOld good a.",
+        });
+        yield* seedPage(sql, PROJECT, {
+          pageId: "page-good-b",
+          slug: "good-b",
+          body: "## Notes\n\nOld good b.",
+        });
+        yield* seedMemory(sql, PROJECT, "m-good-a", "Good project alpha fact is durable.");
+        yield* seedMemory(sql, PROJECT, "m-good-b", "Good project beta fact is durable.");
+        yield* seedMemory(sql, PROJECT, "m-bad", "Bad project page fact is durable.");
+        let failBad = true;
+        harness.failWhen = ({ prompt, stage }) =>
+          stage === "weave" && failBad && prompt.includes('"slug":"bad-page"')
+            ? "The model call timed out."
+            : null;
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return replyFromUnits(prompt, (block) => {
+              if (block.ref === "m-good-a") return "good-a";
+              if (block.ref === "m-good-b") return "good-b";
+              return "bad-page";
+            });
+          }
+          return plansFromPending(prompt);
+        };
+        yield* TestClock.setTime(BASE_MS);
+        yield* wiki.setEnabled(PROJECT, true);
+        const runId = yield* wiki.synthesize(PROJECT);
+        yield* settleRetries(5);
+        const planned = yield* wiki.readRun(PROJECT, runId);
+        assert.equal(planned.run.state, "planned");
+        assert.equal(planned.pages.find((page) => page.slug === "good-a")?.outcome, "pending");
+        assert.equal(planned.pages.find((page) => page.slug === "good-b")?.outcome, "pending");
+        const bad = planned.pages.find((page) => page.slug === "bad-page");
+        assert.isDefined(bad);
+        assert.notEqual(bad?.outcome, "pending");
+
+        yield* wiki.applyRun(PROJECT, runId);
+        const afterApply = yield* pageRows(sql, PROJECT);
+        assert.isDefined(afterApply.find((page) => page.slug === "good-a"));
+        assert.isDefined(afterApply.find((page) => page.slug === "good-b"));
+        assert.isUndefined(afterApply.find((page) => page.slug === "bad-page"));
+        const badClaims = (yield* claimRows(sql, PROJECT)).filter(
+          (row) => row.targetSlug === "bad-page",
+        );
+        assert.isAbove(badClaims.length, 0);
+        assert.isTrue(badClaims.every((row) => row.state === "pending"));
+
+        failBad = false;
+        const callsBeforeRetry = harness.calls.length;
+        const retryRun = yield* wiki.synthesize(PROJECT);
+        yield* drain(400);
+        const retryCalls = harness.calls.slice(callsBeforeRetry);
+        assert.equal(
+          retryCalls.filter((call) => call.prompt.startsWith("# Extract claims")).length,
+          0,
+        );
+        const retryWeaves = retryCalls.filter((call) => call.prompt.startsWith("# Weave claims"));
+        assert.lengthOf(retryWeaves, 1);
+        assert.include(retryWeaves[0]?.prompt ?? "", "bad-page");
+        const retryDetail = yield* wiki.readRun(PROJECT, retryRun);
+        assert.equal(retryDetail.run.state, "planned");
+        assert.lengthOf(retryDetail.pages, 1);
+        assert.equal(retryDetail.pages[0]?.slug, "bad-page");
+        yield* wiki.applyRun(PROJECT, retryRun);
+        assert.isDefined((yield* pageRows(sql, PROJECT)).find((page) => page.slug === "bad-page"));
+      }),
+    );
+  },
+);
+
+it.effect("plans more than 12 project claims for one page in sequential weave calls", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedProject(sql, PROJECT);
+      harness.setThread(PROJECT, THREAD, CODEX);
+      yield* seedPage(sql, PROJECT, {
+        pageId: "page-fold",
+        slug: "fold",
+        body: "## Notes\n\nOld fold.",
+      });
+      for (let index = 1; index <= 14; index += 1) {
+        yield* seedMemory(
+          sql,
+          PROJECT,
+          `fold-${index}`,
+          `Fold project fact number ${index} is durable.`,
+        );
+      }
+      harness.fallback = (prompt) => {
+        if (prompt.startsWith("# Extract claims")) {
+          return replyFromUnits(prompt, () => "fold");
+        }
+        return plansFromPending(prompt);
+      };
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.setEnabled(PROJECT, true);
+      const runId = yield* wiki.synthesize(PROJECT);
+      yield* drain(400);
+      const weaves = harness.calls.filter((call) => call.prompt.startsWith("# Weave claims"));
+      assert.lengthOf(weaves, 2);
+      assert.equal(harness.highWater.weave, 1);
+      assert.include(weaves[1]?.prompt ?? "", "Page: [[fold]]");
+      assert.include(weaves[1]?.prompt ?? "", "Durable note c12");
+      const detail = yield* wiki.readRun(PROJECT, runId);
+      assert.lengthOf(detail.pages, 1);
+      assert.equal(detail.pages[0]?.outcome, "pending");
+      yield* wiki.applyRun(PROJECT, runId);
+      const body = (yield* pageRows(sql, PROJECT))[0]?.body ?? "";
+      assert.equal(body.split("Durable note").length - 1, 14);
     }),
   );
 });

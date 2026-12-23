@@ -1,5 +1,12 @@
 // oxlint-disable effecttsgo/global-date -- fixed instants and ISO fixtures; stored strings are compared.
-import { EnvironmentId, type ModelSelection, ProjectId, SuiteId, ThreadId } from "@kcode/contracts";
+import {
+  EnvironmentId,
+  type ModelSelection,
+  ProjectId,
+  SuiteId,
+  TextGenerationError,
+  ThreadId,
+} from "@kcode/contracts";
 import * as NodeSqliteClient from "@kcode/shared/nodeSqliteClient";
 import { assert, it } from "@effect/vitest";
 import * as DateTime from "effect/DateTime";
@@ -40,6 +47,8 @@ interface Harness {
   replies: string[];
   fallback: ((prompt: string) => string) | null;
   duringGenerate: ((prompt: string) => Effect.Effect<void>) | null;
+  respond: ((input: { readonly prompt: string; readonly index: number }) => string) | null;
+  failWhen: ((input: { readonly prompt: string; readonly index: number }) => string | null) | null;
   readonly threadIds: Map<string, ThreadId[]>;
   readonly projections: Map<string, unknown>;
   readonly scratchProjects: Set<ProjectId>;
@@ -86,6 +95,10 @@ const pendingLabelFor = (prompt: string, text: string): string => {
   if (match === null) throw new Error(`No pending claim for ${text}`);
   return match[1]!;
 };
+
+const newPage = (slug: string, title: string, category: string) => ({ slug, title, category });
+
+const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
 const projectionOf = (threadId: ThreadId, model: ModelSelection | null) =>
   ({
@@ -141,6 +154,15 @@ const promptUnits = (prompt: string) =>
 const slugOf = (ref: string): string =>
   `page-${ref.toLowerCase().replace(/[^a-z0-9]+/g, "-")}`.slice(0, 50).replace(/-+$/g, "");
 
+/** Advances TestClock through timeout retry backoff without real time. */
+const settleRetries = (cycles = 5) =>
+  Effect.gen(function* () {
+    for (let cycle = 0; cycle < cycles; cycle += 1) {
+      yield* drain(40);
+      yield* TestClock.adjust("10 seconds");
+    }
+    yield* drain(400);
+  });
 const fallbackReply = (prompt: string): string => {
   if (prompt.startsWith("# Extract claims")) {
     const units = [
@@ -179,6 +201,8 @@ const makeTest = (overrides: Parameters<typeof ServerSettings.layerTest>[0] = {}
     replies: [],
     fallback: null,
     duringGenerate: null,
+    respond: null,
+    failWhen: null,
     threadIds: new Map(),
     projections: new Map(),
     scratchProjects: new Set(),
@@ -250,20 +274,29 @@ const makeTest = (overrides: Parameters<typeof ServerSettings.layerTest>[0] = {}
       readonly timeoutMs?: number | undefined;
     }) =>
       Effect.gen(function* () {
+        const index = harness.calls.length;
         harness.calls.push({
           prompt: input.prompt,
           modelSelection: input.modelSelection,
           timeoutMs: input.timeoutMs,
         });
         if (harness.duringGenerate !== null) yield* harness.duringGenerate(input.prompt);
+        const failure = harness.failWhen?.({ prompt: input.prompt, index }) ?? null;
+        if (failure !== null) {
+          return yield* new TextGenerationError({
+            operation: "generateAdvice",
+            detail: failure,
+          });
+        }
         const scripted = harness.replies.shift();
-        return {
-          advice:
-            scripted ??
-            (harness.fallback === null
+        const advice =
+          scripted ??
+          (harness.respond !== null
+            ? harness.respond({ prompt: input.prompt, index })
+            : harness.fallback === null
               ? fallbackReply(input.prompt)
-              : harness.fallback(input.prompt)),
-        };
+              : harness.fallback(input.prompt));
+        return { advice };
       })) as never,
   } as never);
   const suiteWikiLayer = SuiteWiki.layer.pipe(
@@ -3766,3 +3799,65 @@ it.effect(
     );
   },
 );
+
+it.effect("a daily run reserves calls for a timeout retry and a repair retry", () => {
+  const test = makeTest({ wiki: { unattendedDailyCallCap: 4 } });
+  const SUITE = SuiteId.make("suite-daily-retries");
+  const SUITE_THREAD = ThreadId.make("thread:suite-daily-retries");
+  const FACT = "Durable daily timeout fact is recorded.";
+  return test.run(({ sql, harness, suiteWiki }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, SUITE);
+      harness.setSuiteThread(SUITE_THREAD, CODEX);
+      yield* TestClock.setTime(BASE_MS);
+      yield* suiteWiki.setEnabled(SUITE, true);
+      yield* suiteWiki.setSchedule(SUITE, "daily");
+      yield* seedSuiteMemory(sql, SUITE, "daily-retry-fact", FACT);
+      harness.failWhen = ({ prompt, index }) =>
+        index === 0 && prompt.startsWith("# Extract claims") ? "The model call timed out." : null;
+      harness.respond = ({ prompt, index }) => {
+        if (prompt.startsWith("# Extract claims")) {
+          return extractReply([
+            {
+              unit: "u1",
+              claims: [
+                claim({
+                  text: FACT,
+                  quote: FACT,
+                  newPage: newPage("daily-fact", "Daily fact", "entities"),
+                }),
+              ],
+            },
+          ]);
+        }
+        if (index === 2) return "not json";
+        return weaveReply({
+          edits: [{ op: "add_section", path: "Notes", text: `${FACT} [^c1]` }],
+        });
+      };
+      yield* WikiDailyPass.runDailyWikiPass();
+      yield* settleRetries(3);
+      assert.lengthOf(harness.calls, 4);
+      assert.isTrue(harness.calls[0]?.prompt.startsWith("# Extract claims") ?? false);
+      assert.isTrue(harness.calls[1]?.prompt.startsWith("# Extract claims") ?? false);
+      assert.isTrue(harness.calls[2]?.prompt.startsWith("# Weave claims") ?? false);
+      assert.isTrue(harness.calls[3]?.prompt.startsWith("# Weave claims") ?? false);
+      assert.include(harness.calls[3]?.prompt ?? "", "Your previous reply was rejected");
+      assert.isTrue(harness.calls.every((call) => utf8Bytes(call.prompt) <= 32 * 1024));
+      const usage = yield* sql<{ readonly calls: number; readonly inputChars: number }>`
+        SELECT calls, input_chars AS "inputChars" FROM wiki_runs
+        WHERE suite_id = ${SUITE}
+      `;
+      assert.lengthOf(usage, 1);
+      assert.equal(usage[0]?.calls, 4);
+      assert.equal(
+        usage[0]?.inputChars,
+        harness.calls.reduce((total, call) => total + call.prompt.length, 0),
+      );
+      const runs = yield* suiteRuns(sql, SUITE);
+      assert.lengthOf(runs, 1);
+      assert.equal(runs[0]?.state, "planned");
+      assert.equal(yield* pageCount(sql, "wiki_pages"), 0);
+    }),
+  );
+});
