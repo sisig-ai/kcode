@@ -27,10 +27,12 @@ import * as Hex from "effect/encoding/Hex";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Predicate from "effect/Predicate";
+import * as PubSub from "effect/PubSub";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
+import type * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HttpClient from "effect/http/HttpClient";
@@ -135,6 +137,12 @@ export class PeerLinks extends Context.Service<
       environmentId: EnvironmentId,
       expiresAt: DateTime.Utc,
     ) => Effect.Effect<void>;
+    /** A link row changed: linked, replaced or removed. Subscribe before reading a link. */
+    readonly subscribeChanges?: Effect.Effect<
+      PubSub.Subscription<EnvironmentId>,
+      never,
+      Scope.Scope
+    >;
   }
 >()("kcode/peer/PeerLinks") {}
 
@@ -253,6 +261,9 @@ const make = Effect.gen(function* () {
   const httpClient = yield* HttpClient.HttpClient;
   const environment = yield* ServerEnvironment.ServerEnvironment;
   const serverSettings = yield* ServerSettings.ServerSettingsService;
+  const changesPubSub = yield* PubSub.unbounded<EnvironmentId>();
+  const publishChange = (environmentId: EnvironmentId) =>
+    PubSub.publish(changesPubSub, environmentId).pipe(Effect.asVoid);
   const isOwnLoopback = yield* LoopbackHost;
   const disabled = managedCapabilityDenial(serverSettings.managedPolicy, "linkedEnvironments");
 
@@ -629,6 +640,7 @@ const make = Effect.gen(function* () {
       `.pipe(Effect.catch(failStorage));
       return previous;
     }).pipe(Effect.onError(() => secrets.remove(secretName).pipe(Effect.ignore)));
+    yield* publishChange(peer.environmentId);
     // Linking again replaces the old token and ends its session there, as unlinking does.
     // A racing link may leave its own behind; it is unused either way.
     if (Option.isSome(previous) && previous.value.secret_name !== secretName) {
@@ -747,6 +759,7 @@ const make = Effect.gen(function* () {
         DELETE FROM peer_environment_links WHERE environment_id = ${environmentId}
         RETURNING secret_name, urls_json
       `.pipe(Effect.catch(failStorage));
+      if (deleted.length > 0) yield* publishChange(environmentId);
       let endedThere = false;
       for (const row of deleted) {
         // Unreadable only skips the revocation; the secret is still removed below.
@@ -887,6 +900,7 @@ const make = Effect.gen(function* () {
     resolve,
     recordOutcome,
     recordExpiry,
+    subscribeChanges: PubSub.subscribe(changesPubSub),
   });
 });
 

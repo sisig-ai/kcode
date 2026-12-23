@@ -709,6 +709,12 @@ export class EnvironmentAuth extends Context.Service<
     readonly authenticateHttpRequest: (
       request: HttpServerRequest.HttpServerRequest,
     ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    /** Authenticates a request by this environment's own browser session cookie, ignoring bearer, DPoP and tickets. */
+    readonly authenticateBrowserCookie: (
+      request: HttpServerRequest.HttpServerRequest,
+    ) => Effect.Effect<AuthenticatedSession, ServerAuthCredentialError | ServerAuthInternalError>;
+    /** Whether a request's Origin, when present, is this environment's own or a trusted browser origin. */
+    readonly isBrowserOriginAllowed: (request: HttpServerRequest.HttpServerRequest) => boolean;
     readonly authenticateWebSocketUpgrade: (
       request: HttpServerRequest.HttpServerRequest,
       use: AuthWebSocketTicketUse,
@@ -1820,6 +1826,24 @@ export const make = Effect.gen(function* () {
   ) =>
     authenticateRequest(request).pipe(Effect.withSpan("EnvironmentAuth.authenticateHttpRequest"));
 
+  const authenticateBrowserCookie: EnvironmentAuth["Service"]["authenticateBrowserCookie"] =
+    Effect.fn("EnvironmentAuth.authenticateBrowserCookie")(function* (request) {
+      const current = request.cookies[sessions.cookieName];
+      const legacy =
+        !current && sessions.legacyCookieName !== undefined
+          ? request.cookies[sessions.legacyCookieName]
+          : undefined;
+      const dev =
+        !current && legacy === undefined && devAuth !== undefined
+          ? request.cookies[devAuth.cookieName]
+          : undefined;
+      const token = current || legacy || dev;
+      if (!token) {
+        return yield* new ServerAuthMissingCredentialError({});
+      }
+      return yield* authenticateToken(token);
+    });
+
   const authenticateWebSocketUpgrade: EnvironmentAuth["Service"]["authenticateWebSocketUpgrade"] =
     Effect.fn("EnvironmentAuth.authenticateWebSocketUpgrade")(function* (request, use) {
       const url = requestUrl(request);
@@ -2034,6 +2058,8 @@ export const make = Effect.gen(function* () {
     revokeClientSession,
     revokeOtherClientSessions,
     authenticateHttpRequest,
+    authenticateBrowserCookie,
+    isBrowserOriginAllowed: (request) => isBrowserOriginAllowed(request, trustedBrowserOrigins),
     authenticateWebSocketUpgrade,
     issueWebSocketTicket,
     issueStartupPairingUrl,
