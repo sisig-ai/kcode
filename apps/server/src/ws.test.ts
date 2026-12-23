@@ -547,7 +547,7 @@ const makeLayerConfigSources = () => {
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
     Keybindings.layer,
-    EnvironmentTheme.layer.pipe(Layer.provideMerge(ClientViewState.layer)),
+    EnvironmentTheme.layer,
     ProviderInstanceRegistry.layerEmpty,
     ExternalLauncher.layer,
     SessionStore.layer,

@@ -9,11 +9,13 @@ import * as Queue from "effect/Queue";
 import * as Schema from "effect/Schema";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 
 import * as ClientViewState from "./clientViewState.ts";
 import * as ServerConfig from "./config.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import { ServerSettingsService } from "./serverSettings.ts";
+import * as SharedThemeSelection from "./sharedThemeSelection.ts";
 
 const encodeThemeFile = Schema.encodeSync(Schema.fromJsonString(EnvironmentThemeFile));
 
@@ -46,6 +48,8 @@ const withEnvironmentThemes = <A, E>(
   options: {
     /** Receives each theme and appearance the service makes the environment default. */
     selected?: Array<{ readonly theme?: string; readonly appearance?: string }>;
+    sharedThemeSelection?: boolean;
+    onEntriesRead?: () => void;
   } = {},
 ) =>
   Effect.gen(function* () {
@@ -85,16 +89,40 @@ const withEnvironmentThemes = <A, E>(
             ),
           ).pipe(Layer.provide(ServerSettingsService.layerTest()));
 
-    return yield* body.pipe(
-      Effect.provide(
-        EnvironmentTheme.layer.pipe(
-          Layer.provideMerge(ClientViewState.layer),
-          Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
-          Layer.provideMerge(layerSettings),
-          Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
-        ),
-      ),
+    const layerEnvironmentTheme = EnvironmentTheme.layer.pipe(
+      Layer.provideMerge(ServerConfig.layerTest(process.cwd(), baseDir)),
+      Layer.provideMerge(layerSettings),
+      Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
     );
+    const layerClientViewState = ClientViewState.layer.pipe(
+      Layer.provideMerge(layerEnvironmentTheme),
+      Layer.provide(Layer.succeed(FileSystem.FileSystem, fs)),
+    );
+    const layer =
+      options.sharedThemeSelection === true
+        ? Layer.unwrap(
+            Effect.gen(function* () {
+              const base = yield* ClientViewState.ClientViewState;
+              const onEntriesRead = options.onEntriesRead;
+              const clientViewState =
+                onEntriesRead === undefined
+                  ? base
+                  : ClientViewState.ClientViewState.of({
+                      set: base.set,
+                      subscribe: base.subscribe,
+                      getEntries: () =>
+                        base
+                          .getEntries()
+                          .pipe(Effect.tap(() => Effect.sync(() => onEntriesRead()))),
+                    });
+              return SharedThemeSelection.layer.pipe(
+                Layer.provide(Layer.succeed(ClientViewState.ClientViewState, clientViewState)),
+              );
+            }),
+          ).pipe(Layer.provideMerge(layerClientViewState))
+        : layerClientViewState;
+
+    return yield* body.pipe(Effect.provide(layer));
   }).pipe(Effect.provide(NodeServices.layer));
 
 const currentThemes = Effect.gen(function* () {
@@ -237,35 +265,61 @@ describe("environment theme", () => {
         yield* clientViewState.set({ key: "theme", value: "grove" });
         yield* clientViewState.set({ key: "themeHalves", value: '{"light":"grove"}' });
         yield* clientViewState.set({ key: "themeAppearanceMode", value: "system" });
+        const changes = yield* clientViewState.subscribe();
         yield* themes.apply({ themeId: "shared-light" });
-        let entries = yield* clientViewState.getEntries();
-        assert.equal(entries.get("theme")?.value, "shared-light");
-        assert.equal(entries.get("themeHalves")?.value, null);
-        assert.equal(entries.get("themeAppearanceMode")?.value, "light");
-
+        yield* TestClock.adjust("1 second");
         yield* themes.apply({ appearance: "system" });
-        entries = yield* clientViewState.getEntries();
-        assert.equal(entries.get("themeAppearanceMode")?.value, "system");
-
+        yield* TestClock.adjust("1 second");
         yield* themes.apply({ themeId: "kcode" });
-        entries = yield* clientViewState.getEntries();
+        const changed = yield* Stream.runCollect(
+          changes.pipe(
+            Stream.flatMap((event) =>
+              event.type === "changed" ? Stream.make(event.entry) : Stream.empty,
+            ),
+            Stream.take(5),
+          ),
+        );
+        assert.deepEqual(
+          changed.map((entry) => [entry.key, entry.value]),
+          [
+            ["theme", "shared-light"],
+            ["themeHalves", null],
+            ["themeAppearanceMode", "light"],
+            ["themeAppearanceMode", "system"],
+            ["theme", null],
+          ],
+        );
+        const entries = yield* clientViewState.getEntries();
         assert.equal(entries.get("theme")?.value, null);
         assert.equal(entries.get("themeHalves")?.value, null);
+        assert.equal(entries.get("themeAppearanceMode")?.value, "system");
       }),
+      { sharedThemeSelection: true },
     ),
   );
 
   it.effect("leaves missing shared theme entries for the first desktop seed", () =>
-    withEnvironmentThemes(
-      {},
-      Effect.gen(function* () {
-        const themes = yield* EnvironmentTheme.EnvironmentThemeService;
-        const clientViewState = yield* ClientViewState.ClientViewState;
-        yield* themes.apply({ themeId: "grove" });
-        const entries = yield* clientViewState.getEntries();
-        assert.equal(entries.size, 0);
-      }),
-    ),
+    Effect.gen(function* () {
+      const reads = yield* Queue.unbounded<void>();
+      yield* withEnvironmentThemes(
+        {},
+        Effect.gen(function* () {
+          const themes = yield* EnvironmentTheme.EnvironmentThemeService;
+          const clientViewState = yield* ClientViewState.ClientViewState;
+          const changes = yield* clientViewState.subscribe();
+          const snapshot = yield* Stream.runCollect(Stream.take(changes, 1));
+          assert.deepEqual(snapshot, [{ type: "snapshot", entries: [] }]);
+          yield* themes.apply({ themeId: "grove" });
+          yield* Queue.take(reads);
+          yield* TestClock.adjust("1 second");
+          yield* themes.apply({ themeId: "ocean" });
+          yield* Queue.take(reads);
+          const entries = yield* clientViewState.getEntries();
+          assert.equal(entries.size, 0);
+        }),
+        { sharedThemeSelection: true, onEntriesRead: () => Queue.offerUnsafe(reads, undefined) },
+      );
+    }),
   );
 
   it.effect("switches back to the stock theme after selecting another", () => {
