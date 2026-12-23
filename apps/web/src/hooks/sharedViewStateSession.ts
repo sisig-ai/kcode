@@ -27,7 +27,9 @@ export interface SharedViewStateSessionDeps {
   readonly readLocal: (key: ClientViewStateKey) => string | null;
   readonly readAllLocal: () => SharedViewStateValueMap;
   readonly canWrite: () => boolean;
-  readonly applyAdoptions: (adoptions: ReadonlyArray<SharedViewStateAdoption>) => void;
+  readonly applyAdoptions: (
+    adoptions: ReadonlyArray<SharedViewStateAdoption>,
+  ) => ReadonlyArray<ClientViewStateKey>;
   readonly onRevs: (revs: SharedViewStateRevs) => void;
   readonly onThemeChanged: () => void;
   readonly emitChange: () => void;
@@ -98,6 +100,23 @@ export function createSharedViewStateSession(
     timers.set(key, timer);
   };
 
+  const applyAdoptions = (
+    adoptions: ReadonlyArray<SharedViewStateAdoption>,
+  ): SharedViewStateRevs => {
+    adopting = true;
+    let deferred: ReadonlyArray<ClientViewStateKey> = [];
+    try {
+      deferred = deps.applyAdoptions(adoptions);
+    } finally {
+      adopting = false;
+    }
+    if (deferred.length === 0) return state.revs;
+    const revs = { ...state.revs };
+    for (const key of deferred) delete revs[key];
+    state = { ...state, revs };
+    return revs;
+  };
+
   const applyOwnWriteResult = (
     key: ClientViewStateKey,
     sentValue: string | null,
@@ -123,14 +142,9 @@ export function createSharedViewStateSession(
       !Object.hasOwn(pending, key) &&
       !sameSharedValue(key, entry.value, deps.readLocal(key))
     ) {
-      adopting = true;
-      try {
-        deps.applyAdoptions([{ key, value: entry.value }]);
-      } finally {
-        adopting = false;
-      }
+      applyAdoptions([{ key, value: entry.value }]);
     }
-    if (acceptRev) deps.onRevs(revs);
+    if (acceptRev) deps.onRevs(state.revs);
     deps.emitChange();
   };
 
@@ -226,13 +240,8 @@ export function createSharedViewStateSession(
         isDesktop: deps.isDesktop,
       });
       state = decision.state;
-      adopting = true;
-      try {
-        deps.applyAdoptions(decision.adoptions);
-      } finally {
-        adopting = false;
-      }
-      deps.onRevs(decision.state.revs);
+      applyAdoptions(decision.adoptions);
+      deps.onRevs(state.revs);
       for (const write of decision.writes) {
         if (write.onlyIfMissing === true) void sendSeed(write.key, write.value);
         else scheduleWrite(write.key, WRITE_DEBOUNCE_MS);
@@ -257,14 +266,9 @@ export function createSharedViewStateSession(
       cancelTimer(event.entry.key);
     }
     if (decision.adoption !== null) {
-      adopting = true;
-      try {
-        deps.applyAdoptions([decision.adoption]);
-      } finally {
-        adopting = false;
-      }
+      applyAdoptions([decision.adoption]);
     }
-    deps.onRevs(decision.state.revs);
+    deps.onRevs(state.revs);
     deps.emitChange();
   };
 
@@ -294,12 +298,7 @@ export function createSharedViewStateSession(
   };
 
   const adopt = (adoptions: ReadonlyArray<SharedViewStateAdoption>): void => {
-    adopting = true;
-    try {
-      deps.applyAdoptions(adoptions);
-    } finally {
-      adopting = false;
-    }
+    applyAdoptions(adoptions);
   };
 
   const dispose = (): void => {

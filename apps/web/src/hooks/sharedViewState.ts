@@ -117,9 +117,14 @@ const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError)
 interface AdoptionFlags {
   readonly customThemes: boolean;
   readonly theme: boolean;
+  readonly deferred: boolean;
 }
 
-const NO_ADOPTION_FLAGS: AdoptionFlags = { customThemes: false, theme: false };
+const NO_ADOPTION_FLAGS: AdoptionFlags = {
+  customThemes: false,
+  theme: false,
+  deferred: false,
+};
 
 let activeSession: SharedViewStateSession | null = null;
 let deferredTheme: { readonly envId: EnvironmentId; readonly value: string } | null = null;
@@ -257,7 +262,7 @@ function applyAdoption(envId: EnvironmentId, adoption: SharedViewStateAdoption):
   const { key, value } = adoption;
   if (key === "theme" && value !== null && !isKnownThemePreference(value)) {
     deferredTheme = { envId, value };
-    return NO_ADOPTION_FLAGS;
+    return { ...NO_ADOPTION_FLAGS, deferred: true };
   }
   if (isSharedIdCollectionKey(key)) {
     applyUiStateCollectionAdoption(key, value);
@@ -267,7 +272,7 @@ function applyAdoption(envId: EnvironmentId, adoption: SharedViewStateAdoption):
   if (storageKey === null) return NO_ADOPTION_FLAGS;
   if (key === "customThemes") {
     applySharedCustomThemes(value);
-    return { customThemes: true, theme: false };
+    return { ...NO_ADOPTION_FLAGS, customThemes: true };
   }
   writeLocalStorageRaw(storageKey, value);
   if (
@@ -276,7 +281,7 @@ function applyAdoption(envId: EnvironmentId, adoption: SharedViewStateAdoption):
     key === "themeFollowSystem" ||
     key === "themeHalves"
   ) {
-    return { customThemes: false, theme: true };
+    return { ...NO_ADOPTION_FLAGS, theme: true };
   }
   return NO_ADOPTION_FLAGS;
 }
@@ -284,16 +289,19 @@ function applyAdoption(envId: EnvironmentId, adoption: SharedViewStateAdoption):
 function applyAdoptions(
   envId: EnvironmentId,
   adoptions: ReadonlyArray<SharedViewStateAdoption>,
-): void {
+): ReadonlyArray<ClientViewStateKey> {
   let customThemes = false;
   let theme = false;
+  const deferred: ClientViewStateKey[] = [];
   for (const adoption of adoptions) {
     const flags = applyAdoption(envId, adoption);
+    if (flags.deferred) deferred.push(adoption.key);
     customThemes ||= flags.customThemes;
     theme ||= flags.theme;
   }
   if (theme || customThemes) refreshTheme({ preservePreview: true });
   if (customThemes) invalidateCustomThemes();
+  return deferred;
 }
 
 function retryDeferredTheme(): void {
@@ -304,7 +312,6 @@ function retryDeferredTheme(): void {
   if (!isKnownThemePreference(deferredTheme.value)) return;
   const { value } = deferredTheme;
   deferredTheme = null;
-  writeStoredRevs(activeSession.envId, activeSession.state.revs);
   if (sameSharedValue("theme", value, readLocalSharedValue("theme"))) return;
   activeSession.adopt([{ key: "theme", value }]);
   emitSharedViewStateChange();
@@ -382,14 +389,7 @@ export function startSharedViewState(): () => void {
       readAllLocal: readLocalValues,
       canWrite: () => !readEnvironmentScopeDenied(next, AuthSettingsWriteScope),
       applyAdoptions: (adoptions) => applyAdoptions(next, adoptions),
-      onRevs: (revs) => {
-        if (deferredTheme !== null && deferredTheme.envId === next) {
-          const { theme: _theme, ...persisted } = revs;
-          writeStoredRevs(next, persisted);
-          return;
-        }
-        writeStoredRevs(next, revs);
-      },
+      onRevs: (revs) => writeStoredRevs(next, revs),
       onThemeChanged: () => {
         deferredTheme = null;
       },

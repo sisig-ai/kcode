@@ -14,6 +14,7 @@ import {
   decideSharedViewStateSnapshot,
   decideSharedViewStateChanged,
   initialSharedViewState,
+  type SharedViewStateRevs,
 } from "./sharedViewState.logic";
 import { createSharedViewStateSession } from "./sharedViewStateSession";
 
@@ -176,8 +177,9 @@ describe("shared view state session", () => {
     const local: Partial<Record<ClientViewStateKey, string | null>> = {};
     const writes: Array<ClientViewStateSetInput> = [];
     const replies: Array<(result: WriteResult) => void> = [];
+    const storedRevs: SharedViewStateRevs[] = [];
     const counts = { emits: 0, themeChanges: 0, writeFailures: 0, rejectedWrites: 0 };
-    const flags = { canWrite: true, connectionFailure: false };
+    const flags = { canWrite: true, connectionFailure: false, deferTheme: false };
     const session = createSharedViewStateSession({
       envId: EnvironmentId.make("env-1"),
       initialState: initialSharedViewState(),
@@ -186,9 +188,16 @@ describe("shared view state session", () => {
       readAllLocal: () => ({ ...local }),
       canWrite: () => flags.canWrite,
       applyAdoptions: (adoptions) => {
-        for (const adoption of adoptions) local[adoption.key] = adoption.value;
+        const deferred: ClientViewStateKey[] = [];
+        for (const adoption of adoptions) {
+          if (flags.deferTheme && adoption.key === "theme") deferred.push(adoption.key);
+          else local[adoption.key] = adoption.value;
+        }
+        return deferred;
       },
-      onRevs: () => {},
+      onRevs: (revs) => {
+        storedRevs.push({ ...revs });
+      },
       onThemeChanged: () => {
         counts.themeChanges += 1;
       },
@@ -213,7 +222,7 @@ describe("shared view state session", () => {
       },
     });
     onTestFinished(() => session.dispose());
-    return { session, local, writes, replies, counts, flags };
+    return { session, local, writes, replies, storedRevs, counts, flags };
   };
 
   it("keeps the last local value through an in-flight write and emits accepted writes", async () => {
@@ -476,5 +485,21 @@ describe("shared view state session", () => {
     );
     await vi.advanceTimersByTimeAsync(0);
     expect(session.state.pending).toEqual({});
+  });
+
+  it("does not write a deferred theme back on the next snapshot", async () => {
+    const { session, local, writes, storedRevs, flags } = setupSession();
+    flags.deferTheme = true;
+    local[THEME_KEY] = "dark";
+    const entries = [
+      { key: ENTRY_KEY, value: "false", rev: 1 },
+      { key: THEME_KEY, value: "nightfall", rev: 2 },
+    ];
+    session.handleEvent({ type: "snapshot", entries });
+    expect(storedRevs.at(-1)).toEqual({ [ENTRY_KEY]: 1 });
+    session.handleEvent({ type: "snapshot", entries });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toEqual([]);
+    expect(storedRevs.at(-1)).toEqual({ [ENTRY_KEY]: 1 });
   });
 });
