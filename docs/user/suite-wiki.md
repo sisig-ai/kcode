@@ -10,11 +10,11 @@ The wiki is off by default for each Suite. Turn it on in the Suite's Wiki view, 
 
 ## Build or refresh it
 
-Select **Synthesize now** to read new or changed sources. KCode proposes page edits and shows each page before and after. Approve the pages you want and reject the rest. Rejecting keeps the claims waiting, so you can approve them after a later run.
+Select **Synthesize now** to read new or changed sources. KCode proposes page edits and shows each page before and after. Approve the pages you want and reject the rest. Rejecting keeps the claims waiting, so you can approve them after a later run. If part of a build fails, the other pages stay ready for review; select **Synthesize now** again to retry the missing work.
 
 The wiki uses the Suite chat's own model by default. A build you start yourself has no call, section, or page limit and runs until every changed section is read and every touched page is composed.
 
-Turn on **Compile daily** in the Suite's Wiki view or in **Settings → Wiki** to compile new sources once a day; a daily run stops at review and waits for your approval.
+Turn on **Compile daily** in the Suite's Wiki view or in **Settings → Wiki** to compile new sources once a day; a daily run stops at review and waits for your approval unless **Apply automatically** is on. A daily run skips the day only when nothing changed and every pending claim is already waiting for review.
 
 ## Apply daily runs automatically
 
@@ -36,7 +36,7 @@ A plan that was already waiting when you turned the switch on stays in review. A
 
 On a Suite shared with a linked machine, only the machine that currently runs the Suite compiles and applies.
 
-In **Settings → Wiki**, you can choose a different model for wiki building and add style guidance for the pages. If the model you chose is off, missing, or cannot answer text requests, KCode stops and asks you to pick another model. It never silently switches to another model. You can also adjust the limits for unattended runs there, including how many model calls a Suite may make in a day.
+In **Settings → Wiki**, you can choose a different model for wiki building and add style guidance for the pages. If the model you chose is off, missing, or cannot answer text requests, KCode stops and asks you to pick another model. It never silently switches to another model. You can also adjust the limits for unattended runs there, including how many model calls a Suite may make in a day (24 by default, including retries).
 
 ## Read a page
 
