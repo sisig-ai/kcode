@@ -416,6 +416,12 @@ import {
   GuestShareCreateInput,
   GuestShareCreateResult,
 } from "./guestShare.ts";
+import {
+  ClientViewStateError,
+  ClientViewStateEvent,
+  ClientViewStateSetInput,
+  ClientViewStateSetResult,
+} from "./clientViewState.ts";
 import { PullRequestReviewGuideResult } from "./pullRequestReviewGuide.ts";
 import {
   PullRequestActionInput,
@@ -1077,6 +1083,8 @@ export const WS_METHODS = {
   subscribeServerLifecycle: "subscribeServerLifecycle",
   subscribeAuthAccess: "subscribeAuthAccess",
   subscribeResourceTelemetry: "subscribeResourceTelemetry",
+  clientViewStateSet: "clientViewState.set",
+  subscribeClientViewState: "subscribeClientViewState",
 } as const;
 
 const WsServerUpsertKeybindingRpc = Rpc.make(WS_METHODS.serverUpsertKeybinding, {
@@ -3571,6 +3579,19 @@ const WsSubscribeResourceTelemetryRpc = Rpc.make(WS_METHODS.subscribeResourceTel
   stream: true,
 });
 
+const WsClientViewStateSetRpc = Rpc.make(WS_METHODS.clientViewStateSet, {
+  payload: ClientViewStateSetInput,
+  success: ClientViewStateSetResult,
+  error: Schema.Union([ClientViewStateError, EnvironmentAuthorizationError]),
+});
+
+const WsSubscribeClientViewStateRpc = Rpc.make(WS_METHODS.subscribeClientViewState, {
+  payload: Schema.Struct({}),
+  success: ClientViewStateEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
 export class RpcScopeAuthorization extends RpcMiddleware.Service<RpcScopeAuthorization>()(
   "kcode/contracts/RpcScopeAuthorization",
   { error: EnvironmentAuthorizationError },
@@ -3945,4 +3966,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsOrchestrationV2SubscribeThreadRpc,
   WsOrchestrationV2SubscribeCommandOutputRpc,
   WsOrchestrationV2SubscribePromptSuggestionRpc,
+  WsClientViewStateSetRpc,
+  WsSubscribeClientViewStateRpc,
 ).middleware(RpcScopeAuthorization);

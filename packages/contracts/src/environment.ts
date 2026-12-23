@@ -204,6 +204,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   peerLinks: Schema.optionalKey(Schema.Boolean),
   /** Shares this client's saved environment connections with other clients of this server. */
   clientConnections: Schema.optionalKey(Schema.Boolean),
+  /** Stores shared client view state (`clientViewState.set`, `subscribeClientViewState`). */
+  clientViewState: Schema.optionalKey(Schema.Boolean),
   /** Thread shells carry `handoffBlocked`. Older servers hide held runs from the shell and never
       send it, so its absence there does not mean a move would be accepted. */
   threadHandoffBlocked: Schema.optionalKey(Schema.Boolean),
