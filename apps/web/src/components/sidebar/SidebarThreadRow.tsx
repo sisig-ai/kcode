@@ -283,6 +283,20 @@ function terminalProcessLabel(count: number, resolve: MessageResolver): string {
 // below it. A clipped line ending in it keeps room past its right edge without moving its items.
 const LINE_BADGE_ROOM_CLASS_NAME = "-mr-0.75 pr-0.75";
 
+const SIDEBAR_PROVIDER_ICON_TEST_ID = "sidebar-provider-icon";
+
+function FallbackProviderGlyph() {
+  return <BotIcon aria-hidden className="size-3.5 shrink-0 text-icon-muted opacity-60" />;
+}
+
+export function SidebarProviderFallbackIcon() {
+  return (
+    <span data-testid={SIDEBAR_PROVIDER_ICON_TEST_ID} className="inline-flex shrink-0 items-center">
+      <FallbackProviderGlyph />
+    </span>
+  );
+}
+
 export function SidebarProviderStack(props: {
   thread: SidebarThreadSummary;
   providerEntryByInstanceId: ReadonlyMap<string, SidebarProviderEntry>;
@@ -290,28 +304,33 @@ export function SidebarProviderStack(props: {
   const stack = resolveThreadProviderStack(props.thread);
   const currentInstanceId = stack[stack.length - 1]!;
   const currentEntry = props.providerEntryByInstanceId.get(currentInstanceId) ?? null;
-  if (currentEntry === null) return null;
-  const showInstanceBadge = shouldShowInstanceBadge(
-    currentEntry,
-    props.providerEntryByInstanceId.values(),
-  );
-  const current = (
-    <ProviderInstanceIcon
-      driverKind={currentEntry.driverKind}
-      displayName={currentEntry.displayName}
-      accentColor={currentEntry.accentColor}
-      acpRegistryAgentId={currentEntry.acpRegistryAgentId}
-      acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
-      showBadge={showInstanceBadge}
-      size="compact"
-      iconClassName="opacity-60"
-    />
-  );
+  const current =
+    currentEntry === null ? (
+      <FallbackProviderGlyph />
+    ) : (
+      <ProviderInstanceIcon
+        driverKind={currentEntry.driverKind}
+        displayName={currentEntry.displayName}
+        accentColor={currentEntry.accentColor}
+        acpRegistryAgentId={currentEntry.acpRegistryAgentId}
+        acpRegistryIconUrl={currentEntry.acpRegistryIconUrl}
+        showBadge={shouldShowInstanceBadge(currentEntry, props.providerEntryByInstanceId.values())}
+        size="compact"
+        iconClassName="opacity-60"
+      />
+    );
   if (stack.length === 1) {
-    return <span className="inline-flex shrink-0 items-center">{current}</span>;
+    return (
+      <span
+        data-testid={SIDEBAR_PROVIDER_ICON_TEST_ID}
+        className="inline-flex shrink-0 items-center"
+      >
+        {current}
+      </span>
+    );
   }
   return (
-    <span className="inline-flex shrink-0 items-center">
+    <span data-testid={SIDEBAR_PROVIDER_ICON_TEST_ID} className="inline-flex shrink-0 items-center">
       {stack.slice(0, -1).map((instanceId) => {
         const entry = props.providerEntryByInstanceId.get(instanceId);
         if (entry === undefined) return null;

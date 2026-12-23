@@ -16,13 +16,14 @@ import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { AsyncResult } from "effect/reactivity";
 
-import { act, render, type Screen } from "../../test/render";
+import { act, render, stubGlobal, type Screen } from "../../test/render";
 import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
 import { makeThreadFixture } from "../test-fixtures";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
+import { useEnvironmentIdentities } from "../state/environments";
 import {
   readEnvironmentServerConfigLoaded,
   useProjects,
@@ -105,15 +106,9 @@ vi.mock("../commandPaletteBus", () => ({
   openCommandPalette: vi.fn(),
   isCommandPaletteOpen: () => false,
 }));
-vi.mock(import("./sidebar/SidebarChrome"), async (original) => {
-  const actual = await original();
-  return {
-    ...actual,
-    SidebarChromeHeader: (() => null) as unknown as typeof actual.SidebarChromeHeader,
-  };
-});
 
 const localEnvironmentId = EnvironmentId.make("local");
+const linkedEnvironmentId = EnvironmentId.make("environment-linked");
 
 const WORKING_RUNTIME = {
   status: "running" as const,
@@ -142,6 +137,7 @@ function scopedSuite(input: {
   readonly id: string;
   readonly title: string;
   readonly archivedAt: string | null;
+  readonly environmentId?: string;
   readonly members: ReadonlyArray<{
     readonly threadId: string;
     readonly environmentId?: string;
@@ -186,7 +182,10 @@ function scopedSuite(input: {
     needsYou: input.needsYou ?? [],
     ...(input.wiki === undefined ? {} : { wiki: input.wiki }),
     ...(input.kanban === undefined ? {} : { kanban: input.kanban }),
-    environmentId: localEnvironmentId,
+    environmentId:
+      input.environmentId === undefined
+        ? localEnvironmentId
+        : EnvironmentId.make(input.environmentId),
   };
 }
 
@@ -222,10 +221,14 @@ async function withSidebar(
     readonly wiki?: ScopedSuite["wiki"];
     readonly kanban?: ScopedSuite["kanban"];
     readonly nestedMemberThreads?: boolean;
+    readonly linkedEnvironment?: boolean;
+    readonly showSettledSuiteThreads?: boolean;
   } = {},
 ): Promise<void> {
   using stack = new DisposableStack();
   const web = project("web");
+  const linked = options.linkedEnvironment === true ? project("linked") : null;
+  const linkedProject = linked === null ? null : { ...linked, environmentId: linkedEnvironmentId };
   const suites = [
     scopedSuite({
       id: "suite-active",
@@ -257,6 +260,17 @@ async function withSidebar(
       archivedAt: "2026-02-01T00:00:00.000Z",
       members: [{ threadId: "thread-member-archived" }],
     }),
+    ...(linkedProject === null
+      ? []
+      : [
+          scopedSuite({
+            id: "suite-linked",
+            title: "Linked suite",
+            archivedAt: null,
+            environmentId: linkedEnvironmentId,
+            members: [],
+          }),
+        ]),
   ];
   const threads = [
     makeThreadFixture({
@@ -302,6 +316,16 @@ async function withSidebar(
       id: ThreadId.make("thread-ordinary"),
       title: "Ordinary thread",
     }),
+    ...(linkedProject === null
+      ? []
+      : [
+          makeThreadFixture({
+            environmentId: linkedEnvironmentId,
+            projectId: linkedProject.id,
+            id: ThreadId.make("thread-linked"),
+            title: "Linked thread",
+          }),
+        ]),
     ...(options.nestedMemberThreads === true
       ? [
           makeThreadFixture({
@@ -379,10 +403,21 @@ async function withSidebar(
     }),
   );
   for (const key of persistedSidebarKeys) localStorage.removeItem(key);
-  __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, showArchivedSuites: false });
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    showArchivedSuites: false,
+    showSettledSuiteThreads: options.showSettledSuiteThreads === true,
+  });
   stack.defer(() => __setSuitesForTests(null));
   __setSuitesForTests(suites);
-  vi.mocked(useProjects).mockReturnValue([web]);
+  if (linkedProject !== null) {
+    vi.mocked(useEnvironmentIdentities).mockReturnValue([
+      { environmentId: localEnvironmentId, label: "Laptop" },
+      { environmentId: linkedEnvironmentId, label: "Studio" },
+    ]);
+    stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+  }
+  vi.mocked(useProjects).mockReturnValue(linkedProject === null ? [web] : [web, linkedProject]);
   vi.mocked(useQuietThreadShells).mockImplementation(() =>
     settledMemberThreadIds.size === 0
       ? threads
@@ -394,11 +429,19 @@ async function withSidebar(
   );
   vi.mocked(useNowMinute).mockReturnValue("2026-01-01T00:00");
   vi.mocked(useServerConfigs).mockReturnValue(
-    new Map([
+    new Map<EnvironmentId, EnvironmentServerConfig>([
       [
         localEnvironmentId,
         { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
       ],
+      ...(linkedProject === null
+        ? []
+        : [
+            [
+              linkedEnvironmentId,
+              { environment: { capabilities: {} } } as unknown as EnvironmentServerConfig,
+            ] as const,
+          ]),
     ]),
   );
   vi.mocked(readEnvironmentServerConfigLoaded).mockReturnValue(true);
@@ -1090,6 +1133,66 @@ describe("sidebar Suites section", () => {
       await expect.element(screen.getByRole("button", { name: "Archived" })).toBeVisible();
       await expect.element(screen.getByRole("button", { name: "Environments" })).toBeVisible();
       await expect.element(screen.getByRole("button", { name: "Settings" })).toBeVisible();
+    });
+  });
+
+  it("shows Suites and threads from primary and linked environments and gives every row an icon", async () => {
+    expect(window.desktopBridge).toBeUndefined();
+    await withSidebar(
+      async (screen) => {
+        await expect.element(screen.getByText("Ship billing", { exact: true })).toBeVisible();
+        await expect.element(screen.getByText("Linked suite", { exact: true })).toBeVisible();
+        await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
+        await expect.element(screen.getByText("Linked thread", { exact: true })).toBeVisible();
+
+        await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
+        const rows = [...screen.container.querySelectorAll<HTMLElement>("[data-thread-item]")];
+        expect(rows.length).toBeGreaterThan(0);
+        for (const row of rows) {
+          expect(row.querySelector('[data-testid="sidebar-provider-icon"]')).not.toBeNull();
+        }
+        for (const id of ["thread-member-linked", "thread-member-settled-unloaded"]) {
+          expect(
+            threadItem(screen, id)?.querySelector('[data-testid="sidebar-provider-icon"]'),
+          ).not.toBeNull();
+        }
+
+        await userEvent.click(screen.getByText("Member thread-member-linked", { exact: true }));
+        await vi.waitFor(() =>
+          expect(screen.router!.state.location.pathname).toBe(
+            "/linked/local/environment-linked/thread-member-linked",
+          ),
+        );
+        await userEvent.click(
+          screen.getByText("Member thread-member-settled-unloaded", { exact: true }),
+        );
+        await vi.waitFor(() =>
+          expect(screen.router!.state.location.pathname).toBe(
+            "/local/thread-member-settled-unloaded",
+          ),
+        );
+      },
+      "/",
+      { linkedEnvironment: true, showSettledSuiteThreads: true },
+    );
+  });
+
+  it("shows Back and Forward in a browser and navigates history without the Navigation API", async () => {
+    expect(window.desktopBridge).toBeUndefined();
+    using _navigation = stubGlobal("navigation", undefined);
+    using backSpy = vi.spyOn(window.history, "back").mockImplementation(() => {});
+    using forwardSpy = vi.spyOn(window.history, "forward").mockImplementation(() => {});
+    await withSidebar(async (screen) => {
+      const back = screen.getByRole("button", { name: "Go back" });
+      const forward = screen.getByRole("button", { name: "Go forward" });
+      await expect.element(back).toBeVisible();
+      await expect.element(forward).toBeVisible();
+      expect(back.element().hasAttribute("disabled")).toBe(false);
+      expect(forward.element().hasAttribute("disabled")).toBe(false);
+      await userEvent.click(back);
+      await userEvent.click(forward);
+      expect(backSpy).toHaveBeenCalledTimes(1);
+      expect(forwardSpy).toHaveBeenCalledTimes(1);
     });
   });
 });
