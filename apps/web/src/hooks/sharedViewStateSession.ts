@@ -125,8 +125,12 @@ export function createSharedViewStateSession(
     deps.emitChange();
   };
 
-  const clearRejectedPending = (key: ClientViewStateKey): void => {
+  const settleRejectedPending = (key: ClientViewStateKey, sentValue: string | null): void => {
     if (!Object.hasOwn(state.pending, key)) return;
+    if (state.pending[key] !== sentValue) {
+      scheduleWrite(key, WRITE_DEBOUNCE_MS);
+      return;
+    }
     cancelTimer(key);
     const pending = { ...state.pending };
     delete pending[key];
@@ -167,7 +171,7 @@ export function createSharedViewStateSession(
       deps.onWriteFailure(key, "set");
       return;
     }
-    clearRejectedPending(key);
+    settleRejectedPending(key, value);
     deps.onRejectedWrite(result);
   };
 

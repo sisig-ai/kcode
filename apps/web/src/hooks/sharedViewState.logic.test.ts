@@ -7,6 +7,7 @@ import type {
 import { EnvironmentId } from "@kcode/contracts";
 import type { AtomCommandResult } from "@kcode/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
+import * as Cause from "effect/Cause";
 import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
@@ -255,6 +256,29 @@ describe("shared view state session", () => {
       await vi.advanceTimersByTimeAsync(0);
       expect(emitCount).toBeGreaterThan(emittedBeforeThemeReply);
       expect(themeChanges).toBeGreaterThan(0);
+      expect(session.state.pending).toEqual({});
+
+      local[ENTRY_KEY] = "first";
+      session.recordLocalChange(ENTRY_KEY);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "first" });
+
+      local[ENTRY_KEY] = "second";
+      session.recordLocalChange(ENTRY_KEY);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(session.state.pending).toEqual({ [ENTRY_KEY]: "second" });
+      replies.shift()!(AsyncResult.failure(Cause.fail(new Error("rejected"))));
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.state.pending).toEqual({ [ENTRY_KEY]: "second" });
+
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "second" });
+      replies.shift()!(
+        AsyncResult.success({
+          entry: { key: ENTRY_KEY, value: "second", rev: 5 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
       expect(session.state.pending).toEqual({});
     } finally {
       session.dispose();
