@@ -3,6 +3,7 @@ import {
   EnvironmentId,
   PeerLinkError,
   PEER_LINK_PROXY_ROUTE_PREFIX,
+  peerLinkProxyPath,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
@@ -28,6 +29,7 @@ import { failEnvironmentInternal } from "../auth/http.ts";
 import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import { proxyWebSocket } from "../httpProxyPipe.ts";
+import * as ClientConnections from "./ClientConnections.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 
 const TARGET_CACHE_TTL_MS = Duration.toMillis(Duration.seconds(30));
@@ -166,6 +168,7 @@ const forwardRequestHeaders = (
 const forwardResponseHeaders = (
   upstreamUrl: string,
   baseUrl: string,
+  environmentId: EnvironmentId,
   responseHeaders: Readonly<Record<string, string | undefined>>,
 ): Record<string, string> => {
   const baseOrigin = new URL(baseUrl).origin;
@@ -177,13 +180,16 @@ const forwardResponseHeaders = (
     if (DROPPED_RESPONSE_HEADERS.has(header) || header.startsWith("access-control-")) continue;
     if (encoded && header === "content-length") continue;
     if (header === "location") {
-      let sameOrigin = false;
+      let resolved: URL | undefined;
       try {
-        sameOrigin = new URL(value, upstreamUrl).origin === baseOrigin;
+        const candidate = new URL(value, upstreamUrl);
+        if (candidate.origin === baseOrigin) resolved = candidate;
       } catch {
-        sameOrigin = false;
+        resolved = undefined;
       }
-      if (!sameOrigin) continue;
+      if (resolved === undefined) continue;
+      headers[header] = `${peerLinkProxyPath(environmentId)}${resolved.pathname}${resolved.search}`;
+      continue;
     }
     headers[header] = value;
   }
@@ -204,6 +210,7 @@ const websocketProtocols = (request: HttpServerRequest.HttpServerRequest) =>
 
 export const make = Effect.gen(function* () {
   const links = yield* PeerLinks.PeerLinks;
+  const connectionsService = yield* ClientConnections.ClientConnections;
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
   const sessions = yield* SessionStore.SessionStore;
   const environment = yield* ServerEnvironment.ServerEnvironment;
@@ -229,7 +236,7 @@ export const make = Effect.gen(function* () {
     if (environmentId === (yield* environment.getEnvironmentId)) {
       return { ok: false as const, status: 404 };
     }
-    const stored = yield* links.get(environmentId).pipe(Effect.result);
+    const stored = yield* connectionsService.get(environmentId).pipe(Effect.result);
     if (Result.isFailure(stored)) {
       yield* forgetTarget(environmentId);
       return { ok: false as const, status: linkErrorStatus(stored.failure) };
@@ -238,13 +245,13 @@ export const make = Effect.gen(function* () {
       yield* forgetTarget(environmentId);
       return { ok: false as const, status: 404 };
     }
-    const link = stored.success.value;
-    if (link.access !== "full-access") {
+    const entry = stored.success.value;
+    if (entry.source === "link" && entry.access !== "full-access") {
       yield* forgetTarget(environmentId);
       return { ok: false as const, status: 403 };
     }
     const now = yield* DateTime.now;
-    if (DateTime.isLessThanOrEqualTo(link.expiresAt, now)) {
+    if (DateTime.isLessThanOrEqualTo(entry.expiresAt, now)) {
       yield* forgetTarget(environmentId);
       return { ok: false as const, status: 404 };
     }
@@ -252,24 +259,16 @@ export const make = Effect.gen(function* () {
     if (
       cached !== undefined &&
       cached.expiresAtMs > now.epochMilliseconds &&
-      link.urls.includes(cached.url)
+      entry.urls.includes(cached.url)
     ) {
       return { ok: true as const, url: cached.url };
     }
-    const resolved = yield* links.resolve(environmentId).pipe(Effect.result);
+    const resolved = yield* connectionsService.target(environmentId).pipe(Effect.result);
     if (Result.isFailure(resolved)) {
       yield* forgetTarget(environmentId);
       return { ok: false as const, status: linkErrorStatus(resolved.failure) };
     }
-    if (resolved.success.link.access !== "full-access") {
-      yield* forgetTarget(environmentId);
-      return { ok: false as const, status: 403 };
-    }
     const resolvedAt = yield* DateTime.now;
-    if (DateTime.isLessThanOrEqualTo(resolved.success.link.expiresAt, resolvedAt)) {
-      yield* forgetTarget(environmentId);
-      return { ok: false as const, status: 404 };
-    }
     yield* rememberTarget(
       environmentId,
       resolved.success.url,
@@ -278,30 +277,32 @@ export const make = Effect.gen(function* () {
     return { ok: true as const, url: resolved.success.url };
   });
 
-  const watchLink = (environmentId: EnvironmentId) =>
+  const takeFor = Effect.fn("PeerLinkProxy.takeFor")(function* (
+    subscription: PubSub.Subscription<EnvironmentId>,
+    environmentId: EnvironmentId,
+  ) {
+    while (true) {
+      if ((yield* PubSub.take(subscription)) === environmentId) return;
+    }
+  });
+
+  const watchConnection = (environmentId: EnvironmentId) =>
     Effect.scoped(
       Effect.gen(function* () {
-        const subscribe = links.subscribeChanges;
-        const subscription = subscribe === undefined ? undefined : yield* subscribe;
-        while (true) {
-          const current = yield* links.get(environmentId).pipe(Effect.result);
-          if (Result.isFailure(current)) return;
-          if (Option.isNone(current.success)) return;
-          const link = current.success.value;
-          if (link.access !== "full-access") return;
-          const now = yield* DateTime.now;
-          const remaining = link.expiresAt.epochMilliseconds - now.epochMilliseconds;
-          if (remaining <= 0) return;
-          const changed =
-            subscription === undefined
-              ? Effect.never
-              : Effect.gen(function* () {
-                  while (true) {
-                    if ((yield* PubSub.take(subscription)) === environmentId) return;
-                  }
-                });
-          yield* Effect.raceFirst(changed, Effect.sleep(Duration.millis(remaining)));
-        }
+        const linkChanges = yield* links.subscribeChanges;
+        const connectionChanges = yield* connectionsService.subscribeChanges;
+        const current = yield* connectionsService.get(environmentId).pipe(Effect.result);
+        if (Result.isFailure(current) || Option.isNone(current.success)) return;
+        const entry = current.success.value;
+        if (entry.source === "link" && entry.access !== "full-access") return;
+        const now = yield* DateTime.now;
+        const remaining = entry.expiresAt.epochMilliseconds - now.epochMilliseconds;
+        if (remaining <= 0) return;
+        const changed = Effect.race(
+          takeFor(linkChanges, environmentId),
+          takeFor(connectionChanges, environmentId),
+        );
+        yield* Effect.raceFirst(changed, Effect.sleep(Duration.millis(remaining)));
       }),
     );
 
@@ -362,7 +363,7 @@ export const make = Effect.gen(function* () {
           failEnvironmentInternal("internal_error", error).pipe(Effect.ignore),
       }),
     );
-    const stop = Effect.raceFirst(invalidated, watchLink(environmentId));
+    const stop = Effect.raceFirst(invalidated, watchConnection(environmentId));
 
     if (upgrade) {
       const protocols = websocketProtocols(request);
@@ -399,7 +400,12 @@ export const make = Effect.gen(function* () {
     if (response === null) {
       return HttpServerResponse.text("Bad Gateway", { status: 502 });
     }
-    const responseHeaders = forwardResponseHeaders(upstreamUrl, target.url, response.headers);
+    const responseHeaders = forwardResponseHeaders(
+      upstreamUrl,
+      target.url,
+      environmentId,
+      response.headers,
+    );
     const body =
       method === "HEAD" || response.status === 204 || response.status === 304
         ? Stream.empty

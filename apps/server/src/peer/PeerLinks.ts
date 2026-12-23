@@ -5,6 +5,7 @@ import {
   EnvironmentHttpApi,
   EnvironmentId,
   type ExecutionEnvironmentCapabilities,
+  type ExecutionEnvironmentDescriptor,
   managedCapabilityDenial,
   MCP_PEER_LINK_SOFTWARE_ID,
   type PeerLink,
@@ -113,8 +114,15 @@ export class PeerLinks extends Context.Service<
       input: PeerLinkCreateInput,
     ) => Effect.Effect<{ readonly link: PeerLink; readonly alreadyLinked: boolean }, PeerLinkError>;
     readonly list: Effect.Effect<ReadonlyArray<PeerLinkSummary>, PeerLinkError>;
+    /** The stored links, without probing any peer. */
+    readonly listStored: Effect.Effect<ReadonlyArray<PeerLink>, PeerLinkError>;
     /** The unexpired links' names, from what is stored, without asking any peer. */
     readonly names: Effect.Effect<ReadonlyArray<PeerLinkName>, PeerLinkError>;
+    /** The peer's descriptor when `url` answers as `environmentId`, without sending a token. */
+    readonly answersAs: (
+      url: string,
+      environmentId: EnvironmentId,
+    ) => Effect.Effect<Option.Option<ExecutionEnvironmentDescriptor>>;
     /** The stored link, without asking the peer whether it answers. */
     readonly get: (
       environmentId: EnvironmentId,
@@ -138,7 +146,7 @@ export class PeerLinks extends Context.Service<
       expiresAt: DateTime.Utc,
     ) => Effect.Effect<void>;
     /** A link row changed: linked, replaced or removed. Subscribe before reading a link. */
-    readonly subscribeChanges?: Effect.Effect<
+    readonly subscribeChanges: Effect.Effect<
       PubSub.Subscription<EnvironmentId>,
       never,
       Scope.Scope
@@ -184,7 +192,7 @@ const failStorage = (cause: unknown) =>
  * where the network already encrypts: this machine, a Tailscale address, or
  * anywhere the user opted in to it.
  */
-const peerOrigin = (url: string, allowHttp: boolean) => {
+export const peerOrigin = (url: string, allowHttp: boolean) => {
   const parsed = URL.parse(url);
   if (parsed === null || (parsed.protocol !== "https:" && parsed.protocol !== "http:")) {
     return Effect.fail(
@@ -704,6 +712,10 @@ const make = Effect.gen(function* () {
     });
   });
 
+  const listStored: PeerLinks["Service"]["listStored"] = Effect.gen(function* () {
+    return yield* Effect.forEach(yield* readRows, toLink);
+  }).pipe(Effect.withSpan("PeerLinks.listStored"));
+
   const names: PeerLinks["Service"]["names"] = Effect.gen(function* () {
     const links = yield* Effect.forEach(yield* readRows, toLink);
     const now = yield* DateTime.now;
@@ -894,7 +906,9 @@ const make = Effect.gen(function* () {
     link,
     linkUnlessLinked,
     list,
+    listStored,
     names,
+    answersAs,
     get,
     unlink,
     resolve,

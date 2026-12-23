@@ -313,6 +313,7 @@ export const make = Effect.gen(function* () {
       serverBrowser: true,
       peerLinks: true,
       clientViewState: true,
+      clientConnections: true,
       // KCode keeps thread groups dormant; clients expose no way to enable them.
       threadHandoffBlocked: true,
       mcpModeLimitHeader: true,

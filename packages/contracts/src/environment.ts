@@ -202,7 +202,7 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */
   peerLinks: Schema.optionalKey(Schema.Boolean),
-  /** Shares this client's saved environment connections with other clients of this server. */
+  /** Server shares the desktop app's own client connections with its browsers. */
   clientConnections: Schema.optionalKey(Schema.Boolean),
   /** Stores shared client view state (`clientViewState.set`, `subscribeClientViewState`). */
   clientViewState: Schema.optionalKey(Schema.Boolean),

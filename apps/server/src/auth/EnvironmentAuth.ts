@@ -1752,7 +1752,7 @@ export const make = Effect.gen(function* () {
     "EnvironmentAuth.revokeClientSession",
   )(function* (currentSessionId, targetSessionId) {
     if (currentSessionId === targetSessionId) {
-      return yield* new ServerAuthForbiddenOperationError({});
+      return yield* revokeSession(targetSessionId);
     }
     const targetProofKey = Option.getOrUndefined(yield* proofKeyOf(targetSessionId));
     // Revoking the caller's own device would cut off the caller too.

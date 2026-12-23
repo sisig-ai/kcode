@@ -33,6 +33,8 @@ import * as SessionStore from "../auth/SessionStore.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpToolAccess from "../mcp/McpToolAccess.ts";
+import * as ClientConnections from "./ClientConnections.ts";
+import * as PeerClientPairing from "./PeerClientPairing.ts";
 import * as PeerLinkProxy from "./PeerLinkProxy.ts";
 import * as PeerLinks from "./PeerLinks.ts";
 import {
@@ -133,6 +135,14 @@ const makeRig = (options?: { readonly access?: AuthMcpClientAccess }) =>
       ),
       HttpRouter.add(
         "GET",
+        "/api/proxy-redirect-local-query",
+        HttpServerResponse.empty({
+          status: 302,
+          headers: { location: "/api/proxy-echo?x=1&y=two" },
+        }),
+      ),
+      HttpRouter.add(
+        "GET",
         "/api/proxy-stream",
         HttpServerResponse.stream(Stream.fromQueue(streamChunks), {
           headers: { "content-type": "text/plain" },
@@ -178,6 +188,14 @@ const makeRig = (options?: { readonly access?: AuthMcpClientAccess }) =>
     const authContext = yield* Layer.build(layerEnvironmentAuth("kcode-peer-link-proxy-a-"));
     const auth = Context.get(authContext, EnvironmentAuth.EnvironmentAuth);
     const sessions = Context.get(authContext, SessionStore.SessionStore);
+    const connectionsContext = yield* ClientConnections.layer.pipe(
+      Layer.provideMerge(PeerClientPairing.layer),
+      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.build,
+    );
+    const connections = Context.get(connectionsContext, ClientConnections.ClientConnections);
 
     const makeBrowserSession = (scopes?: ReadonlyArray<AuthGrantScope>) =>
       Effect.gen(function* () {
@@ -206,6 +224,7 @@ const makeRig = (options?: { readonly access?: AuthMcpClientAccess }) =>
           NodeHttpServer.layer(NodeHttp.createServer, { host: "127.0.0.1", port: 0 }),
         ),
         Layer.provideMerge(Layer.succeed(PeerLinks.PeerLinks, links)),
+        Layer.provideMerge(Layer.succeed(ClientConnections.ClientConnections, connections)),
         Layer.provideMerge(Layer.succeed(EnvironmentAuth.EnvironmentAuth, auth)),
         Layer.provideMerge(Layer.succeed(SessionStore.SessionStore, sessions)),
         Layer.provideMerge(layerEnvironment),
@@ -427,7 +446,17 @@ it.effect(
           redirect: "manual",
         });
         expect(local.status).toBe(302);
-        expect(local.headers.get("location")).toBe("/api/proxy-echo");
+        expect(local.headers.get("location")).toBe(
+          `${peerLinkProxyPath(box.environmentId)}/api/proxy-echo`,
+        );
+        const localQuery = yield* request(proxy("/api/proxy-redirect-local-query"), {
+          headers: { cookie: rig.cookie },
+          redirect: "manual",
+        });
+        expect(localQuery.status).toBe(302);
+        expect(localQuery.headers.get("location")).toBe(
+          `${peerLinkProxyPath(box.environmentId)}/api/proxy-echo?x=1&y=two`,
+        );
       }),
     ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

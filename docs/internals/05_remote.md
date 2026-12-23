@@ -25,12 +25,14 @@ A [peer link](../../apps/server/src/peer/PeerLinks.ts) lets one environment's ag
 by signing in to the target's `/mcp` as an ordinary OAuth client (`kcode-peer-link`). The receiving
 side lists and revokes it in Sharing & access like any other session, and owns its expiry/renewal.
 
-- **Browsers reach a full-access link through the linking environment.** A browser that can reach
-  one environment uses `/api/links/proxy/<id>/...` there to open the linked environment's web app
-  without a network route to it. The proxy trusts only that environment's own browser session with
-  `access:write`, requires its own origin on mutations and upgrades, and never sends the link's own
-  token. Each peer response stays isolated from the linking origin: its cookies and CORS headers
-  are dropped and a `sandbox` policy without `allow-same-origin` is always added.
+- **The web app served by one environment reads and controls linked environments through it.**
+  A browser that can reach one environment uses `/api/links/proxy/<id>/...` there to reach a linked
+  environment without a network route to it. The proxy trusts only that environment's own browser
+  session with `access:write`, requires its own origin on mutations and upgrades, and never sends
+  the link's own token. Each peer response stays isolated from the linking origin: its cookies and
+  CORS headers are dropped and a `sandbox` policy without `allow-same-origin` is always added. The
+  desktop app can share its own client connection to a machine with no peer link; anyone with
+  `access:write` on the environment can use every machine the desktop app shares with it.
 - **Mode ceilings always narrow.** Forwarded calls carry the calling agent's modes in
   `KCode-Mode-Limit`, which the receiving `/mcp` can only intersect downward with the link's approved
   access.

@@ -115,6 +115,7 @@ import * as McpHttpServer from "./mcp/McpHttpServer.ts";
 import * as PeerForwarding from "./peer/PeerForwarding.ts";
 import * as RemoteCoordinatorReports from "./peer/RemoteCoordinatorReports.ts";
 import * as RemoteDelegation from "./peer/RemoteDelegation.ts";
+import * as ClientConnections from "./peer/ClientConnections.ts";
 import * as PeerClientPairing from "./peer/PeerClientPairing.ts";
 import * as PeerClientPairingHttp from "./peer/http.ts";
 import * as PeerLinkRequests from "./peer/PeerLinkRequests.ts";
@@ -1116,10 +1117,11 @@ const layerMakeRoutes = Layer.mergeAll(
     Layer.provide(layerSuiteMirror),
     // Links to other environments, shared by clients (WebSocket) and agents (/mcp).
     Layer.provide(
-      Layer.mergeAll(PeerForwarding.layer, PeerThreadRelay.layer, PeerClientPairing.layer).pipe(
-        Layer.provideMerge(PeerMcpClient.layer),
-        Layer.provideMerge(PeerLinks.layer),
-      ),
+      Layer.mergeAll(
+        PeerForwarding.layer,
+        PeerThreadRelay.layer,
+        ClientConnections.layer.pipe(Layer.provideMerge(PeerClientPairing.layer)),
+      ).pipe(Layer.provideMerge(PeerMcpClient.layer), Layer.provideMerge(PeerLinks.layer)),
     ),
     // Grouped because `.pipe` is only typed up to 20 steps.
     Layer.provide(

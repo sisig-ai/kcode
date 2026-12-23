@@ -56,7 +56,9 @@ const layerFixedPeerLink = (
       link: () => Effect.die("unused"),
       linkUnlessLinked: () => Effect.die("unused"),
       list: Effect.succeed([]),
+      listStored: Effect.succeed([]),
       names: Effect.succeed([]),
+      answersAs: () => Effect.succeedNone,
       get: () => Effect.succeedNone,
       unlink: () => Effect.die("unused"),
       resolve: () =>
@@ -77,6 +79,7 @@ const layerFixedPeerLink = (
         }),
       recordOutcome: () => Effect.void,
       recordExpiry: () => Effect.void,
+      subscribeChanges: Effect.never,
       ...overrides,
     }),
   );
