@@ -179,6 +179,25 @@ export function subscribeLocalStorageKey(key: string, onChange: () => void): () 
   };
 }
 
+export function writeLocalStorageRaw(key: string, value: string | null): void {
+  const hadUnsaved = unsavedValues.has(key);
+  try {
+    if (value === null) {
+      removeLocalStorageItem(key);
+    } else {
+      writeItem(key, value, false);
+    }
+  } catch (error) {
+    console.error("[LOCALSTORAGE] Could not update stored value.", error);
+    if (!hadUnsaved && !unsavedValues.has(key)) return;
+  }
+  try {
+    dispatchLocalStorageChange(key);
+  } catch (error) {
+    console.error("[LOCALSTORAGE] Could not update stored value.", error);
+  }
+}
+
 export function writeLocalStorageValue<T, E>(
   key: string,
   value: T | ((val: T) => T),

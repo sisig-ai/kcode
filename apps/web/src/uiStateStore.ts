@@ -3,6 +3,7 @@ import { EnvironmentId, PullRequestMergeMethod } from "@kcode/contracts";
 import * as Schema from "effect/Schema";
 import { create } from "zustand";
 import { normalizeProjectPathForComparison } from "@kcode/client-runtime/state/projects";
+import { notifySharedViewStateChanged } from "./hooks/sharedViewStateBridge";
 
 export const PERSISTED_STATE_KEY = "kcode:ui-state:v1";
 const isEnvironmentId = Schema.is(EnvironmentId);
@@ -365,14 +366,30 @@ export function reorderProjects(
   return { ...state, projectOrder: projectOrder.concat(ordered.slice(index)) };
 }
 
+interface SharedWriteOptions {
+  readonly notifyShared?: boolean;
+}
+
 interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
-  setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
+  setSidebarProjectScopeKeys: (
+    projectKeys: readonly string[],
+    options?: SharedWriteOptions,
+  ) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
-  setProjectExpanded: (projectIds: string | readonly string[], expanded: boolean) => void;
-  reorderProjects: (groups: readonly ProjectOrderGroup[], from: number, to: number) => void;
+  setProjectExpanded: (
+    projectIds: string | readonly string[],
+    expanded: boolean,
+    options?: SharedWriteOptions,
+  ) => void;
+  reorderProjects: (
+    groups: readonly ProjectOrderGroup[],
+    from: number,
+    to: number,
+    options?: SharedWriteOptions,
+  ) => void;
 }
 
 // Keep only the latest local edit per key until a successful write. Other tabs
@@ -424,12 +441,40 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     }),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
-  setSidebarProjectScopeKeys: (projectKeys) =>
-    set((state) => setSidebarProjectScopeKeys(state, projectKeys)),
+  setSidebarProjectScopeKeys: (projectKeys, options) => {
+    let changed = false;
+    set((state) => {
+      const next = setSidebarProjectScopeKeys(state, projectKeys);
+      changed = next !== state;
+      return next;
+    });
+    if (changed && options?.notifyShared !== false) {
+      notifySharedViewStateChanged("sidebarProjectScopeKeys");
+    }
+  },
   setPullRequestMergeMethod: (method) => set((state) => setPullRequestMergeMethod(state, method)),
-  setProjectExpanded: (projectIds, expanded) =>
-    set((state) => setProjectExpanded(state, projectIds, expanded)),
-  reorderProjects: (groups, from, to) => set((state) => reorderProjects(state, groups, from, to)),
+  setProjectExpanded: (projectIds, expanded, options) => {
+    let changed = false;
+    set((state) => {
+      const next = setProjectExpanded(state, projectIds, expanded);
+      changed = next !== state;
+      return next;
+    });
+    if (changed && options?.notifyShared !== false) {
+      notifySharedViewStateChanged("projectExpandedById");
+    }
+  },
+  reorderProjects: (groups, from, to, options) => {
+    let changed = false;
+    set((state) => {
+      const next = reorderProjects(state, groups, from, to);
+      changed = next !== state;
+      return next;
+    });
+    if (changed && options?.notifyShared !== false) {
+      notifySharedViewStateChanged("projectOrder");
+    }
+  },
 }));
 
 useUiStateStore.subscribe((state, previous) => {

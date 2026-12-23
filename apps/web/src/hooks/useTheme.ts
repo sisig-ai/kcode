@@ -3,6 +3,7 @@ import type { DesktopBridge } from "@kcode/contracts";
 import { safeErrorLogAttributes } from "@kcode/client-runtime/errors";
 import * as Schema from "effect/Schema";
 import { useSyncExternalStore } from "react";
+import { notifySharedViewStateChanged } from "./sharedViewStateBridge";
 import {
   applyThemePalette,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -39,6 +40,7 @@ type ThemeSnapshot = {
 type DesktopThemeBridge = Pick<DesktopBridge, "setTheme">;
 
 const STORAGE_KEY = "kcode:theme";
+export const THEME_STORAGE_KEY = STORAGE_KEY;
 const MEDIA_QUERY = "(prefers-color-scheme: dark)";
 const DEFAULT_THEME_SNAPSHOT: ThemeSnapshot = {
   theme: "system",
@@ -524,7 +526,7 @@ export function useRenderedAppearance() {
   return previewAppearance ?? resolvedTheme;
 }
 
-export function setTheme(next: Theme): boolean {
+export function setTheme(next: Theme, options?: { readonly notifyShared?: boolean }): boolean {
   if (typeof window === "undefined") return false;
   try {
     // Save the current mode first; inferring it from the new theme can switch dark to light.
@@ -563,10 +565,18 @@ export function setTheme(next: Theme): boolean {
     suppressTransitions: true,
   });
   emitChange();
+  if (options?.notifyShared !== false) {
+    notifySharedViewStateChanged("theme");
+    notifySharedViewStateChanged("themeAppearanceMode");
+    notifySharedViewStateChanged("themeHalves");
+  }
   return true;
 }
 
-export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): boolean {
+export function setAppearanceMode(
+  nextAppearanceMode: ThemePreferenceMode,
+  options?: { readonly notifyShared?: boolean },
+): boolean {
   if (typeof window === "undefined") return false;
   try {
     writeAppearanceModePreference(nextAppearanceMode);
@@ -587,6 +597,9 @@ export function setAppearanceMode(nextAppearanceMode: ThemePreferenceMode): bool
   }
   applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
+  if (options?.notifyShared !== false) {
+    notifySharedViewStateChanged("themeAppearanceMode");
+  }
   return true;
 }
 
@@ -617,6 +630,7 @@ function setThemeHalf(appearance: ThemeAppearance, themeId: string | null): bool
   }
   applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
+  notifySharedViewStateChanged("themeHalves");
   return true;
 }
 
@@ -639,6 +653,7 @@ function clearThemeHalves(): boolean {
   }
   applyTheme(readSnapshot(), { suppressTransitions: true });
   emitChange();
+  notifySharedViewStateChanged("themeHalves");
   return true;
 }
 

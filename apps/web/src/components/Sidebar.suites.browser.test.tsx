@@ -42,6 +42,7 @@ import {
 } from "./sidebar/SidebarSuitesSection";
 import { SidebarProvider } from "./ui/sidebar";
 import { openCommandPalette } from "../commandPaletteBus";
+import { __applySharedViewStateSnapshotForTests } from "../hooks/sharedViewState";
 
 const commands = vi.hoisted(() => ({
   updateSuite: vi.fn(
@@ -1175,6 +1176,31 @@ describe("sidebar Suites section", () => {
       "/",
       { linkedEnvironment: true, showSettledSuiteThreads: true },
     );
+  });
+
+  it("follows a shared view snapshot with an expanded Suite and a collapsed section", async () => {
+    await withSidebar(async (screen) => {
+      expect(window.desktopBridge).toBeUndefined();
+      await act(async () => {
+        __applySharedViewStateSnapshotForTests([
+          {
+            key: "suitesExpanded",
+            value: JSON.stringify([`${localEnvironmentId}:suite-active`]),
+            rev: 1,
+          },
+          { key: "threadsSectionCollapsed", value: "true", rev: 2 },
+        ]);
+      });
+
+      await expect.element(screen.getByText("Active member thread", { exact: true })).toBeVisible();
+      expect(threadItem(screen, "thread-ordinary")).toBeNull();
+      expect(
+        screen
+          .getByRole("button", { name: "Projects", exact: true })
+          .element()
+          .getAttribute("aria-expanded"),
+      ).toBe("false");
+    });
   });
 
   it("shows Back and Forward in a browser and navigates history without the Navigation API", async () => {

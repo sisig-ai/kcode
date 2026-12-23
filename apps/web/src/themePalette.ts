@@ -69,6 +69,7 @@ import {
   translatableError,
   type MarkedText,
 } from "@kcode/client-runtime/errors";
+import { notifySharedViewStateChanged } from "./hooks/sharedViewStateBridge";
 import { appAtomRegistry, subscribeAtomChanges } from "./rpc/atomRegistry";
 import { applyThemeBackground } from "./themeBackground";
 import { applyThemeCss } from "./themeCss";
@@ -608,6 +609,19 @@ function saveCustomThemes(
     });
   }
   notifyCustomThemeListeners();
+  notifySharedViewStateChanged("customThemes");
+}
+
+/** Writes the shared library without notifying, so adoption cannot echo a write back. */
+export function applySharedCustomThemes(value: string | null): void {
+  if (typeof window === "undefined") return;
+  try {
+    if (value === null) window.localStorage.removeItem(CUSTOM_THEMES_STORAGE_KEY);
+    else window.localStorage.setItem(CUSTOM_THEMES_STORAGE_KEY, value);
+  } catch {
+    return;
+  }
+  customThemeLibrarySnapshot = null;
 }
 
 function requireWritableCustomThemeLibrary(

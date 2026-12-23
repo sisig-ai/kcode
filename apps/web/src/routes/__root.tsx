@@ -414,7 +414,9 @@ function EventRouter({
         scopedProjectKey(
           scopeProjectRef(payload.environment.environmentId, payload.bootstrapProjectId),
         );
-      useUiStateStore.getState().setProjectExpanded(bootstrapProjectKey, true);
+      useUiStateStore
+        .getState()
+        .setProjectExpanded(bootstrapProjectKey, true, { notifyShared: false });
 
       if (readPathname() !== "/") {
         return;

@@ -1,7 +1,12 @@
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import { type M, msg, T, useGT, useMessages, plural, part } from "gt-react";
 import { attachSidebarTree } from "../lib/sidebarTree";
-import { type EnvironmentId, type ProjectId, type ScopedProjectRef } from "@kcode/contracts";
+import {
+  type ClientViewStateKey,
+  type EnvironmentId,
+  type ProjectId,
+  type ScopedProjectRef,
+} from "@kcode/contracts";
 import type { EnvironmentServerConfig } from "@kcode/client-runtime/connection";
 import {
   dropThreadContext,
@@ -114,6 +119,7 @@ import {
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
 import { resolveProjectExpanded, useUiStateStore } from "../uiStateStore";
+import { notifySharedViewStateChanged } from "../hooks/sharedViewStateBridge";
 import {
   getThreadKeysToDeselectAfterDelete,
   useThreadSelectionStore,
@@ -382,6 +388,16 @@ function scrollSidebarToTop(content: HTMLElement | null) {
   content?.closest("[data-slot=scroll-area-viewport]")?.scrollTo({ top: 0 });
 }
 
+function withSharedWrite<T>(
+  setter: (value: T) => void,
+  key: ClientViewStateKey,
+): (value: T) => void {
+  return (value) => {
+    setter(value);
+    notifySharedViewStateChanged(key);
+  };
+}
+
 function threadShellKey(thread: Pick<SidebarThreadSummary, "environmentId" | "id">): string {
   return scopedThreadKey(scopeThreadRef(thread.environmentId, thread.id));
 }
@@ -430,16 +446,18 @@ function useSidebarThreads(input: {
   const nowMinute = useNowMinute();
   // Minute-quantized clocks would delay second-precise snooze wakes by up to a minute.
   const snoozeWakeClock = useSnoozeWakeClock(threads);
-  const [showSettledThreads, setShowSettledThreads] = useLocalStorage(
+  const [showSettledThreads, setShowSettledThreadsStored] = useLocalStorage(
     SHOW_SETTLED_THREADS_KEY,
     false,
     Schema.Boolean,
   );
-  const [snoozedShelfExpanded, setSnoozedShelfExpanded] = useLocalStorage(
+  const setShowSettledThreads = withSharedWrite(setShowSettledThreadsStored, "settledExpanded");
+  const [snoozedShelfExpanded, setSnoozedShelfExpandedStored] = useLocalStorage(
     SNOOZED_SHELF_EXPANDED_KEY,
     false,
     Schema.Boolean,
   );
+  const setSnoozedShelfExpanded = withSharedWrite(setSnoozedShelfExpandedStored, "snoozedExpanded");
   // Shared with the old per-project sidebar, so folders keep their open state.
   const projectExpandedById = useUiStateStore((store) => store.projectExpandedById);
   const setProjectExpanded = useUiStateStore((store) => store.setProjectExpanded);
@@ -961,24 +979,33 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       : new Map(allThreads.map((thread) => [threadShellKey(thread), thread] as const));
   const showArchivedSuites = useClientSettings((settings) => settings.showArchivedSuites);
   const showSettledSuiteThreads = useClientSettings((settings) => settings.showSettledSuiteThreads);
-  const [expandedSuiteKeys, setExpandedSuiteKeys] = useLocalStorage(
+  const [expandedSuiteKeys, setExpandedSuiteKeysStored] = useLocalStorage(
     SIDEBAR_SUITES_EXPANDED_KEY,
     NO_EXPANDED_SUITES,
     SUITES_EXPANDED_SCHEMA,
   );
+  const setExpandedSuiteKeys = withSharedWrite(setExpandedSuiteKeysStored, "suitesExpanded");
   const toggleSuiteExpanded = (key: string) =>
     setExpandedSuiteKeys((current) =>
       current.includes(key) ? current.filter((entry) => entry !== key) : [...current, key],
     );
-  const [suitesSectionCollapsed, setSuitesSectionCollapsed] = useLocalStorage(
+  const [suitesSectionCollapsed, setSuitesSectionCollapsedStored] = useLocalStorage(
     SIDEBAR_SUITES_SECTION_COLLAPSED_KEY,
     false,
     Schema.Boolean,
   );
-  const [threadsSectionCollapsed, setThreadsSectionCollapsed] = useLocalStorage(
+  const setSuitesSectionCollapsed = withSharedWrite(
+    setSuitesSectionCollapsedStored,
+    "suitesSectionCollapsed",
+  );
+  const [threadsSectionCollapsed, setThreadsSectionCollapsedStored] = useLocalStorage(
     THREADS_SECTION_COLLAPSED_KEY,
     false,
     Schema.Boolean,
+  );
+  const setThreadsSectionCollapsed = withSharedWrite(
+    setThreadsSectionCollapsedStored,
+    "threadsSectionCollapsed",
   );
   const showNewSuiteDialog = useNewSuiteDialogOpen();
   const newSuiteEnvironmentId =
@@ -1046,6 +1073,8 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
       sidebarExcludedEnvironmentIds: [...next],
       sidebarProjectScopeKeys: [...keys],
     });
+    notifySharedViewStateChanged("sidebarExcludedEnvironmentIds");
+    notifySharedViewStateChanged("sidebarProjectScopeKeys");
   };
   const toggleProjectScopeKey = (key: string) =>
     setProjectScopeKeys(
@@ -1061,7 +1090,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   useEffect(() => {
     if (!revealWidensScope) return;
     clearSelection();
-    setPersistedProjectScopeKeys([]);
+    setPersistedProjectScopeKeys([], { notifyShared: false });
   }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);

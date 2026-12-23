@@ -35,6 +35,7 @@ import {
 } from "./composerDraftStore";
 import { startDefaultThemeAdoption } from "./hooks/useDefaultTheme";
 import { startPushedClientSettingsAdoption } from "./hooks/usePushedClientSettings";
+import { startSharedViewState } from "./hooks/sharedViewState";
 import { startEnvironmentThemeRepaint } from "./hooks/useEnvironmentTheme";
 import { startThemeBackground } from "./themeBackground";
 import { readLocalStorageValue, subscribeLocalStorageKey } from "./hooks/useLocalStorage";
@@ -304,6 +305,7 @@ export function startAppServices(): AppRouter {
   startEnvironmentThemeRepaint();
   startThemeBackground();
   startBrowserChromeThemeSync(router);
+  startSharedViewState();
   startDefaultThemeAdoption();
   startPushedClientSettingsAdoption();
   startModelPreferencesMigration();

@@ -8,6 +8,11 @@ import { localEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { environmentServerConfigsAtom, themeServerSettingsAtom } from "../state/server";
 import { getThemeDefinition, singleAppearanceOf, subscribeToCustomThemes } from "../themePalette";
 import { getClientSettings, persistClientSettingsUpdate } from "./useSettings";
+import {
+  hasSharedThemeSelection,
+  shouldWriteAdoptedDefaultTheme,
+  subscribeSharedViewState,
+} from "./sharedViewStateBridge";
 import { getThemeSnapshot, setAppearanceMode, setTheme } from "./useTheme";
 
 const APPLIED_DEFAULT_THEME_STORAGE_PREFIX = "kcode:default-theme-applied:v2:";
@@ -73,25 +78,35 @@ function adoptDefaultTheme(): void {
   const { defaultTheme, defaultThemeSetAt } = settings;
   const definition = getThemeDefinition(defaultTheme);
   const storageKey = `${APPLIED_DEFAULT_THEME_STORAGE_PREFIX}${environmentId}`;
+  const appliedGeneration = readAppliedGeneration(storageKey);
+  if (appliedGeneration === null && hasSharedThemeSelection()) {
+    writeAppliedGeneration(storageKey, defaultThemeGeneration(defaultTheme, defaultThemeSetAt));
+    return;
+  }
   const generation = defaultThemeToApply({
     environmentId,
     defaultTheme,
     defaultThemeSetAt,
-    appliedGeneration: readAppliedGeneration(storageKey),
+    appliedGeneration,
     resolves: definition !== null || defaultTheme === "",
   });
   if (generation === null) return;
+  const notifyShared = shouldWriteAdoptedDefaultTheme();
   if (definition === null) {
     // The stock theme keeps the client's own light, dark, or system mode.
-    if (setTheme(getThemeSnapshot().appearanceMode)) writeAppliedGeneration(storageKey, generation);
+    if (setTheme(getThemeSnapshot().appearanceMode, { notifyShared })) {
+      writeAppliedGeneration(storageKey, generation);
+    }
     return;
   }
 
   // A single-appearance theme needs both preference and appearance writes to take effect.
-  if (!setTheme(defaultTheme)) return;
+  if (!setTheme(defaultTheme, { notifyShared })) return;
   const half = singleAppearanceOf(definition);
   // Only record adoption after both writes succeed, so an appearance failure remains retryable.
-  if (half !== null && themeSetsOwnMode(settings) && !setAppearanceMode(half)) return;
+  if (half !== null && themeSetsOwnMode(settings) && !setAppearanceMode(half, { notifyShared })) {
+    return;
+  }
   writeAppliedGeneration(storageKey, generation);
 }
 
@@ -102,15 +117,26 @@ function adoptDefaultAppearance(): boolean {
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
   const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
+  const appliedGeneration = readAppliedGeneration(storageKey);
+  if (appliedGeneration === null && hasSharedThemeSelection()) {
+    return writeAppliedGeneration(
+      storageKey,
+      defaultThemeGeneration(defaultAppearance, defaultAppearanceSetAt),
+    );
+  }
   const generation = defaultThemeToApply({
     environmentId,
     defaultTheme: defaultAppearance,
     defaultThemeSetAt: defaultAppearanceSetAt,
-    appliedGeneration: readAppliedGeneration(storageKey),
+    appliedGeneration,
     resolves: true,
   });
   if (generation === null || defaultAppearance === "") return true;
-  return setAppearanceMode(defaultAppearance) && writeAppliedGeneration(storageKey, generation);
+  return (
+    setAppearanceMode(defaultAppearance, {
+      notifyShared: shouldWriteAdoptedDefaultTheme(),
+    }) && writeAppliedGeneration(storageKey, generation)
+  );
 }
 
 // The newest set queued, so repeated config pushes do not queue it again while it saves.
@@ -165,6 +191,7 @@ export function startDefaultThemeAdoption(): () => void {
     appAtomRegistry.subscribe(themeServerSettingsAtom, adoptDefaults),
     subscribeToCustomThemes(adoptDefaults),
     appAtomRegistry.subscribe(environmentServerConfigsAtom, adoptAgentSidebarRowLayout),
+    subscribeSharedViewState(adoptDefaults),
   ];
   adoptDefaults();
   adoptAgentSidebarRowLayout();
