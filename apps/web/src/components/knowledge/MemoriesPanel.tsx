@@ -22,6 +22,98 @@ import { SuitePanelHeader } from "../suites/SuitePanelHeader";
 
 const PROPOSAL_KEY_SUFFIX = "-proposal";
 const PREVIEW_TEXT_LIMIT = 280;
+const WHITESPACE = /\s/;
+
+function isWhitespace(character: string | undefined): boolean {
+  return character === undefined || WHITESPACE.test(character);
+}
+
+function findCodeSpanClose(text: string, open: number): number {
+  const close = text.indexOf("`", open + 1);
+  return close === open + 1 ? -1 : close;
+}
+
+function findBoldClose(text: string, contentStart: number): number {
+  let index = contentStart;
+  while (index < text.length - 1) {
+    if (text[index] === "`") {
+      let runEnd = index + 1;
+      while (text[runEnd] === "`") runEnd += 1;
+      if (runEnd - index > 1) {
+        index = runEnd;
+        continue;
+      }
+      const close = findCodeSpanClose(text, index);
+      if (close !== -1) {
+        index = close + 1;
+        continue;
+      }
+    }
+    if (text[index] === "*" && text[index + 1] === "*") {
+      if (index > contentStart && !isWhitespace(text[index - 1])) return index;
+      index += 2;
+      continue;
+    }
+    index += 1;
+  }
+  return -1;
+}
+
+function findDanglingMarker(
+  text: string,
+): { readonly index: number; readonly length: number } | null {
+  let index = 0;
+  while (index < text.length) {
+    if (text[index] === "`") {
+      let runEnd = index + 1;
+      while (text[runEnd] === "`") runEnd += 1;
+      if (runEnd - index > 1) {
+        index = runEnd;
+        continue;
+      }
+      const close = findCodeSpanClose(text, index);
+      if (close === -1) return { index, length: 1 };
+      index = close + 1;
+      continue;
+    }
+    if (text[index] === "*" && text[index + 1] === "*") {
+      const after = text[index + 2];
+      if (after !== undefined && isWhitespace(after)) {
+        index += 1;
+        continue;
+      }
+      const close = findBoldClose(text, index + 2);
+      if (close === -1) return { index, length: 2 };
+      index = close + 2;
+      continue;
+    }
+    index += 1;
+  }
+  return null;
+}
+
+function clampPreview(text: string, limit = PREVIEW_TEXT_LIMIT): string {
+  let cut = Math.min(limit, text.length);
+  if (cut > 0 && cut < text.length) {
+    const previous = text.charCodeAt(cut - 1);
+    const next = text.charCodeAt(cut);
+    if (previous >= 0xd800 && previous <= 0xdbff && next >= 0xdc00 && next <= 0xdfff) {
+      cut -= 1;
+    }
+  }
+  let wordStart = cut;
+  while (wordStart > 0 && !isWhitespace(text[wordStart - 1])) wordStart -= 1;
+  if (wordStart > 1) cut = wordStart - 1;
+
+  let preview = text.slice(0, cut).trimEnd();
+  for (;;) {
+    const dangling = findDanglingMarker(preview);
+    if (dangling === null) break;
+    preview =
+      `${preview.slice(0, dangling.index)}${preview.slice(dangling.index + dangling.length)}`.trimEnd();
+  }
+  return `${preview}…`;
+}
 
 /** The first page the Memories tab asks for, and how many more each later request adds. */
 const INITIAL_PAGE_SIZE = 10;
@@ -251,24 +343,26 @@ export function MemoriesPanel({ source }: { readonly source: KnowledgeMemoriesSo
     return (
       <div className="flex min-h-0 flex-1 flex-col">
         <SuitePanelHeader title={<T>Memories</T>} />
-        {source.helperText}
-        <SuiteListFilter
-          value={filter}
-          onValueChange={setFilter}
-          placeholder={source.filterPlaceholder}
-        />
-        <p className="px-3 py-4 text-muted-foreground text-xs">
-          {memories.state.status === "loading" ? (
-            <T>Loading</T>
-          ) : memories.state.status === "error" ? (
-            source.errorText
-          ) : filtering ? (
-            <T>No matches</T>
-          ) : (
-            source.emptyText
-          )}
-        </p>
-        {source.footer}
+        <div className="mx-auto flex w-full max-w-3xl flex-col">
+          {source.helperText}
+          <SuiteListFilter
+            value={filter}
+            onValueChange={setFilter}
+            placeholder={source.filterPlaceholder}
+          />
+          <p className="px-3 py-4 text-muted-foreground text-xs">
+            {memories.state.status === "loading" ? (
+              <T>Loading</T>
+            ) : memories.state.status === "error" ? (
+              source.errorText
+            ) : filtering ? (
+              <T>No matches</T>
+            ) : (
+              source.emptyText
+            )}
+          </p>
+          {source.footer}
+        </div>
       </div>
     );
   }
@@ -276,36 +370,40 @@ export function MemoriesPanel({ source }: { readonly source: KnowledgeMemoriesSo
   return (
     <div className="flex min-h-0 flex-1 flex-col">
       <SuitePanelHeader title={<T>Memories</T>} />
-      {source.helperText}
-      <SuiteListFilter
-        value={filter}
-        onValueChange={setFilter}
-        placeholder={source.filterPlaceholder}
-      />
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        <ul className="flex flex-col divide-y divide-border/50">
-          {memories.state.entries.map((entry) => (
-            <MemoryRow
-              key={entry.key}
-              entry={entry}
-              environmentId={environmentId}
-              originLabels={source.originLabels}
-              filterActive={filter.trim().length > 0}
-              canCorrect={source.canCorrect}
-              canUndo={source.canUndo}
-              canForget={source.canForget}
-              onCorrect={correct}
-              onUndo={(key) => void undo(key)}
-              onForget={forget}
-            />
-          ))}
-        </ul>
-        <SuiteListMore
-          hasMore={memories.state.hasMore}
-          loading={memories.loadingMore}
-          onLoadMore={memories.loadMore}
+      <div className="mx-auto flex w-full max-w-3xl flex-col">
+        {source.helperText}
+        <SuiteListFilter
+          value={filter}
+          onValueChange={setFilter}
+          placeholder={source.filterPlaceholder}
         />
-        {source.footer}
+      </div>
+      <div className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col">
+          <ul className="flex flex-col divide-y divide-border/50">
+            {memories.state.entries.map((entry) => (
+              <MemoryRow
+                key={entry.key}
+                entry={entry}
+                environmentId={environmentId}
+                originLabels={source.originLabels}
+                filterActive={filter.trim().length > 0}
+                canCorrect={source.canCorrect}
+                canUndo={source.canUndo}
+                canForget={source.canForget}
+                onCorrect={correct}
+                onUndo={(key) => void undo(key)}
+                onForget={forget}
+              />
+            ))}
+          </ul>
+          <SuiteListMore
+            hasMore={memories.state.hasMore}
+            loading={memories.loadingMore}
+            onLoadMore={memories.loadMore}
+          />
+          {source.footer}
+        </div>
       </div>
     </div>
   );
@@ -350,7 +448,7 @@ function MemoryRow({
   const isLong = entry.text.length > PREVIEW_TEXT_LIMIT;
   const showExpandToggle = isLong && !filterActive;
   const clamped = showExpandToggle && !expanded;
-  const shownText = clamped ? `${entry.text.slice(0, PREVIEW_TEXT_LIMIT).trimEnd()}…` : entry.text;
+  const shownText = clamped ? clampPreview(entry.text) : entry.text;
 
   const startCorrecting = () => {
     setCorrection(entry.text);
@@ -368,6 +466,7 @@ function MemoryRow({
     const saved = await onCorrect(entry, correction.trim());
     setSaving(false);
     if (!saved) return;
+    returnFocusToCorrect.current = true;
     setCorrecting(false);
     setCorrection("");
   };
@@ -462,8 +561,9 @@ function MemoryRow({
             <Knowledge.Prose text={shownText} className="min-w-0 self-stretch" />
             {showExpandToggle ? (
               <Button
-                size="xs"
-                variant="ghost"
+                size="micro"
+                variant="link"
+                className="-ms-1.5"
                 aria-expanded={expanded}
                 onClick={() => setExpanded((current) => !current)}
               >

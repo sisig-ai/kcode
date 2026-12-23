@@ -60,14 +60,14 @@ function Card({ className, ...props }: ComponentProps<"li">) {
 }
 
 function CardHeader({ className, ...props }: ComponentProps<"div">) {
-  return <div className={cn("flex min-h-6 min-w-0 items-center gap-1.5", className)} {...props} />;
+  return <div className={cn("flex min-h-5 min-w-0 items-center gap-1.5", className)} {...props} />;
 }
 
 function CardActions({ className, ...props }: ComponentProps<"div">) {
   return (
     <div
       className={cn(
-        "ms-auto flex shrink-0 items-center opacity-0 transition-opacity group-hover/knowledge-card:opacity-100 group-focus-within/knowledge-card:opacity-100 pointer-coarse:opacity-100",
+        "-my-1 ms-auto flex shrink-0 items-center opacity-0 transition-opacity group-hover/knowledge-card:opacity-100 group-focus-within/knowledge-card:opacity-100 pointer-coarse:opacity-100",
         className,
       )}
       {...props}

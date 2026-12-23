@@ -297,7 +297,7 @@ it("windows twenty-five threads and filters them by title", async () => {
 it("clamps long memory text and reveals it with Show more", async () => {
   using _observer = stubGlobal("IntersectionObserver", SilentIntersectionObserver);
   reset();
-  const longText = `${"Memory detail ".repeat(25)}tail-marker`;
+  const longText = `${"Memory detail ".repeat(19)}**bold text that continues past the limit** tail-marker`;
   state.listSuiteMemories.mockImplementation(async () =>
     AsyncResult.success({
       entries: [{ ...MEMORIES[0]!, key: "long-memory", text: longText }],
@@ -318,6 +318,8 @@ it("clamps long memory text and reveals it with Show more", async () => {
   const showMore = screen.getByRole("button", { name: "Show more" });
   await expect.element(showMore).toHaveAttribute("aria-expanded", "false");
   expect(screen.container.textContent).not.toContain("tail-marker");
+  expect(screen.container.textContent).not.toContain("**");
+  expect(screen.container.textContent).toContain("bold text…");
 
   await userEvent.click(showMore);
   await expect
@@ -349,4 +351,5 @@ it("saves a memory correction with Ctrl+Enter", async () => {
       },
     }),
   );
+  await expect.element(screen.getByRole("button", { name: "Correct memory-0" })).toHaveFocus();
 });
