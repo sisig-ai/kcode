@@ -22,6 +22,7 @@ import * as HostPowerMonitor from "../background/HostPowerMonitor.ts";
 import * as CheckpointStore from "../checkpointing/CheckpointStore.ts";
 import * as CloudManagedEndpointRuntime from "../cloud/ManagedEndpointRuntime.ts";
 import * as ServerConfig from "../config.ts";
+import * as DesktopClientSettings from "../desktopClientSettings.ts";
 import * as DeviceService from "../device/DeviceService.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as EnvironmentThemeService from "../environmentTheme.ts";
@@ -212,6 +213,7 @@ const layerIdentityAndStores = Layer.mergeAll(
   DocumentText.layer,
   EnvironmentThemeService.layer,
   HomeWidgets.layer,
+  DesktopClientSettings.layer,
   HostResources.layer,
   ProjectStore.layer,
   ProjectionStoreV2.layer,

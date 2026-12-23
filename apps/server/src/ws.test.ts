@@ -178,6 +178,7 @@ import * as SecretCheck from "./secrets/SecretCheck.ts";
 import * as SecretRequests from "./secrets/SecretRequests.ts";
 import * as ServerBrowser from "./preview/ServerBrowser.ts";
 import * as ServerConfigModule from "./config.ts";
+import * as DesktopClientSettings from "./desktopClientSettings.ts";
 import * as ServerLifecycleEvents from "./serverLifecycleEvents.ts";
 import * as ServerRuntimeStartup from "./serverRuntimeStartup.ts";
 import * as ServerSecretStore from "./auth/ServerSecretStore.ts";
@@ -538,11 +539,28 @@ const makeServerConfigRpcLayer = (id: string, scopes: ReadonlyArray<AuthEnvironm
     settingsClient: { secretReferences: true },
   });
 
-const makeLayerConfigSources = () => {
+const makeLayerConfigSources = (options?: {
+  readonly mode?: "desktop" | "web";
+  readonly wrapFileSystem?: (fs: FileSystem.FileSystem) => FileSystem.FileSystem;
+}) => {
   const base = ServerEnvironment.layerIdentity.pipe(
     Layer.provideMerge(makeMcpTestBaseLayer({ prefix: "kcode-ws-config-" })),
   );
+  const desktopConfig = overrideService(ServerConfigModule.ServerConfig, {
+    mode: options?.mode ?? "web",
+  });
+  const desktopViewSettingsDependencies =
+    options?.wrapFileSystem === undefined
+      ? desktopConfig
+      : Layer.mergeAll(
+          desktopConfig,
+          Layer.effect(
+            FileSystem.FileSystem,
+            Effect.map(FileSystem.FileSystem, options.wrapFileSystem),
+          ),
+        );
   const platform = Layer.mergeAll(
+    DesktopClientSettings.layer.pipe(Layer.provide(desktopViewSettingsDependencies)),
     FeatureFlags.layer,
     McpProviderSessions.layer,
     EventLoopMonitor.layer,
@@ -2310,11 +2328,23 @@ it.effect.each([
     if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
     assert.deepEqual(snapshot.config.desktopViewSettings, expected);
     yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
-  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+  }).pipe(Effect.provide(Layer.fresh(makeLayerConfigSources({ mode })))),
 );
 
-it.live("pushes desktop view settings changes to config subscribers", () =>
-  Effect.gen(function* () {
+it.live("pushes desktop view settings changes to config subscribers", () => {
+  let watches = 0;
+  const layer = makeLayerConfigSources({
+    mode: "desktop",
+    wrapFileSystem: (baseFs) =>
+      FileSystem.FileSystem.of({
+        ...baseFs,
+        watch: (directory, options) => {
+          watches++;
+          return baseFs.watch(directory, options);
+        },
+      }),
+  });
+  return Effect.gen(function* () {
     const config = yield* ServerConfigModule.ServerConfig;
     const fs = yield* FileSystem.FileSystem;
     const settingsPath = `${config.stateDir}/${CLIENT_SETTINGS_FILE_NAME}`;
@@ -2339,31 +2369,42 @@ it.live("pushes desktop view settings changes to config subscribers", () =>
         makeServerConfigRpcLayer("desktop-view-update-test").pipe(Layer.provide(configRpcServices)),
       ),
     );
-    const requestId = RpcMessage.RequestId("config");
-    yield* server.write(0, {
-      _tag: "Request",
-      id: requestId,
-      tag: WS_METHODS.subscribeServerConfig,
-      payload: { desktopViewSettings: true },
-      headers: Headers.empty,
-    });
-    const snapshot = yield* Queue.take(responses);
-    assert.equal(snapshot.type, "snapshot");
-    yield* server.write(0, { _tag: "Ack", requestId });
+    const requestIds = [RpcMessage.RequestId("config-a"), RpcMessage.RequestId("config-b")];
+    for (const requestId of requestIds) {
+      yield* server.write(0, {
+        _tag: "Request",
+        id: requestId,
+        tag: WS_METHODS.subscribeServerConfig,
+        payload: { desktopViewSettings: true },
+        headers: Headers.empty,
+      });
+    }
+    for (const _requestId of requestIds) {
+      const snapshot = yield* Queue.take(responses);
+      assert.equal(snapshot.type, "snapshot");
+    }
+    for (const requestId of requestIds) {
+      yield* server.write(0, { _tag: "Ack", requestId });
+    }
     yield* fs.writeFileString(
       settingsPath,
       JSON.stringify({ settings: { chatWidth: "full", fontSizeInterface: 15 } }),
     );
-    const update = yield* Queue.take(responses);
-    assert.equal(update.type, "desktopViewSettingsUpdated");
-    if (update.type !== "desktopViewSettingsUpdated") return;
-    assert.deepEqual(update.payload.desktopViewSettings, {
-      chatWidth: "full",
-      fontSizeInterface: 15,
-    });
-    yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
-  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
-);
+    for (const _requestId of requestIds) {
+      const update = yield* Queue.take(responses);
+      assert.equal(update.type, "desktopViewSettingsUpdated");
+      if (update.type !== "desktopViewSettingsUpdated") return;
+      assert.deepEqual(update.payload.desktopViewSettings, {
+        chatWidth: "full",
+        fontSizeInterface: 15,
+      });
+    }
+    assert.equal(watches, 1);
+    for (const requestId of requestIds) {
+      yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+    }
+  }).pipe(Effect.provide(Layer.fresh(layer)));
+});
 
 it.effect("access changes made while the snapshot loads reach the client after it", () =>
   Effect.gen(function* () {

@@ -2315,6 +2315,7 @@ export const layerServerConfigWsRpc = (options: {
       const serverAuth = yield* EnvironmentAuth.EnvironmentAuth;
       const eventLoopMonitor = yield* EventLoopMonitor.EventLoopMonitor;
       const hostResources = yield* HostResources.HostResources;
+      const desktopViewSettings = yield* DesktopClientSettings.DesktopViewSettings;
       const deviceHostContext =
         yield* Effect.context<Effect.Services<ReturnType<typeof remoteSshDeviceHosts>>>();
       const canManageProviders = currentSession.scopes.includes(AuthProvidersManageScope);
@@ -2666,9 +2667,7 @@ export const layerServerConfigWsRpc = (options: {
                 : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
               const desktopViewSettingsChanges =
-                input.desktopViewSettings === true
-                  ? yield* DesktopClientSettings.watchDesktopViewSettings(config)
-                  : Stream.empty;
+                input.desktopViewSettings === true ? desktopViewSettings.changes : Stream.empty;
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });

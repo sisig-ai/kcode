@@ -55,6 +55,7 @@ import * as RemoteOpenTargets from "../src/environment/RemoteOpenTargets.ts";
 import * as ServerEnvironment from "../src/environment/ServerEnvironment.ts";
 import * as EnvironmentTheme from "../src/environmentTheme.ts";
 import * as HomeWidgets from "../src/homeWidgets.ts";
+import * as DesktopClientSettings from "../src/desktopClientSettings.ts";
 import * as McpApiTokenStore from "../src/auth/McpApiTokenStore.ts";
 import * as MemoryConsolidation from "../src/consolidation/MemoryConsolidation.ts";
 import * as ControlPlaneMove from "../src/controlPlane/ControlPlaneMove.ts";
@@ -478,6 +479,7 @@ export function makeWireBenchmarkServicesLayer(input: WireBenchmarkServicesInput
       ),
     ).pipe(Layer.provide(EnvironmentTheme.layer)),
     HomeWidgets.layer,
+    DesktopClientSettings.layer,
     Layer.effect(
       EnvironmentAuth.EnvironmentAuth,
       Effect.map(EnvironmentAuth.EnvironmentAuth, (base) =>
