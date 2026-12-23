@@ -1781,6 +1781,90 @@ it.effect("apply skips a page whose revision moved or whose cited memory changed
   );
 });
 
+it.effect(
+  "apply skips a quote-stable memory edit and an origin flip while a sibling page stays applicable after a no-op rerun",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* seedMemory(sql, "quote-stable", "Keep this exact quote. Original tail.");
+        yield* seedMemory(sql, "origin-flip", "Origin authority stays checked.");
+        yield* seedMemory(sql, "sibling", "Sibling claim remains applicable.");
+        const quotes: Record<string, string> = {
+          "quote-stable": "Keep this exact quote.",
+          "origin-flip": "Origin authority stays checked.",
+          sibling: "Sibling claim remains applicable.",
+        };
+        let rerun = false;
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              extractUnitBlocks(prompt).map((block) =>
+                rerun
+                  ? { unit: block.id, nothingDurable: true }
+                  : {
+                      unit: block.id,
+                      claims: [
+                        claim({
+                          text: quotes[block.ref]!,
+                          quote: quotes[block.ref]!,
+                          newPage: newPage(block.ref, block.ref, "entities"),
+                        }),
+                      ],
+                    },
+              ),
+            );
+          }
+          return plansFromPending(prompt, "Sibling note");
+        };
+        yield* TestClock.setTime(BASE_MS);
+        const firstRun = yield* wiki.synthesize(SUITE);
+        yield* drain();
+        yield* sql`
+          UPDATE suite_memories SET text = 'Keep this exact quote. New tail.'
+          WHERE suite_id = 'suite-1' AND key = 'quote-stable'
+        `;
+        yield* sql`
+          UPDATE suite_memories SET origin = 'member'
+          WHERE suite_id = 'suite-1' AND key = 'origin-flip'
+        `;
+        rerun = true;
+        const callsBeforeRerun = harness.calls.length;
+        const rerunId = yield* wiki.synthesize(SUITE);
+        yield* drain();
+        const rerunCalls = harness.calls.slice(callsBeforeRerun);
+        assert.lengthOf(
+          rerunCalls.filter((call) => call.prompt.startsWith("# Extract claims")),
+          1,
+        );
+        assert.lengthOf(
+          rerunCalls.filter((call) => call.prompt.startsWith("# Weave claims")),
+          0,
+        );
+        assert.equal((yield* wiki.readRun(SUITE, rerunId)).run.state, "noop");
+        const beforeApply = yield* wiki.readRun(SUITE, firstRun);
+        assert.equal(beforeApply.pages.find((page) => page.slug === "sibling")?.outcome, "pending");
+
+        const applied = yield* wiki.applyRun(SUITE, firstRun);
+        const outcomes = new Map(applied.pages.map((page) => [page.slug, page]));
+        for (const slug of ["quote-stable", "origin-flip"]) {
+          assert.equal(outcomes.get(slug)?.outcome, "skipped");
+          assert.deepEqual(outcomes.get(slug)?.problems, [
+            "A cited source changed after this plan was made.",
+          ]);
+        }
+        assert.equal(outcomes.get("sibling")?.outcome, "applied");
+        const pages = yield* pageRows(sql);
+        assert.deepEqual(
+          pages.map((page) => page.slug),
+          ["sibling"],
+        );
+      }),
+    );
+  },
+);
+
 it.effect("a second synthesize while a run is claimed returns the same run id", () => {
   const test = makeTest();
   return test.run(({ wiki, sql }) =>

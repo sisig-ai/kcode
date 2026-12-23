@@ -49,6 +49,7 @@ interface Harness {
   duringGenerate: ((prompt: string) => Effect.Effect<void>) | null;
   respond: ((input: { readonly prompt: string; readonly index: number }) => string) | null;
   failWhen: ((input: { readonly prompt: string; readonly index: number }) => string | null) | null;
+  duringProviders: Effect.Effect<void, SuiteWiki.SuiteWikiError> | null;
   readonly threadIds: Map<string, ThreadId[]>;
   readonly projections: Map<string, unknown>;
   readonly scratchProjects: Set<ProjectId>;
@@ -203,6 +204,7 @@ const makeTest = (overrides: Parameters<typeof ServerSettings.layerTest>[0] = {}
     duringGenerate: null,
     respond: null,
     failWhen: null,
+    duringProviders: null,
     threadIds: new Map(),
     projections: new Map(),
     scratchProjects: new Set(),
@@ -255,9 +257,14 @@ const makeTest = (overrides: Parameters<typeof ServerSettings.layerTest>[0] = {}
       })) as never,
   } as never);
   const providers = Layer.succeed(ProviderRegistry.ProviderRegistry, {
-    getProviders: Effect.succeed([
-      { instanceId: CODEX.instanceId, driver: "codex", enabled: true, models: [] },
-    ]),
+    getProviders: Effect.gen(function* () {
+      const during = harness.duringProviders;
+      if (during !== null) {
+        harness.duringProviders = null;
+        yield* during;
+      }
+      return [{ instanceId: CODEX.instanceId, driver: "codex", enabled: true, models: [] }];
+    }),
   } as never);
   const managedFolders = Layer.succeed(ManagedProjectFolders.ManagedProjectFolders, {
     isScratchProject: (projectId: ProjectId) =>
@@ -606,6 +613,50 @@ it.effect(
         assert.equal(harness.calls.length, callsAfterFirst);
         assert.lengthOf(yield* suiteRuns(sql, SUITE), 1);
         assert.lengthOf(yield* projectRuns(sql, PROJECT), 1);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "a manual run that finishes between daily preflight and claim is not extracted again",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-daily-race");
+    const SUITE_THREAD = ThreadId.make("thread:suite-daily-race");
+    let manualRunId: string | null = null;
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(SUITE_THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily");
+        yield* seedSuiteMemory(
+          sql,
+          SUITE,
+          "daily-race-fact",
+          "Daily race fact is durable and recorded.",
+        );
+        harness.duringProviders = Effect.gen(function* () {
+          harness.duringProviders = null;
+          manualRunId = yield* suiteWiki.synthesize(SUITE);
+          yield* drain();
+        });
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.isDefined(manualRunId);
+        const extractCalls = harness.calls.filter((call) =>
+          call.prompt.startsWith("# Extract claims"),
+        );
+        assert.lengthOf(extractCalls, 1);
+        const claims = yield* sql<{ readonly state: string }>`
+          SELECT state FROM wiki_claims WHERE suite_id = ${SUITE}
+        `;
+        assert.lengthOf(claims, 1);
+        assert.equal(claims[0]?.state, "pending");
+        const runs = yield* suiteRuns(sql, SUITE);
+        assert.equal(runs.find((run) => run.runId === manualRunId)?.state, "planned");
       }),
     );
   },
