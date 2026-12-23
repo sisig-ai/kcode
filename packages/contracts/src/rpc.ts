@@ -168,6 +168,12 @@ import {
   McpApiTokenRevokeResult,
 } from "./mcpApiToken.ts";
 import {
+  ClientConnectionPairInput,
+  ClientConnectionShareInput,
+  ClientConnectionSummary,
+  ClientConnectionUnshareInput,
+} from "./clientConnections.ts";
+import {
   PeerLink,
   PeerLinkClientPairingInput,
   PeerLinkLinkPairingInput,
@@ -918,6 +924,10 @@ export const WS_METHODS = {
   peerLinksThreadItem: "peerLinks.threadItem",
   peerLinksPairClient: "peerLinks.pairClient",
   peerLinksPairLink: "peerLinks.pairLink",
+  clientConnectionsList: "clientConnections.list",
+  clientConnectionsShare: "clientConnections.share",
+  clientConnectionsUnshare: "clientConnections.unshare",
+  clientConnectionsPair: "clientConnections.pair",
   serverGetSettings: "server.getSettings",
   serverUpdateSettings: "server.updateSettings",
   serverDiscoverSourceControl: "server.discoverSourceControl",
@@ -1424,6 +1434,30 @@ const WsPeerLinksPairClientRpc = Rpc.make(WS_METHODS.peerLinksPairClient, {
 
 const WsPeerLinksPairLinkRpc = Rpc.make(WS_METHODS.peerLinksPairLink, {
   payload: PeerLinkLinkPairingInput,
+  success: PeerLinkClientPairingResult,
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsClientConnectionsListRpc = Rpc.make(WS_METHODS.clientConnectionsList, {
+  payload: Schema.Struct({}),
+  success: Schema.Struct({ connections: Schema.Array(ClientConnectionSummary) }),
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsClientConnectionsShareRpc = Rpc.make(WS_METHODS.clientConnectionsShare, {
+  payload: ClientConnectionShareInput,
+  success: Schema.Struct({}),
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsClientConnectionsUnshareRpc = Rpc.make(WS_METHODS.clientConnectionsUnshare, {
+  payload: ClientConnectionUnshareInput,
+  success: Schema.Struct({ removed: Schema.Boolean }),
+  error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
+});
+
+const WsClientConnectionsPairRpc = Rpc.make(WS_METHODS.clientConnectionsPair, {
+  payload: ClientConnectionPairInput,
   success: PeerLinkClientPairingResult,
   error: Schema.Union([PeerLinkError, EnvironmentAuthorizationError]),
 });
@@ -3684,6 +3718,10 @@ export const WsRpcGroup = RpcGroup.make(
   WsPeerLinksThreadItemRpc,
   WsPeerLinksPairClientRpc,
   WsPeerLinksPairLinkRpc,
+  WsClientConnectionsListRpc,
+  WsClientConnectionsShareRpc,
+  WsClientConnectionsUnshareRpc,
+  WsClientConnectionsPairRpc,
   WsServerDiscoverSourceControlRpc,
   WsServerCheckSecretSourceRpc,
   WsServerSearchAcpRegistryRpc,
