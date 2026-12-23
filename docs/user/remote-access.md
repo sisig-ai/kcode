@@ -2,6 +2,10 @@
 
 Drive KCode from your phone, browser (`app.kcode.local`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
+## Open the web app from another device
+
+Open the web app that a KCode server serves from any browser that can reach it. It shows what the desktop app on that server shows: the same Suites, threads, icons, linked machines, and machines saved in the desktop app. The browser needs no extra pairing for those machines. Traffic goes through the server, so the browser (for example an iPad) needs a route to that one server only. Anyone with full access to that server can use every machine that the desktop app shares with it; machines that the desktop app reaches only through KCode Connect are not shared.
+
 ## KCode Connect (recommended)
 
 KCode Connect links your host to your other devices without router port-forwarding.

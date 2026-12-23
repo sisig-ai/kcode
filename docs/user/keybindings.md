@@ -74,7 +74,7 @@ Combine with `!`, `&&`, `||`, and parentheses:
 { "key": "mod+j", "command": "terminal.toggle", "when": "terminalOpen && !terminalFocus" }
 ```
 
-> Tip: `mod+1`–`mod+9` default to `isDesktop` so they don't hijack browser tabs. Remove that condition in Settings if you want thread jumps on web.
+> Tip: `mod+1`–`mod+9` default to `isDesktop` so they don't hijack browser tabs. In a browser, `Ctrl+Alt+1`–`Ctrl+Alt+9` jump to the first nine visible threads, and `mod+,` opens Settings. Remove that condition in Settings if you want `mod+1`–`mod+9` thread jumps on web.
 
 ## Precedence
 

@@ -1,6 +1,6 @@
 # Settings and project overrides
 
-KCode separates **device preferences** (saved locally per browser/device, like Appearance and Confirmations) from **server settings** (stored on each environment, like Threads, Worktrees, and Source control).
+KCode separates **device preferences** (saved locally per browser/device, like panel widths and drafts) from **server settings** (stored on each environment, like Threads, Worktrees, and Source control).
 
 ## Scope and inheritance
 

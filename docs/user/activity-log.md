@@ -10,7 +10,7 @@ The activity log shows what an agent is doing during a turn—shell commands, fi
 
 ## Hide tool calls
 
-Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Settings → Appearance → Tool calls in chat** (mobile) to reduce noise in the conversation. This setting applies per device or browser.
+Configure **Settings → Chat → Tool calls in chat** (web and desktop) or **Settings → Appearance → Tool calls in chat** (mobile) to reduce noise in the conversation. The desktop app shares this setting with the web app served by its server; mobile keeps its own.
 
 | Mode                   | Behavior                                                                                                                                                  |
 | ---------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -23,7 +23,7 @@ Approvals, questions, and errors are always shown. On web and desktop, opening F
 
 ## Screen reader announcements
 
-On web and desktop, configure **Settings → Chat → Screen reader announcements** to hear turn progress for the open thread (per device/browser):
+On web and desktop, configure **Settings → Chat → Screen reader announcements** to hear turn progress for the open thread (shared between desktop and its web app):
 
 - **Status only**: Announces when a turn starts, needs approval or input, and finishes.
 - **Status and messages**: Also reads intermediate agent messages once complete (long messages are truncated). The final reply is not read automatically so you can read it yourself after hearing **Done**.
