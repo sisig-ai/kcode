@@ -4,6 +4,7 @@ import { CheckIcon, CopyIcon, ImageIcon, TextIcon } from "lucide-react";
 import { Suspense, useRef, useState } from "react";
 
 import { useRenderedAppearance } from "../../hooks/useTheme";
+import { canCopyImageToClipboard } from "../../hooks/useCopyToClipboard";
 import { cn } from "../../lib/utils";
 import { RenderErrorBoundary } from "../RenderErrorBoundary";
 import { Button } from "../ui/button";
@@ -89,6 +90,8 @@ export function SnapShotCopyButton({
   const gt = useGT();
   const ref = useRef<HTMLButtonElement>(null);
   const [copied, setCopied] = useState(false);
+  const canCopy = canCopyImageToClipboard();
+  const label = canCopy ? gt`Copy snapshot` : gt`Download snapshot`;
 
   return (
     <Tooltip>
@@ -96,12 +99,13 @@ export function SnapShotCopyButton({
         render={
           <Button
             ref={ref}
-            aria-label={gt`Copy snapshot`}
+            aria-label={label}
             disabled={copied}
             onClick={(event) => {
               event.stopPropagation();
               void onCopy().then(
                 () => {
+                  if (!canCopy) return;
                   setCopied(true);
                   setTimeout(() => setCopied(false), ANCHORED_COPY_TOAST_TIMEOUT_MS);
                 },
@@ -125,7 +129,7 @@ export function SnapShotCopyButton({
         )}
       </TooltipTrigger>
       <TooltipPopup side={side}>
-        <T>Copy snapshot</T>
+        {canCopy ? <T>Copy snapshot</T> : <T>Download snapshot</T>}
       </TooltipPopup>
     </Tooltip>
   );

@@ -231,16 +231,20 @@ export async function writeTextToClipboard(
   }
 }
 
+export function canCopyImageToClipboard(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    Boolean(focusedClipboard()?.write) &&
+    typeof ClipboardItem !== "undefined"
+  );
+}
+
 /** Takes a factory so the write starts inside the click while the PNG is still being made. */
 export async function writePngToClipboard(
   png: () => Promise<Blob>,
   target?: ClipboardTarget,
 ): Promise<boolean> {
-  if (
-    typeof navigator === "undefined" ||
-    !focusedClipboard()?.write ||
-    typeof ClipboardItem === "undefined"
-  ) {
+  if (!canCopyImageToClipboard()) {
     throw new ClipboardApiUnavailableError(clipboardTargetFields(target, "unavailable"));
   }
   try {

@@ -7,6 +7,7 @@ import {
 import { expect, it } from "vite-plus/test";
 
 import { copySnapshot } from "./copySnapshot";
+import { canCopyImageToClipboard } from "../../hooks/useCopyToClipboard";
 
 it.each([false])(
   "preserves image bytes and snapshot metadata, custom format rejected: %s",
@@ -73,3 +74,15 @@ it.each([false])(
     expect(await (await clipboard!.data["text/plain"]!).text()).toBe("Snapshot");
   },
 );
+
+it("reports image clipboard writing as unavailable without ClipboardItem", () => {
+  const original = Object.getOwnPropertyDescriptor(globalThis, "ClipboardItem");
+  using _globals = {
+    [Symbol.dispose]() {
+      if (original) Object.defineProperty(globalThis, "ClipboardItem", original);
+      else Reflect.deleteProperty(globalThis, "ClipboardItem");
+    },
+  };
+  Object.defineProperty(globalThis, "ClipboardItem", { configurable: true, value: undefined });
+  expect(canCopyImageToClipboard()).toBe(false);
+});

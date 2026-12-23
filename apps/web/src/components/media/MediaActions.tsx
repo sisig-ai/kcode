@@ -21,7 +21,7 @@ import { AsyncResult } from "effect/reactivity";
 import { useMessages, msg } from "gt-react";
 import { useRef, useState, type ReactElement } from "react";
 
-import { writeTextToClipboard } from "../../hooks/useCopyToClipboard";
+import { canCopyImageToClipboard, writeTextToClipboard } from "../../hooks/useCopyToClipboard";
 import { readLocalApi } from "../../localApi";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { assetEnvironment } from "../../state/assets";
@@ -52,14 +52,6 @@ function mediaFileName(source: MediaActionSource): string {
 
 function allowsHostMedia(session: SessionGrantInput | null) {
   return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
-}
-
-function canCopyImageToClipboard(): boolean {
-  return (
-    typeof navigator !== "undefined" &&
-    Boolean(focusedClipboard()?.write) &&
-    typeof ClipboardItem !== "undefined"
-  );
 }
 
 function canReadHostMedia(environmentId: EnvironmentId | null): boolean {

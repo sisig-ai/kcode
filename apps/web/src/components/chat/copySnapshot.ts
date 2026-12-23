@@ -5,9 +5,10 @@ import {
 
 import { downloadMedia, readMediaPng } from "../media/mediaContent";
 import { focusedClipboard } from "../../threadPopoutStore";
+import { canCopyImageToClipboard } from "../../hooks/useCopyToClipboard";
 
 export async function copySnapshot(src: string, text: string, fragment: string): Promise<void> {
-  if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
+  if (!canCopyImageToClipboard()) {
     await downloadMedia(src, "snapshot.png");
     return;
   }
