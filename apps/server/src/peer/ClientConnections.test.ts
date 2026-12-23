@@ -315,13 +315,41 @@ it.effect("stores nothing when the address answers as another environment or can
         .share({
           environmentId: box.environmentId,
           label: "Box",
-          urls: ["http://192.168.1.20:3773"],
+          urls: ["ftp://192.168.1.20:3773"],
           credential: unreachable.credential,
         })
         .pipe(Effect.flip);
       expect(refused.reason).toBe("unreachable");
       expect(yield* a.connections.list).toEqual([]);
       expect(yield* b.auth.listSessions()).toEqual([]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("shares a machine at a plain http address off loopback", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* makeB();
+      const a = yield* makeA();
+      const lan = b.url.replace("127.0.0.1", "[::ffff:127.0.0.1]");
+      const origin = new URL(lan).origin;
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.connections.share({
+        environmentId: box.environmentId,
+        label: "Box",
+        urls: [lan],
+        credential: pairing.credential,
+      });
+      expect(yield* a.connections.list).toMatchObject([
+        { environmentId: box.environmentId, label: "Box", source: "shared" },
+      ]);
+      const browser = yield* a.browser();
+      const paired = yield* a.connections.pair(
+        { environmentId: box.environmentId },
+        { sessionId: browser.sessionId, scopes: browser.scopes },
+      );
+      if (paired.type !== "credential") return yield* Effect.die(paired);
+      expect(paired.urls).toEqual([origin]);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

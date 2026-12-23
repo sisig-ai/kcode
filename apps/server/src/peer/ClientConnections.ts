@@ -405,7 +405,7 @@ const make = Effect.gen(function* () {
         [...new Set(input.urls)],
         (raw) =>
           Effect.gen(function* () {
-            const origin = yield* PeerLinks.peerOrigin(raw, false);
+            const origin = yield* PeerLinks.peerOrigin(raw, true);
             const found = yield* links.answersAs(origin, input.environmentId);
             if (Option.isNone(found)) {
               return yield* new PeerLinkError({
