@@ -917,6 +917,17 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
           );
         })
       : null;
+  const serverDirectEndpoints = accessEnvironment?.serverConfig?.directEndpoints ?? [];
+  const renderServerDirectEndpointRows = () =>
+    serverDirectEndpoints.map((endpoint) => (
+      <SettingsRow
+        key={`${endpoint.kind}:${endpoint.httpBaseUrl}`}
+        title={endpoint.kind === "tailnet" ? gt`Tailnet` : gt`Local network`}
+        description={
+          <code className="block max-w-full truncate font-mono">{endpoint.httpBaseUrl}</code>
+        }
+      />
+    ));
   const applyWslSettingChange = async (apply: () => Promise<DesktopWslState>) => {
     if (
       !desktopBridge ||
@@ -1443,7 +1454,10 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
                 {renderWslRow()}
               </>
             ) : canManageLocalBackend ? (
-              renderDisabledNetworkAccessRow()
+              <>
+                {renderDisabledNetworkAccessRow()}
+                {renderServerDirectEndpointRows()}
+              </>
             ) : null}
             {canReadRelay || canManageRelay ? (
               <CloudLinkRow
