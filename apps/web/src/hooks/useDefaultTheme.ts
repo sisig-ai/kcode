@@ -77,26 +77,28 @@ function adoptDefaultTheme(): void {
   if (environmentId === null) return;
   const settings = appAtomRegistry.get(themeServerSettingsAtom);
   const { defaultTheme, defaultThemeSetAt } = settings;
+  if (defaultTheme.length === 0 && defaultThemeSetAt.length === 0) return;
   const definition = getThemeDefinition(defaultTheme);
   const storageKey = `${APPLIED_DEFAULT_THEME_STORAGE_PREFIX}${environmentId}`;
   const appliedGeneration = readAppliedGeneration(storageKey);
-  if (!isElectron && appliedGeneration === null && hasSharedThemeSelection()) {
-    writeAppliedGeneration(storageKey, defaultThemeGeneration(defaultTheme, defaultThemeSetAt));
+  const generation = defaultThemeGeneration(defaultTheme, defaultThemeSetAt);
+  if (hasSharedThemeSelection() && (!isElectron || appliedGeneration !== null)) {
+    if (generation !== appliedGeneration) writeAppliedGeneration(storageKey, generation);
     return;
   }
-  const generation = defaultThemeToApply({
+  const generationToApply = defaultThemeToApply({
     environmentId,
     defaultTheme,
     defaultThemeSetAt,
     appliedGeneration,
     resolves: definition !== null || defaultTheme === "",
   });
-  if (generation === null) return;
+  if (generationToApply === null) return;
   const notifyShared = shouldWriteAdoptedDefaultTheme();
   if (definition === null) {
     // The stock theme keeps the client's own light, dark, or system mode.
     if (setTheme(getThemeSnapshot().appearanceMode, { notifyShared })) {
-      writeAppliedGeneration(storageKey, generation);
+      writeAppliedGeneration(storageKey, generationToApply);
     }
     return;
   }
@@ -108,7 +110,7 @@ function adoptDefaultTheme(): void {
   if (half !== null && themeSetsOwnMode(settings) && !setAppearanceMode(half, { notifyShared })) {
     return;
   }
-  writeAppliedGeneration(storageKey, generation);
+  writeAppliedGeneration(storageKey, generationToApply);
 }
 
 /** Like the theme, the environment's mode applies once per set, then local choices win. */
@@ -117,26 +119,26 @@ function adoptDefaultAppearance(): boolean {
   const environmentId = appAtomRegistry.get(localEnvironmentIdAtom);
   const { defaultAppearance, defaultAppearanceSetAt } =
     appAtomRegistry.get(themeServerSettingsAtom);
+  if (defaultAppearance.length === 0 && defaultAppearanceSetAt.length === 0) return true;
   const storageKey = `${APPLIED_DEFAULT_APPEARANCE_STORAGE_PREFIX}${environmentId}`;
   const appliedGeneration = readAppliedGeneration(storageKey);
-  if (!isElectron && appliedGeneration === null && hasSharedThemeSelection()) {
-    return writeAppliedGeneration(
-      storageKey,
-      defaultThemeGeneration(defaultAppearance, defaultAppearanceSetAt),
-    );
+  const generation = defaultThemeGeneration(defaultAppearance, defaultAppearanceSetAt);
+  if (hasSharedThemeSelection() && (!isElectron || appliedGeneration !== null)) {
+    if (generation !== appliedGeneration) writeAppliedGeneration(storageKey, generation);
+    return true;
   }
-  const generation = defaultThemeToApply({
+  const generationToApply = defaultThemeToApply({
     environmentId,
     defaultTheme: defaultAppearance,
     defaultThemeSetAt: defaultAppearanceSetAt,
     appliedGeneration,
     resolves: true,
   });
-  if (generation === null || defaultAppearance === "") return true;
+  if (generationToApply === null || defaultAppearance === "") return true;
   return (
     setAppearanceMode(defaultAppearance, {
       notifyShared: shouldWriteAdoptedDefaultTheme(),
-    }) && writeAppliedGeneration(storageKey, generation)
+    }) && writeAppliedGeneration(storageKey, generationToApply)
   );
 }
 

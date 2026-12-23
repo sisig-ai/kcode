@@ -147,10 +147,29 @@ describe("adopting both defaults together", () => {
       expectedApplied: "nightfall@2026-11-13T10:00:00.000Z",
       shouldWrite: true,
     },
+    {
+      name: "records a newer generation without applying it in a browser",
+      isElectron: false,
+      recordedGeneration: "nightfall@2026-11-12T10:00:00.000Z",
+      expectedTheme: "system",
+      expectedApplied: "nightfall@2026-11-13T10:00:00.000Z",
+      shouldWrite: false,
+    },
+    {
+      name: "records a newer generation without applying it in the desktop app",
+      isElectron: true,
+      recordedGeneration: "nightfall@2026-11-12T10:00:00.000Z",
+      expectedTheme: "system",
+      expectedApplied: "nightfall@2026-11-13T10:00:00.000Z",
+      shouldWrite: false,
+    },
   ])(
     "$name when a shared theme exists",
-    ({ isElectron, expectedTheme, expectedApplied, shouldWrite }) => {
+    ({ isElectron, expectedTheme, expectedApplied, shouldWrite, recordedGeneration }) => {
       stubWindowStorage();
+      if (recordedGeneration !== undefined) {
+        window.localStorage.setItem("kcode:default-theme-applied:v2:env-1", recordedGeneration);
+      }
       envState.isElectron = isElectron;
       registerSharedViewStateQueries({
         hasThemeSelection: () => true,
