@@ -125,6 +125,36 @@ it("uses the source's copy and origin labels for the Suite scope", async () => {
   expect(screen.container.textContent).not.toContain("Entries you wrote are protected.");
 });
 
+it("keeps markers inside a shortened code span", async () => {
+  const longText = `${"Memory detail ".repeat(19)}\`**bold** code that continues past the limit and more words here\` tail-marker`;
+  const source: KnowledgeMemoriesSource = {
+    environmentId,
+    scopeKey: projectId,
+    memoryVersion: 1,
+    filterPlaceholder: "Filter memories",
+    emptyText: "No memories yet.",
+    errorText: "Couldn't load memories.",
+    originLabels: ORIGIN_LABELS,
+    canCorrect: true,
+    canUndo: true,
+    canForget: true,
+    loadMemories: async () =>
+      AsyncResult.success({
+        entries: [{ ...ENTRIES[0]!, key: "long-code", text: longText }],
+        total: 1,
+        hasMore: false,
+      }),
+    writeMemory: async () => AsyncResult.success({}),
+    forgetMemory: async () => AsyncResult.success({}),
+    undoMemory: async () => AsyncResult.success({}),
+  };
+  await using screen = await render(<MemoriesPanel source={source} />);
+  await expect.element(screen.getByRole("button", { name: "Show more" })).toBeVisible();
+  expect(screen.container.querySelector("code")?.textContent).toBe("**bold**");
+  expect(screen.container.querySelector("strong")).toBeNull();
+  expect(screen.container.textContent).not.toContain("tail-marker");
+});
+
 function ArtifactsHarness({
   source: base,
   externalSelection,

@@ -198,7 +198,7 @@ function SuiteContent({
           className={cn(
             "min-h-0 w-full shrink-0 flex-col border-l border-border/60 bg-background @min-[560px]/suite:w-(--resizable-width)",
             "@min-[900px]/suite:relative",
-            "@max-[899px]/suite:absolute @max-[899px]/suite:top-(--workspace-topbar-height) @max-[899px]/suite:right-0 @max-[899px]/suite:bottom-0 @max-[899px]/suite:z-20 @max-[899px]/suite:shadow-lg",
+            "@max-[900px]/suite:absolute @max-[900px]/suite:top-(--workspace-topbar-height) @max-[900px]/suite:right-0 @max-[900px]/suite:bottom-0 @max-[900px]/suite:z-20 @max-[900px]/suite:shadow-lg",
             detailsOpen === null
               ? "hidden @min-[900px]/suite:flex"
               : detailsOpen
@@ -212,7 +212,7 @@ function SuiteContent({
             handlers={detailsResizeHandlers}
             label={gt`Resize Suite details`}
             grip
-            className="@max-[559px]/suite:hidden"
+            className="@max-[560px]/suite:hidden"
             resize={{
               width: detailsWidth,
               minWidth: DETAILS_MIN_WIDTH,
@@ -223,18 +223,30 @@ function SuiteContent({
           />
           <SuiteDetailsTabs suite={suite} tab={tab} onTabChange={setTab} />
           {tab === "needs-you" ? (
-            <SuiteNeedsYouPanel environmentId={environmentId} suite={suite} />
+            <SuiteNeedsYouPanel
+              key={`${environmentId}:${suite.id}`}
+              environmentId={environmentId}
+              suite={suite}
+            />
           ) : tab === "artifacts" ? (
             <SuiteArtifactsPanel
-              key={artifact ?? ""}
+              key={`${environmentId}:${suite.id}:${artifact ?? ""}`}
               environmentId={environmentId}
               suite={suite}
               initialArtifact={artifact ?? undefined}
             />
           ) : tab === "commitments" ? (
-            <SuiteCommitmentsPanel environmentId={environmentId} suite={suite} />
+            <SuiteCommitmentsPanel
+              key={`${environmentId}:${suite.id}`}
+              environmentId={environmentId}
+              suite={suite}
+            />
           ) : tab === "memories" ? (
-            <SuiteMemoriesPanel environmentId={environmentId} suite={suite} />
+            <SuiteMemoriesPanel
+              key={`${environmentId}:${suite.id}`}
+              environmentId={environmentId}
+              suite={suite}
+            />
           ) : (
             <SuiteThreadsPanel environmentId={environmentId} suite={suite} />
           )}
@@ -266,7 +278,7 @@ function SuiteDetailsTabs({
   return (
     <div
       className={cn(
-        "@container/suite-details-tabs flex h-(--workspace-topbar-height) shrink-0 items-center px-3 @max-[899px]/suite:pr-14",
+        "@container/suite-details-tabs flex h-(--workspace-topbar-height) shrink-0 items-center px-3 @max-[900px]/suite:pr-14",
         isElectron &&
           "@min-[900px]/suite:[-webkit-app-region:drag] @min-[900px]/suite:wco:pr-(--workspace-native-controls-inset)",
       )}

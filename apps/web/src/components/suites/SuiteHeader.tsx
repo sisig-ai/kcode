@@ -164,7 +164,7 @@ export function SuiteHeader({
         isElectron &&
           (detailsOpen === false
             ? "wco:pr-(--workspace-native-controls-inset)"
-            : "@max-[899px]/suite:wco:pr-(--workspace-native-controls-inset)"),
+            : "@max-[900px]/suite:wco:pr-(--workspace-native-controls-inset)"),
       )}
     >
       <div className="flex min-w-0 flex-1 items-center gap-2">

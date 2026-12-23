@@ -42,15 +42,25 @@ function previewCut(text: string, limit: number): number {
   return cut;
 }
 
+type OpenMarker = {
+  readonly start: number;
+  readonly length: number;
+  readonly closer: string;
+};
+
 function collectOpenMarkers(
   parts: ReadonlyArray<InlineProsePart>,
   cut: number,
-  markers: Array<{ readonly start: number; readonly length: number }>,
+  markers: Array<OpenMarker>,
 ): void {
   for (const part of parts) {
     if (part.kind === "text") continue;
     if (part.start < cut && part.end > cut) {
-      markers.push({ start: part.start, length: part.kind === "bold" ? 2 : 1 });
+      markers.push({
+        start: part.start,
+        length: part.kind === "bold" ? 2 : 1,
+        closer: part.kind === "bold" ? "**" : "`",
+      });
     }
     if (part.kind === "bold") collectOpenMarkers(part.children, cut, markers);
   }
@@ -58,13 +68,19 @@ function collectOpenMarkers(
 
 function clampPreview(text: string, limit = PREVIEW_TEXT_LIMIT): string {
   const cut = previewCut(text, limit);
-  const markers: Array<{ readonly start: number; readonly length: number }> = [];
+  const markers: Array<OpenMarker> = [];
   collectOpenMarkers(splitInlineProse(text), cut, markers);
   let preview = text.slice(0, cut);
+  const closers: Array<string> = [];
   for (const marker of markers.sort((a, b) => b.start - a.start)) {
-    preview = preview.slice(0, marker.start) + preview.slice(marker.start + marker.length);
+    const contentStart = marker.start + marker.length;
+    if (cut <= contentStart || preview.slice(contentStart).trim().length === 0) {
+      preview = preview.slice(0, marker.start) + preview.slice(contentStart);
+      continue;
+    }
+    closers.push(marker.closer);
   }
-  return `${preview.trimEnd()}…`;
+  return `${preview.trimEnd()}${closers.join("")}…`;
 }
 
 /** The first page the Memories tab asks for, and how many more each later request adds. */

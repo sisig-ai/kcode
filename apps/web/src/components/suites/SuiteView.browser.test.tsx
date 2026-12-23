@@ -761,6 +761,39 @@ it("opens an artifact, renders it, and saves an edit at the loaded revision", as
   });
 });
 
+it("drops an artifact draft when the user switches Suites", async () => {
+  const suiteAId = SuiteId.make("suite-alpha");
+  const suiteBId = SuiteId.make("suite-beta");
+  await using screen = await mountSuite({ id: suiteAId, title: "Suite A" });
+
+  await userEvent.click(screen.getByRole("button", { name: /plan\.md/ }));
+  await expect.element(screen.getByTestId("artifact-markdown")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const editor = screen.getByRole("textbox", { name: "Artifact content" });
+  await userEvent.clear(editor);
+  await userEvent.fill(editor, "Draft from Suite A");
+
+  await act(() => {
+    appAtomRegistry.set(state.suiteAtom, makeSuite({ id: suiteBId, title: "Suite B" }));
+  });
+  await screen.rerender(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SuiteView environmentId={environmentId} suiteId={suiteBId} />
+    </RegistryContext.Provider>,
+  );
+  await expect.element(screen.getByText("Suite B")).toBeVisible();
+
+  expect(screen.getByRole("textbox", { name: "Artifact content" }).query()).toBeNull();
+  expect(screen.getByRole("button", { name: "Save" }).query()).toBeNull();
+  expect(screen.container.textContent).not.toContain("Draft from Suite A");
+
+  await userEvent.click(screen.getByRole("button", { name: /plan\.md/ }));
+  await expect.element(screen.getByTestId("artifact-markdown")).toBeVisible();
+  expect(screen.getByTestId("artifact-markdown").element().textContent).toContain("Step one");
+  expect(screen.container.textContent).not.toContain("Draft from Suite A");
+  expect(state.writeSuiteArtifact).not.toHaveBeenCalled();
+});
+
 it("shows an artifact's linked Kanban card chip", async () => {
   await using screen = await mountSuite({
     kanban: {
