@@ -1060,66 +1060,68 @@ it("pages a rendered Markdown attachment with Space and Shift+Space instead of t
 });
 
 it("keeps a workspace PDF open across URL renewals and reloads it when the file changes", async () => {
+  assetUrlState.mockReset();
+  pdfOpens.length = 0;
   const { WorkspaceBrowserPreview } = await import("./FilePreviewPanel");
-  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(true);
-  const original = URL.createObjectURL(new Blob(["%PDF-1.4"], { type: "application/pdf" }));
-  const edited = URL.createObjectURL(new Blob(["%PDF-1.4 edited"], { type: "application/pdf" }));
-  const preview = (mutation: string) => (
-    <WorkspaceBrowserPreview
-      environmentId={EnvironmentId.make("test")}
-      threadRef={{ environmentId: EnvironmentId.make("test"), threadId: ThreadId.make("test") }}
-      draft={false}
-      workspaceRoot="/repo"
-      absolutePath="/repo/planning.pdf"
-      title="Planning PDF"
-      workspaceMutationId={mutation}
-    />
-  );
-  assetUrlState.mockReturnValue({
-    _tag: "Success",
-    url: `${original}#initial`,
-    expiresAt: 0,
-    fileRevision: "one",
-  });
+  using _native = vi.spyOn(navigator, "pdfViewerEnabled", "get").mockReturnValue(false);
+  const original = URL.createObjectURL(planningPdf());
+  const edited = URL.createObjectURL(planningPdf());
+  const preview = (mutation: string, url = `${original}#preview`, fileRevision?: string) => {
+    assetUrlState.mockReturnValue({
+      _tag: "Success",
+      url,
+      expiresAt: Date.now() + 3_600_000,
+      ...(fileRevision === undefined ? {} : { fileRevision }),
+    });
+    return (
+      <div className="flex h-[600px] w-[320px]">
+        <WorkspaceBrowserPreview
+          environmentId={EnvironmentId.make("test")}
+          threadRef={{
+            environmentId: EnvironmentId.make("test"),
+            threadId: ThreadId.make(original),
+          }}
+          draft={false}
+          workspaceRoot="/repo"
+          absolutePath="/repo/planning.pdf"
+          title="Planning PDF"
+          workspaceMutationId={mutation}
+        />
+      </div>
+    );
+  };
   try {
-    await using screen = await render(preview("first"));
-    const opened = screen.container.querySelector("iframe");
-    expect(opened?.src.startsWith(original)).toBe(true);
+    const firstLoad = nextPdfLoad();
+    await using screen = await render(preview("first", `${original}#preview`, "one"));
+    await firstLoad;
+    await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
+    const opened = screen.container.querySelector("canvas");
 
     // An agent command renews the signed URL but leaves the file alone.
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: `${original}#renewed`,
-      expiresAt: 0,
-      fileRevision: "one",
-    });
-    await screen.rerender(preview("second"));
+    await screen.rerender(preview("second", `${original}#renewed`, "one"));
     expect(assetUrlState).toHaveBeenLastCalledWith(expect.anything(), expect.anything(), "second");
-    expect(screen.container.querySelector("iframe")).toBe(opened);
+    expect(screen.container.querySelector("canvas")).toBe(opened);
 
-    assetUrlState.mockReturnValue({
-      _tag: "Success",
-      url: edited,
-      expiresAt: 0,
-      fileRevision: "two",
-    });
-    await screen.rerender(preview("third"));
-    const reloaded = screen.container.querySelector("iframe");
+    const editedLoad = nextPdfLoad();
+    await screen.rerender(preview("third", `${edited}#preview`, "two"));
+    await editedLoad;
+    await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
+    const reloaded = screen.container.querySelector("canvas");
     expect(reloaded).not.toBe(opened);
-    expect(reloaded?.src.startsWith(edited)).toBe(true);
 
     // Servers without revisions hold the preview back until a fresh grant arrives.
     assetUrlState.mockReturnValue({
       _tag: "Success",
       url: `${edited}#stale`,
-      expiresAt: 0,
+      expiresAt: Date.now() + 3_600_000,
       waiting: true,
     });
-    await screen.rerender(preview("fourth"));
-    expect(screen.container.querySelector("iframe")).toBeNull();
-    assetUrlState.mockReturnValue({ _tag: "Success", url: original, expiresAt: 0 });
-    await screen.rerender(preview("fourth"));
-    expect(screen.container.querySelector("iframe")?.src.startsWith(original)).toBe(true);
+    await screen.rerender(preview("fourth", `${edited}#stale`, undefined));
+    expect(screen.container.querySelector("canvas")).toBeNull();
+    const finalLoad = nextPdfLoad();
+    await screen.rerender(preview("fourth", `${original}#preview`, undefined));
+    await finalLoad;
+    await expect.element(screen.getByText("1 / 3 pages", { exact: true })).toBeVisible();
   } finally {
     URL.revokeObjectURL(original);
     URL.revokeObjectURL(edited);
