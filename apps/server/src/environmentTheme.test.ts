@@ -41,6 +41,7 @@ const withEnvironmentThemes = <A, E>(
     | EnvironmentTheme.EnvironmentThemeService
     | ClientViewState.ClientViewState
     | ServerConfig.ServerConfig
+    | ServerSettingsService
     | FileSystem.FileSystem
     | Path.Path
     | Scope.Scope
@@ -262,6 +263,7 @@ describe("environment theme", () => {
       Effect.gen(function* () {
         const themes = yield* EnvironmentTheme.EnvironmentThemeService;
         const clientViewState = yield* ClientViewState.ClientViewState;
+        const settings = yield* ServerSettingsService;
         yield* clientViewState.set({ key: "theme", value: "grove" });
         yield* clientViewState.set({ key: "themeHalves", value: '{"light":"grove"}' });
         yield* clientViewState.set({ key: "themeAppearanceMode", value: "system" });
@@ -271,12 +273,17 @@ describe("environment theme", () => {
         yield* themes.apply({ appearance: "system" });
         yield* TestClock.adjust("1 second");
         yield* themes.apply({ themeId: "kcode" });
+        yield* TestClock.adjust("1 second");
+        yield* themes.apply({ themeId: "ocean" });
+        yield* settings.updateSettings({ defaultTheme: "", defaultThemeSetAt: "" });
+        yield* TestClock.adjust("1 second");
+        yield* themes.apply({ appearance: "dark" });
         const changed = yield* Stream.runCollect(
           changes.pipe(
             Stream.flatMap((event) =>
               event.type === "changed" ? Stream.make(event.entry) : Stream.empty,
             ),
-            Stream.take(5),
+            Stream.take(7),
           ),
         );
         assert.deepEqual(
@@ -287,12 +294,28 @@ describe("environment theme", () => {
             ["themeAppearanceMode", "light"],
             ["themeAppearanceMode", "system"],
             ["theme", null],
+            ["theme", "ocean"],
+            ["themeAppearanceMode", "dark"],
           ],
         );
         const entries = yield* clientViewState.getEntries();
-        assert.equal(entries.get("theme")?.value, null);
+        assert.equal(entries.get("theme")?.value, "ocean");
         assert.equal(entries.get("themeHalves")?.value, null);
-        assert.equal(entries.get("themeAppearanceMode")?.value, "system");
+        assert.equal(entries.get("themeAppearanceMode")?.value, "dark");
+        assert.deepEqual(
+          SharedThemeSelection.sharedThemeSelectionWrites({
+            settings: {
+              defaultTheme: "",
+              defaultThemeSetAt: "",
+              defaultAppearance: "",
+              defaultAppearanceSetAt: "",
+            },
+            changedTheme: true,
+            changedAppearance: true,
+            singleAppearance: null,
+          }),
+          [],
+        );
       }),
       { sharedThemeSelection: true },
     ),

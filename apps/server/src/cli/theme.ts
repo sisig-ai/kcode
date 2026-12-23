@@ -600,7 +600,6 @@ const themeClearCommand = Command.make("clear", { baseDir: baseDirFlag }).pipe(
     Effect.gen(function* () {
       const paths = yield* resolveSettingsPaths(flags.baseDir);
       yield* writeDefaultTheme({ settingsPath: paths.settingsPath, themeId: "" });
-      yield* syncThemeSelectionToSharedState(paths).pipe(Effect.ignoreCause({ log: true }));
       yield* Console.log(`Environment theme cleared in ${paths.settingsPath}.\n`);
     }),
   ),

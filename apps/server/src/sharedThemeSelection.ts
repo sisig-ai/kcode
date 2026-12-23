@@ -64,7 +64,10 @@ export function sharedThemeSelectionWrites(input: {
   readonly singleAppearance: ThemeAppearance | null;
 }): ReadonlyArray<SharedThemeSelectionWrite> {
   const writes: SharedThemeSelectionWrite[] = [];
-  if (input.changedTheme) {
+  if (
+    input.changedTheme &&
+    (input.settings.defaultTheme.length > 0 || input.settings.defaultThemeSetAt.length > 0)
+  ) {
     writes.push({
       key: "theme",
       value: input.settings.defaultTheme.length === 0 ? null : input.settings.defaultTheme,
@@ -74,7 +77,11 @@ export function sharedThemeSelectionWrites(input: {
   let appearanceMode: string | null | undefined;
   if (input.changedTheme && input.singleAppearance !== null && themeSetsOwnMode(input.settings)) {
     appearanceMode = input.singleAppearance;
-  } else if (input.changedAppearance) {
+  } else if (
+    input.changedAppearance &&
+    (input.settings.defaultAppearance.length > 0 ||
+      input.settings.defaultAppearanceSetAt.length > 0)
+  ) {
     appearanceMode =
       input.settings.defaultAppearance.length === 0 ? null : input.settings.defaultAppearance;
   }

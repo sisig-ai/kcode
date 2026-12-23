@@ -103,7 +103,7 @@ describe("kcode theme", () => {
         string,
         { readonly value: string | null }
       >;
-      assert.equal(cleared.theme?.value, null);
+      assert.equal(cleared.theme?.value, "ocean");
     }),
   );
 
