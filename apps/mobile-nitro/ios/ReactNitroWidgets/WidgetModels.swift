@@ -245,7 +245,7 @@ struct KCodeMarkLogo: View {
       .renderingMode(.template)
       .resizable()
       .aspectRatio(contentMode: .fit)
-      .frame(width: height * 1.5, height: height)
+      .frame(width: height * 54 / 64, height: height)
       .foregroundStyle(color)
   }
 }

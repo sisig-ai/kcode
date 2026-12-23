@@ -253,7 +253,11 @@ function AgentActivity(
   // inherits.
   const renderLogo = (height: number, color: Foreground, modifiers: typeof linkModifiers = []) => (
     <HStack
-      modifiers={[frame({ width: height * 1.5, height }), foregroundStyle(color), ...modifiers]}
+      modifiers={[
+        frame({ width: (height * 54) / 64, height }),
+        foregroundStyle(color),
+        ...modifiers,
+      ]}
     >
       <Image assetName="KCodeMark" modifiers={[resizable()]} />
     </HStack>
