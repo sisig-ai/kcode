@@ -84,6 +84,8 @@ export function WikiView({
     edge: "left",
   });
   const toolbarRef = useRef<HTMLDivElement>(null);
+  const gridRef = useRef<HTMLDivElement>(null);
+  const hasMounted = useRef(false);
   const toolbarVisible = index !== null;
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- measures the toolbar container through ResizeObserver, because the actions menu renders in a portal outside the container query
   useLayoutEffect(() => {
@@ -95,6 +97,22 @@ export function WikiView({
       setCompactToolbar(entry.contentRect.width <= 352);
     });
   }, [toolbarVisible]);
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- resets the page scroll container and moves focus out of a control hidden when the page or run changes
+  useLayoutEffect(() => {
+    const grid = gridRef.current;
+    const firstMount = !hasMounted.current;
+    hasMounted.current = true;
+    if (grid === null) return;
+    grid.scrollTop = 0;
+    if (firstMount) return;
+    const focused = grid.ownerDocument.activeElement;
+    if (focused === null || !grid.contains(focused)) return;
+    const hidden =
+      focused.getClientRects().length === 0 ||
+      (focused instanceof HTMLElement && focused.offsetParent === null);
+    if (hidden) grid.focus({ preventScroll: true });
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- the effect resets the view when the selected page or run changes
+  }, [slug, runId]);
   const [failure, setFailure] = useState<{
     readonly title: string;
     readonly description: string;
@@ -237,6 +255,19 @@ export function WikiView({
     bannerRunId !== null;
   const showContext = effectiveSlug !== null && runId === null && page.state.status === "ready";
   const namesPageOrRun = slug !== null || runId !== null;
+  const attachWikiHost = (host: HTMLDivElement | null) => {
+    if (host === null) return;
+    const measure = () => {
+      setContextMaxWidth(
+        Math.max(
+          WIKI_CONTEXT_MIN_WIDTH,
+          host.clientWidth - WIKI_CATALOG_WIDTH - WIKI_READER_MIN_WIDTH,
+        ),
+      );
+    };
+    measure();
+    return observeResize(host, measure);
+  };
 
   const content = (
     <>
@@ -426,25 +457,12 @@ export function WikiView({
           onBuild={() => void runSynthesize()}
         />
       ) : (
-        <div
-          ref={(host) => {
-            if (host === null) return;
-            const measure = () => {
-              setContextMaxWidth(
-                Math.max(
-                  WIKI_CONTEXT_MIN_WIDTH,
-                  host.clientWidth - WIKI_CATALOG_WIDTH - WIKI_READER_MIN_WIDTH,
-                ),
-              );
-            };
-            measure();
-            return observeResize(host, measure);
-          }}
-          className="@container/wiki flex min-h-0 flex-1 flex-col"
-        >
+        <div ref={attachWikiHost} className="@container/wiki flex min-h-0 flex-1 flex-col">
           <div
+            ref={gridRef}
+            tabIndex={-1}
             className={cn(
-              "grid min-h-0 flex-1 grid-cols-1 overflow-y-auto @min-[768px]/wiki:overflow-hidden @min-[768px]/wiki:grid-cols-[17rem_minmax(0,1fr)]",
+              "grid min-h-0 flex-1 grid-cols-1 overflow-y-auto outline-none @min-[768px]/wiki:overflow-hidden @min-[768px]/wiki:grid-cols-[17rem_minmax(0,1fr)]",
               showContext
                 ? "@min-[768px]/wiki:grid-rows-[minmax(0,1fr)_auto] @min-[1024px]/wiki:grid-cols-[17rem_minmax(0,1fr)_auto] @min-[1024px]/wiki:grid-rows-[minmax(0,1fr)]"
                 : "@min-[768px]/wiki:grid-rows-[minmax(0,1fr)]",
@@ -506,7 +524,7 @@ export function WikiView({
                   handlers={contextResizeHandlers}
                   label={gt`Resize wiki context`}
                   grip
-                  className="@max-[1023px]/wiki:hidden"
+                  className="@max-[1024px]/wiki:hidden"
                   resize={{
                     width: contextWidth,
                     minWidth: WIKI_CONTEXT_MIN_WIDTH,

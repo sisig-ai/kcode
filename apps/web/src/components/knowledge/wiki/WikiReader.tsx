@@ -85,7 +85,10 @@ export function WikiReader({
   const compiled = page.compiledThrough.length > 0 ? page.compiledThrough : page.updatedAt;
   const markdown = wikiMarkdownToReaderMarkdown(page.body, knownSlugs, basePath);
   return (
-    <article className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto">
+    <article
+      key={page.slug}
+      className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto"
+    >
       <div className="flex items-center gap-1">
         <WikiBackButton onOpenIndex={onOpenIndex} />
         <div className="min-w-0 flex-1">
