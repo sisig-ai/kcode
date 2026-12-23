@@ -1,10 +1,35 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 import { type EnvironmentId } from "@kcode/contracts";
 
-import { clearBrowserProfileData } from "./IntegrationsSettings";
+import {
+  browserSettingsDesktopOnly,
+  clearBrowserProfileData,
+  serverBrowserEnvironmentIds,
+} from "./IntegrationsSettings";
 
 const environmentId = "environment-a" as EnvironmentId;
 const secondEnvironmentId = "environment-b" as EnvironmentId;
+
+describe("browser settings availability", () => {
+  it("enables the page in a browser when a server has serverBrowser and disables it otherwise", () => {
+    const environments = [{ environmentId }];
+    const configsFor = (serverBrowser: boolean) =>
+      new Map([[environmentId, { environment: { capabilities: { serverBrowser } } }]]);
+    expect(
+      browserSettingsDesktopOnly({
+        desktop: false,
+        serverBrowserCount: serverBrowserEnvironmentIds(environments, configsFor(true)).length,
+      }),
+    ).toBe(false);
+    expect(
+      browserSettingsDesktopOnly({
+        desktop: false,
+        serverBrowserCount: serverBrowserEnvironmentIds(environments, configsFor(false)).length,
+      }),
+    ).toBe(true);
+    expect(browserSettingsDesktopOnly({ desktop: true, serverBrowserCount: 0 })).toBe(false);
+  });
+});
 
 describe("clearBrowserProfileData with server browsers", () => {
   it("clears server-hosted profiles without a desktop bridge", async () => {

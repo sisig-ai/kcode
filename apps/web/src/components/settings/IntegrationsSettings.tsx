@@ -155,6 +155,28 @@ export async function clearBrowserProfileData(
   ]);
 }
 
+export function serverBrowserEnvironmentIds(
+  environments: ReadonlyArray<{ readonly environmentId: EnvironmentId }>,
+  serverConfigs: ReadonlyMap<
+    EnvironmentId,
+    { readonly environment: { readonly capabilities: { readonly serverBrowser?: boolean } } }
+  >,
+): ReadonlyArray<EnvironmentId> {
+  return environments
+    .map((environment) => environment.environmentId)
+    .filter(
+      (environmentId) =>
+        serverConfigs.get(environmentId)?.environment.capabilities.serverBrowser === true,
+    );
+}
+
+export function browserSettingsDesktopOnly(input: {
+  readonly desktop: boolean;
+  readonly serverBrowserCount: number;
+}): boolean {
+  return !input.desktop && input.serverBrowserCount === 0;
+}
+
 function browserProfileRemovalAvailable(
   bridgeAvailable: boolean,
   environmentsReady: boolean,
@@ -1213,12 +1235,7 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
     reportFailure: false,
   });
   const serverProfileData: ServerProfileData = {
-    environmentIds: environments
-      .map((environment) => environment.environmentId)
-      .filter(
-        (environmentId) =>
-          serverConfigs.get(environmentId)?.environment.capabilities.serverBrowser === true,
-      ),
+    environmentIds: serverBrowserEnvironmentIds(environments, serverConfigs),
     clear: async (environmentId, profileId) => {
       const result = await runClearServerProfile({ environmentId, input: { profileId } });
       if (result._tag === "Failure") throw squashAtomCommandFailure(result);
@@ -1407,54 +1424,58 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
                 <T>You&rsquo;ve reached the profile limit</T>
               </MenuItem>
             ) : null}
-            <MenuSeparator />
-            <MenuGroup>
-              <MenuGroupLabel>
-                <T>Import from</T>
-              </MenuGroupLabel>
-              {cookieImportDenial !== undefined ? (
-                <MenuItem disabled>{cookieImportDenial}</MenuItem>
-              ) : sources === null ? (
-                <MenuItem disabled>
-                  <T>Looking for browsers…</T>
-                </MenuItem>
-              ) : importableSources.length === 0 ? (
-                <MenuItem disabled>
-                  <T>No supported browsers found</T>
-                </MenuItem>
-              ) : (
-                <>
-                  {importableSources.map((source) => (
-                    <MenuItem
-                      key={source.id}
-                      disabled={!settingsHydrated || primaryEnvironment == null}
-                      onClick={() => {
-                        if (!settingsHydrated || primaryEnvironment == null) return;
-                        setImportSession({
-                          source,
-                          environmentId: primaryEnvironment.environmentId,
-                          environmentName: resolveEnvironmentOptionLabel(
-                            {
-                              isPrimary: true,
-                              environmentId: primaryEnvironment.environmentId,
-                              runtimeLabel: primaryEnvironment.label,
-                            },
-                            messages,
-                          ),
-                        });
-                      }}
-                    >
-                      {source.name}
-                    </MenuItem>
-                  ))}
-                  {primaryEnvironment == null ? (
+            {previewBridge ? (
+              <>
+                <MenuSeparator />
+                <MenuGroup>
+                  <MenuGroupLabel>
+                    <T>Import from</T>
+                  </MenuGroupLabel>
+                  {cookieImportDenial !== undefined ? (
+                    <MenuItem disabled>{cookieImportDenial}</MenuItem>
+                  ) : sources === null ? (
                     <MenuItem disabled>
-                      <T>Connect to an environment to import cookies</T>
+                      <T>Looking for browsers…</T>
                     </MenuItem>
-                  ) : null}
-                </>
-              )}
-            </MenuGroup>
+                  ) : importableSources.length === 0 ? (
+                    <MenuItem disabled>
+                      <T>No supported browsers found</T>
+                    </MenuItem>
+                  ) : (
+                    <>
+                      {importableSources.map((source) => (
+                        <MenuItem
+                          key={source.id}
+                          disabled={!settingsHydrated || primaryEnvironment == null}
+                          onClick={() => {
+                            if (!settingsHydrated || primaryEnvironment == null) return;
+                            setImportSession({
+                              source,
+                              environmentId: primaryEnvironment.environmentId,
+                              environmentName: resolveEnvironmentOptionLabel(
+                                {
+                                  isPrimary: true,
+                                  environmentId: primaryEnvironment.environmentId,
+                                  runtimeLabel: primaryEnvironment.label,
+                                },
+                                messages,
+                              ),
+                            });
+                          }}
+                        >
+                          {source.name}
+                        </MenuItem>
+                      ))}
+                      {primaryEnvironment == null ? (
+                        <MenuItem disabled>
+                          <T>Connect to an environment to import cookies</T>
+                        </MenuItem>
+                      ) : null}
+                    </>
+                  )}
+                </MenuGroup>
+              </>
+            ) : null}
           </MenuPopup>
         </Menu>
       }
@@ -1687,8 +1708,13 @@ function BrowserProfilesSetting({ disabled }: { readonly disabled: boolean }) {
 export function BrowserSettingsPanel() {
   const searchableSetting = useSearchableSetting();
   const gt = useGT();
-  const desktopOnly = !isElectron;
+  const { environments } = useEnvironments();
+  const serverConfigs = useServerConfigs();
+  const serverBrowserCount = serverBrowserEnvironmentIds(environments, serverConfigs).length;
+  const desktopOnly = browserSettingsDesktopOnly({ desktop: isElectron, serverBrowserCount });
+  const desktopAppOnly = !isElectron;
   const desktopOnlyMessage = desktopOnly ? gt`Only available in the desktop app.` : undefined;
+  const desktopAppOnlyMessage = desktopAppOnly ? gt`Only available in the desktop app.` : undefined;
 
   return (
     <SettingsPageContainer>
@@ -1718,10 +1744,19 @@ export function BrowserSettingsPanel() {
         </AdvancedSettings>
       </SettingsSection>
       <SettingsSection id="browser-recordings" title={gt`Recordings`}>
-        <SettingsUnavailableGroup message={desktopOnlyMessage}>
-          <BrowserRecordingFrameRateSetting disabled={desktopOnly} />
-          <BrowserRecordingInputSettings disabled={desktopOnly} />
-        </SettingsUnavailableGroup>
+        {desktopOnlyMessage !== undefined ? (
+          <SettingsUnavailableGroup message={desktopOnlyMessage}>
+            <BrowserRecordingFrameRateSetting disabled />
+            <BrowserRecordingInputSettings disabled />
+          </SettingsUnavailableGroup>
+        ) : (
+          <>
+            <BrowserRecordingFrameRateSetting disabled={false} />
+            <SettingsUnavailableGroup message={desktopAppOnlyMessage}>
+              <BrowserRecordingInputSettings disabled={desktopAppOnly} />
+            </SettingsUnavailableGroup>
+          </>
+        )}
       </SettingsSection>
     </SettingsPageContainer>
   );
