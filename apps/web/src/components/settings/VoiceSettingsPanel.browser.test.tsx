@@ -295,6 +295,7 @@ it("tests the selected model after download and preserves its transcript across 
       await vi.mocked(useEnvironmentSpeechInput).withImplementation(
         (input) => ({
           available: true,
+          microphoneRequiresHttps: false,
           rawAudio: false,
           status,
           transcriptionEnvironmentId: target.environmentId,
@@ -459,6 +460,7 @@ it("treats a silent model test as a quiet note, not an error to retry", async ()
           const [state, setState] = useState<VoiceInputState>(idle);
           return {
             available: true,
+            microphoneRequiresHttps: false,
             rawAudio: false,
             status,
             transcriptionEnvironmentId: target.environmentId,

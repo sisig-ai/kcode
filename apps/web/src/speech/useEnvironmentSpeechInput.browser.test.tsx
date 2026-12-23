@@ -419,6 +419,14 @@ it.each([["revoked", null]])(
   },
 );
 
+it("marks recording unavailable with an HTTPS reason on an insecure browser origin", async () => {
+  setup({ destination: "env-a" });
+  using _insecure = stubGlobal("isSecureContext", false);
+  await using _screen = await render(<Probe />);
+  expect(mocks.voice.available).toBe(false);
+  expect(mocks.voice.microphoneRequiresHttps).toBe(true);
+});
+
 it.each([true])(
   "transcribes on this Mac with Apple Speech, never an environment, when available is %s",
   async (available) => {

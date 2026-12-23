@@ -1333,6 +1333,16 @@ function TranscriptionTest(props: {
                   <T>Test model</T>
                 </Button>
               ) : null
+            ) : speech.microphoneRequiresHttps ? (
+              <SharedTooltipTrigger
+                render={
+                  <Button size="sm" variant="outline" aria-disabled="true">
+                    <MicIcon />
+                    <T>Test model</T>
+                  </Button>
+                }
+                label={gt`Recording needs HTTPS.`}
+              />
             ) : (
               <span className="text-xs text-muted-foreground">
                 {speech.status?.supported === false

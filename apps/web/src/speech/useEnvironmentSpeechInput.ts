@@ -731,14 +731,18 @@ export function useEnvironmentSpeechInput(input: HookInput) {
         (prepared !== null &&
           (cloudProvider !== undefined ||
             (status?.prepared === prepared && status.value?.supported !== false)));
+  const secureContext = typeof window === "undefined" || window.isSecureContext !== false;
+  const microphoneSupported =
+    secureContext &&
+    typeof navigator !== "undefined" &&
+    Boolean(navigator.mediaDevices?.getUserMedia) &&
+    typeof AudioWorkletNode !== "undefined";
+  const microphoneRequiresHttps =
+    typeof window !== "undefined" && window.desktopBridge === undefined && !secureContext;
   const { inline: inlineSetup, ...setupState } = setup;
   return {
-    available:
-      (rawAudio || destinationReady) &&
-      !busyElsewhere &&
-      typeof navigator !== "undefined" &&
-      Boolean(navigator.mediaDevices?.getUserMedia) &&
-      typeof AudioWorkletNode !== "undefined",
+    available: (rawAudio || destinationReady) && !busyElsewhere && microphoneSupported,
+    microphoneRequiresHttps,
     status: currentStatus,
     transcriptionEnvironmentId: destination.environmentId,
     transcriptionEnvironmentLabel: destination.label,

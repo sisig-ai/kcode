@@ -82,6 +82,7 @@ type SpeechControlsProps = {
   rawAudio?: boolean | undefined;
   shortcutLabel?: string | null | undefined;
   disabled?: boolean | undefined;
+  unavailableReason?: string | undefined;
   /** Compact matches the `xs` buttons beside text-field editors. */
   size?: "default" | "compact" | undefined;
   /**
@@ -128,7 +129,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             download,
             m,
           ).status ?? "");
-  const showsShortcut = (idle || recording) && props.shortcutLabel;
+  const showsShortcut = (idle || recording) && props.shortcutLabel && !props.unavailableReason;
   const onClick = () => {
     if (recording) props.onStop();
     else if (idle && !props.disabled) props.onStart();
@@ -143,8 +144,8 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
           variant="ghost"
           aria-label={label}
           aria-busy={!idle && !recording ? true : undefined}
-          aria-disabled={!idle && !recording ? true : undefined}
-          disabled={idle && props.disabled}
+          aria-disabled={!idle && !recording ? true : idle && props.disabled ? true : undefined}
+          disabled={idle && props.disabled && !props.unavailableReason}
           onPointerDown={keepFocus}
           onPointerEnter={idle ? props.onPrewarm : undefined}
           onFocus={idle ? props.onPrewarm : undefined}
@@ -158,6 +159,7 @@ function ComposerSpeechButton(props: SpeechControlsProps) {
             {label}
             {showsShortcut ? ` (${props.shortcutLabel})` : ""}
           </div>
+          {props.unavailableReason ? <div>{props.unavailableReason}</div> : null}
           {recording ? <div>{gt`Esc discards the recording`}</div> : null}
         </>
       }

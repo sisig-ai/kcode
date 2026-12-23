@@ -19,14 +19,39 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { AppAtomRegistryProvider, appAtomRegistry } from "~/rpc/atomRegistry";
 import { CODEX_PROVIDER, ENVIRONMENT_ID, PROJECT_ID } from "../../../test/fakeEnvironment";
-import { render, type Screen } from "../../../test/render";
+import { render, stubGlobal, type Screen } from "../../../test/render";
 import { makeThreadFixture } from "../../test-fixtures";
 import { type ChatComposerProps, ChatComposer } from "./ChatComposer";
 
 const mocks = vi.hoisted(() => ({
   setModelSelection: null as ((value: unknown) => Promise<AtomCommandResult<void, unknown>>) | null,
   setAdvisor: null as ((value: unknown) => void) | null,
+  browseInputs: [] as unknown[],
 }));
+
+vi.mock(import("../../state/filesystem"), async (original) => {
+  const actual = await original();
+  const { AsyncResult, Atom } = await import("effect/reactivity");
+  return {
+    ...actual,
+    useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+    filesystemEnvironment: {
+      ...actual.filesystemEnvironment,
+      browse: (input: { readonly input: { readonly partialPath: string } }) => {
+        mocks.browseInputs.push(input);
+        return Atom.make(
+          AsyncResult.success({
+            parentPath: input.input.partialPath,
+            entries:
+              input.input.partialPath === "/work/repo/"
+                ? [{ name: "sub", fullPath: "/work/repo/sub" }]
+                : [],
+          }),
+        );
+      },
+    },
+  };
+});
 
 // Kept alive so a shell set before the controls mount is still there when a pick saves.
 const shellAtom = Atom.family((_threadId: string) => Atom.make<unknown>(null).pipe(Atom.keepAlive));
@@ -114,6 +139,8 @@ function composerProps(
     readonly routeThreadRef?: typeof threadRef;
     readonly providerStatuses?: ChatComposerProps["providerStatuses"];
     readonly settings?: ChatComposerProps["settings"];
+    readonly gitCwd?: string | null;
+    readonly maxFileAttachmentBytes?: number | null;
   } = {},
 ): ChatComposerProps {
   return {
@@ -124,7 +151,7 @@ function composerProps(
     attachmentUploadsCapabilityKnown: true,
     supportsAttachmentUploads: true,
     supportsQuestionAttachments: true,
-    maxFileAttachmentBytes: null,
+    maxFileAttachmentBytes: options.maxFileAttachmentBytes ?? null,
     routeKind: "server",
     routeThreadRef: options.routeThreadRef ?? threadRef,
     draftId: null,
@@ -179,7 +206,7 @@ function composerProps(
       isDesktop: false,
     }),
     terminalOpen: false,
-    gitCwd: null,
+    gitCwd: options.gitCwd ?? null,
     pullRequestProjectId: null,
     pullRequestRepository: null,
     threadPullRequests: undefined,
@@ -224,6 +251,8 @@ function Composer({
   routeThreadRef,
   providerStatuses,
   settings,
+  gitCwd,
+  maxFileAttachmentBytes,
   panelModelPicker,
   onProviderModelSelect = noop,
 }: {
@@ -233,6 +262,8 @@ function Composer({
   routeThreadRef?: typeof threadRef;
   providerStatuses?: ChatComposerProps["providerStatuses"];
   settings?: ChatComposerProps["settings"];
+  gitCwd?: string | null;
+  maxFileAttachmentBytes?: number | null;
   panelModelPicker?: boolean;
   onProviderModelSelect?: ChatComposerProps["onProviderModelSelect"];
 }) {
@@ -245,6 +276,8 @@ function Composer({
           ...(routeThreadRef === undefined ? {} : { routeThreadRef }),
           ...(providerStatuses === undefined ? {} : { providerStatuses }),
           ...(settings === undefined ? {} : { settings }),
+          ...(gitCwd === undefined ? {} : { gitCwd }),
+          ...(maxFileAttachmentBytes === undefined ? {} : { maxFileAttachmentBytes }),
         })}
         {...(panelModelPicker === undefined ? {} : { panelModelPicker })}
         onProviderModelSelect={onProviderModelSelect}
@@ -252,6 +285,61 @@ function Composer({
     </AppAtomRegistryProvider>
   );
 }
+
+it("uses the thread environment's folder browser in a browser", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  mocks.browseInputs = [];
+  await using screen = await render(
+    <Composer presentation="page" gitCwd="/work/repo" maxFileAttachmentBytes={10 * 1024 * 1024} />,
+  );
+  await userEvent.click(screen.getByRole("button", { name: "Attach files or a folder" }));
+  await userEvent.click(page.getByRole("menuitem", { name: "Folder…" }));
+  await expect.element(page.getByRole("dialog")).toBeVisible();
+  await vi.waitFor(() => expect(mocks.browseInputs).toHaveLength(1));
+  expect(mocks.browseInputs[0]).toEqual({
+    environmentId: ENVIRONMENT_ID,
+    input: { partialPath: "/work/repo/", cwd: "/work/repo" },
+  });
+  await expect.element(page.getByRole("button", { name: "sub" })).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "sub" }));
+  await vi.waitFor(() =>
+    expect(mocks.browseInputs[1]).toEqual({
+      environmentId: ENVIRONMENT_ID,
+      input: { partialPath: "/work/repo/sub/", cwd: "/work/repo" },
+    }),
+  );
+  const add = page.getByRole("button", { name: "Add folder", exact: true });
+  await expect.element(add).toBeEnabled();
+  (add.element() as HTMLButtonElement).click();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
+it("shows the microphone disabled with an HTTPS reason on an insecure origin", async () => {
+  const viewport = { width: window.innerWidth, height: window.innerHeight };
+  await page.viewport(1280, 800);
+  await using _viewport = {
+    [Symbol.asyncDispose]: () => page.viewport(viewport.width, viewport.height),
+  };
+  using _insecure = stubGlobal("isSecureContext", false);
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  await using screen = await render(<Composer presentation="page" />);
+  const mic = screen.getByRole("button", { name: "Start voice input" });
+  await expect.element(mic).toBeVisible();
+  expect(mic.element().getAttribute("aria-disabled")).toBe("true");
+  await userEvent.hover(mic);
+  await expect.element(page.getByText("Recording needs HTTPS.")).toBeVisible();
+});
 
 it("hides the runtime-mode control in the panel presentation", async () => {
   __setClientSettingsForTests({

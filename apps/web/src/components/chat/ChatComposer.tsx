@@ -348,6 +348,7 @@ import { appendPendingKeys, hasPendingKeys, isPendingKey, usePendingKeys } from 
 import { PastedSecretChips } from "./PastedSecretChips";
 import { useAtomValue } from "@effect/atom-react";
 import { serverEnvironment } from "../../state/server";
+import { useFilesystemReadAccess } from "../../state/filesystem";
 import { useAtomCommand } from "../../state/use-atom-command";
 import {
   useHasSoftwareKeyboard,
@@ -657,6 +658,12 @@ export interface ChatComposerProps {
 const LazyComposerAddProviderDialog = lazy(() =>
   import("./ComposerAddProviderDialog").then((module) => ({
     default: module.ComposerAddProviderDialog,
+  })),
+);
+
+const LazyComposerFolderPickerDialog = lazy(() =>
+  import("./ComposerFolderPickerDialog").then((module) => ({
+    default: module.ComposerFolderPickerDialog,
   })),
 );
 
@@ -1271,6 +1278,12 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
         : undefined))
     : undefined;
   const canManageProviders = useEnvironmentScope(environmentId, AuthProvidersManageScope);
+  const canReadFilesForFolderPicker = useFilesystemReadAccess(environmentId).canReadFiles;
+  const [folderPickerTarget, setFolderPickerTarget] = useState<{
+    readonly environmentId: EnvironmentId;
+    readonly initialPath: string | null;
+    readonly draftKey: string;
+  } | null>(null);
   // One object per open, so a late close from an earlier wizard cannot clear a newer one.
   const [addProviderRequest, setAddProviderRequest] = useState<{
     environmentId: EnvironmentId;
@@ -2539,8 +2552,15 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     </div>
   ) : null;
   const speechDownload = speechInput.state.phase === "idle" ? (speechInput.download ?? null) : null;
+  const microphoneUnavailableReason = speechInput.microphoneRequiresHttps
+    ? gt`Recording needs HTTPS.`
+    : undefined;
   // Another draft's recording dims this mic in place, so the footer keeps its width.
-  const showMic = speechInput.available || speechDownload || speechInput.busyElsewhere;
+  const showMic =
+    speechInput.available ||
+    speechDownload ||
+    speechInput.busyElsewhere ||
+    speechInput.microphoneRequiresHttps;
   const speechControls =
     showMic || speechInput.state.phase === "error" ? (
       <>
@@ -2563,7 +2583,8 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             state={speechInput.state}
             shortcutLabel={dictationShortcutLabel}
             rawAudio={speechInput.rawAudio}
-            disabled={dictationDisabled || speechInput.busyElsewhere}
+            disabled={dictationDisabled || speechInput.busyElsewhere || !speechInput.available}
+            unavailableReason={microphoneUnavailableReason}
             onStart={() => void speechInput.start()}
             onPrewarm={speechInput.prewarm}
             onStop={() => void speechInput.stop()}
@@ -3978,9 +3999,20 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       // Only "remote" or not matters here; WSL conversion is decided when a folder is picked.
       primaryRunsInWsl: false,
     }) !== "remote";
+  const canPickServerFolder =
+    pickFolder === undefined && window.desktopBridge === undefined && canReadFilesForFolderPicker;
   const pickComposerFolder = async () => {
+    if (!pickFolder) {
+      if (canPickServerFolder)
+        setFolderPickerTarget({
+          environmentId,
+          initialPath: gitCwd,
+          draftKey: attachmentTargetKeyRef.current,
+        });
+      return;
+    }
     const target = resolveFolderTarget();
-    if (!pickFolder || target === "remote") return;
+    if (target === "remote") return;
     const draftKey = attachmentTargetKeyRef.current;
     // gitCwd is a path on the backend; it only names a folder here when no WSL conversion applies.
     const initialPath = target === "local" ? gitCwd : null;
@@ -3992,6 +4024,13 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     addFolderPaths([{ name: path, path }], target, draftKey);
   };
   const pickComposerFolderStable = useStableCallback(pickComposerFolder);
+  const selectServerFolder = useStableCallback((path: string) => {
+    const target = folderPickerTarget;
+    setFolderPickerTarget(null);
+    if (!target) return;
+    // The browser already lists the thread environment's filesystem, so the path needs no conversion.
+    addFolderPaths([{ name: path, path }], "local", target.draftKey);
+  });
 
   const offerToStorePastedSecret = (
     clipboard: PastedComposerClipboard,
@@ -4879,7 +4918,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     showComposerAttachAction && !speechInput.freezesEditor ? (
       <ComposerAttachButton
         onOpenPicker={() => composerAttachInputRef.current?.click()}
-        onPickFolder={canPickLocalFolder ? pickComposerFolderStable : undefined}
+        onPickFolder={
+          canPickLocalFolder || canPickServerFolder ? pickComposerFolderStable : undefined
+        }
       />
     ) : null;
   // Resolved outside the footer's JSX: inline, the prompt becomes a dependency of the whole footer and every typed character rebuilds it.
@@ -5489,6 +5530,17 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
             onClose={() =>
               setAddProviderRequest((current) => (current === addProviderRequest ? null : current))
             }
+          />
+        </Suspense>
+      ) : null}
+      {folderPickerTarget ? (
+        <Suspense fallback={null}>
+          <LazyComposerFolderPickerDialog
+            key={folderPickerTarget.draftKey}
+            environmentId={folderPickerTarget.environmentId}
+            initialPath={folderPickerTarget.initialPath}
+            onClose={() => setFolderPickerTarget(null)}
+            onSelect={selectServerFolder}
           />
         </Suspense>
       ) : null}
