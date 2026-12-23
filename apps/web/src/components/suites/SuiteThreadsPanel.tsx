@@ -106,51 +106,60 @@ export function SuiteThreadsPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container/threads flex min-h-0 flex-1 flex-col">
       <SuitePanelHeader
         title={<T>Threads</T>}
         {...(matching.length === 0 ? {} : { count: matching.length })}
       />
       {suite.members.length === 0 ? (
-        <Knowledge.Note>
-          <T>No threads yet. Ask the Suite agent to start one or to take one in.</T>
-        </Knowledge.Note>
+        <div className="mx-auto flex w-full max-w-3xl flex-col">
+          <Knowledge.Note>
+            <T>No threads yet. Ask the Suite agent to start one or to take one in.</T>
+          </Knowledge.Note>
+        </div>
       ) : (
         <>
-          <SuiteListFilter
-            value={filter}
-            onValueChange={changeFilter}
-            placeholder={gt`Filter threads`}
-          />
+          <div className="mx-auto flex w-full max-w-3xl flex-col">
+            <SuiteListFilter
+              value={filter}
+              onValueChange={changeFilter}
+              placeholder={gt`Filter threads`}
+            />
+          </div>
           {matching.length === 0 ? (
-            <Knowledge.Note>
-              {filtering ? (
-                <T>No matches</T>
-              ) : (
-                <T>
-                  No active threads. Turn on "Show settled threads in a suite" in Settings to see
-                  settled ones.
-                </T>
-              )}
-            </Knowledge.Note>
+            <div className="mx-auto flex w-full max-w-3xl flex-col">
+              <Knowledge.Note>
+                {filtering ? (
+                  <T>No matches</T>
+                ) : (
+                  <T>
+                    No active threads. Turn on "Show settled threads in a suite" in Settings to see
+                    settled ones.
+                  </T>
+                )}
+              </Knowledge.Note>
+            </div>
           ) : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-              <ul className="flex flex-col divide-y divide-border/50">
-                {rows.map((member) => (
-                  <SuiteMemberRow
-                    key={`${member.environmentId}:${member.threadId}`}
-                    member={member}
-                    suiteEnvironmentId={environmentId}
-                    canRemove={canRemove}
-                    onRemove={() => void remove(member)}
-                  />
-                ))}
-              </ul>
-              <SuiteListMore
-                hasMore={matching.length > limit}
-                loading={false}
-                onLoadMore={() => setLimit((current) => current + THREAD_PAGE_STEP)}
-              />
+            /* oxlint-disable-next-line kcode/require-centered-scroll-gutter -- the gutter is only needed when the panel is wide enough to center the column beside the pane */
+            <div className="@min-[48rem]/threads:scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto">
+              <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col">
+                <ul className="flex flex-col divide-y divide-border/50">
+                  {rows.map((member) => (
+                    <SuiteMemberRow
+                      key={`${member.environmentId}:${member.threadId}`}
+                      member={member}
+                      suiteEnvironmentId={environmentId}
+                      canRemove={canRemove}
+                      onRemove={() => void remove(member)}
+                    />
+                  ))}
+                </ul>
+                <SuiteListMore
+                  hasMore={matching.length > limit}
+                  loading={false}
+                  onLoadMore={() => setLimit((current) => current + THREAD_PAGE_STEP)}
+                />
+              </div>
             </div>
           )}
         </>

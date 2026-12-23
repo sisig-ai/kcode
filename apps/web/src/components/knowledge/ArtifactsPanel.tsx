@@ -12,8 +12,9 @@ import {
 } from "@kcode/contracts";
 import { msg, T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
-import { useEffect, useEffectEvent, useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { useStableCallback } from "~/hooks/useStableCallback";
 import { cn } from "~/lib/utils";
 import { formatBytes } from "../../lib/formatBytes";
 import ChatMarkdown from "../ChatMarkdown";
@@ -202,7 +203,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     setLoaded({ status: "ready", artifact: result.value });
   };
 
-  const finishDelete = useEffectEvent((name: string) => {
+  const finishDelete = useStableCallback((name: string) => {
     if (source.selected === name && !editing) {
       backToList();
     }

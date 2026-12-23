@@ -225,94 +225,103 @@ export function SuiteCommitmentsPanel({
   };
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container/commitments flex min-h-0 flex-1 flex-col">
       <SuitePanelHeader
         title={<T>Commitments</T>}
         {...(matching.open.length === 0 ? {} : { count: matching.open.length })}
       />
       {suite.commitments.length === 0 ? (
-        <Knowledge.Note>
-          <T>No commitments yet. The Suite agent tracks what it promised here.</T>
-        </Knowledge.Note>
+        <div className="mx-auto flex w-full max-w-3xl flex-col">
+          <Knowledge.Note>
+            <T>No commitments yet. The Suite agent tracks what it promised here.</T>
+          </Knowledge.Note>
+        </div>
       ) : (
         <>
-          <SuiteListFilter
-            value={filter}
-            onValueChange={changeFilter}
-            placeholder={gt`Filter commitments`}
-          />
+          <div className="mx-auto flex w-full max-w-3xl flex-col">
+            <SuiteListFilter
+              value={filter}
+              onValueChange={changeFilter}
+              placeholder={gt`Filter commitments`}
+            />
+          </div>
           {matching.open.length === 0 && matching.closed.length === 0 ? (
-            <Knowledge.Note>
-              {filtering ? (
-                <T>No matches</T>
-              ) : (
-                <T>Nothing is open. Every commitment here is done or dropped.</T>
-              )}
-            </Knowledge.Note>
-          ) : (
-            <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-              {matching.open.length === 0 ? (
-                <Knowledge.Note>
+            <div className="mx-auto flex w-full max-w-3xl flex-col">
+              <Knowledge.Note>
+                {filtering ? (
+                  <T>No matches</T>
+                ) : (
                   <T>Nothing is open. Every commitment here is done or dropped.</T>
-                </Knowledge.Note>
-              ) : (
-                <>
-                  <Knowledge.Heading count={matching.open.length}>
-                    {gt({
-                      context: "commitments group heading: not yet done, adjective",
-                    })`Open`}
-                  </Knowledge.Heading>
-                  <ul className="flex flex-col divide-y divide-border/50">
-                    {openRows.map((commitment) => (
-                      <CommitmentRow
-                        key={commitment.id}
-                        commitment={commitment}
-                        suiteEnvironmentId={environmentId}
-                        canUpdate={canUpdate}
-                        canCorrect={canCorrect}
-                        canForget={canForget}
-                        entryByKey={entryByKey}
-                        onSetState={(state) => void setState(commitment, state)}
-                        onCorrect={correctMemory}
-                        onForget={forgetMemoryOf}
-                      />
-                    ))}
-                  </ul>
-                  <SuiteListMore
-                    hasMore={matching.open.length > openLimit}
-                    loading={false}
-                    onLoadMore={() => setOpenLimit((limit) => limit + COMMITMENT_PAGE_STEP)}
-                  />
-                </>
-              )}
-              {matching.closed.length === 0 ? null : (
-                <>
-                  <Knowledge.Heading count={matching.closed.length}>
-                    <T>Closed</T>
-                  </Knowledge.Heading>
-                  <ul className="flex flex-col divide-y divide-border/50">
-                    {closedRows.map((commitment) => (
-                      <CommitmentRow
-                        key={commitment.id}
-                        commitment={commitment}
-                        suiteEnvironmentId={environmentId}
-                        canUpdate={canUpdate}
-                        canCorrect={canCorrect}
-                        canForget={canForget}
-                        entryByKey={entryByKey}
-                        onSetState={(state) => void setState(commitment, state)}
-                        onCorrect={correctMemory}
-                        onForget={forgetMemoryOf}
-                      />
-                    ))}
-                  </ul>
-                  <SuiteListMore
-                    hasMore={matching.closed.length > closedLimit}
-                    loading={false}
-                    onLoadMore={() => setClosedLimit((limit) => limit + COMMITMENT_PAGE_STEP)}
-                  />
-                </>
-              )}
+                )}
+              </Knowledge.Note>
+            </div>
+          ) : (
+            /* oxlint-disable-next-line kcode/require-centered-scroll-gutter -- the gutter is only needed when the panel is wide enough to center the column beside the pane */
+            <div className="@min-[48rem]/commitments:scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto">
+              <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col">
+                {matching.open.length === 0 ? (
+                  <Knowledge.Note>
+                    <T>Nothing is open. Every commitment here is done or dropped.</T>
+                  </Knowledge.Note>
+                ) : (
+                  <>
+                    <Knowledge.Heading count={matching.open.length}>
+                      {gt({
+                        context: "commitments group heading: not yet done, adjective",
+                      })`Open`}
+                    </Knowledge.Heading>
+                    <ul className="flex flex-col divide-y divide-border/50">
+                      {openRows.map((commitment) => (
+                        <CommitmentRow
+                          key={commitment.id}
+                          commitment={commitment}
+                          suiteEnvironmentId={environmentId}
+                          canUpdate={canUpdate}
+                          canCorrect={canCorrect}
+                          canForget={canForget}
+                          entryByKey={entryByKey}
+                          onSetState={(state) => void setState(commitment, state)}
+                          onCorrect={correctMemory}
+                          onForget={forgetMemoryOf}
+                        />
+                      ))}
+                    </ul>
+                    <SuiteListMore
+                      hasMore={matching.open.length > openLimit}
+                      loading={false}
+                      onLoadMore={() => setOpenLimit((limit) => limit + COMMITMENT_PAGE_STEP)}
+                    />
+                  </>
+                )}
+                {matching.closed.length === 0 ? null : (
+                  <>
+                    <Knowledge.Heading count={matching.closed.length}>
+                      <T>Closed</T>
+                    </Knowledge.Heading>
+                    <ul className="flex flex-col divide-y divide-border/50">
+                      {closedRows.map((commitment) => (
+                        <CommitmentRow
+                          key={commitment.id}
+                          commitment={commitment}
+                          suiteEnvironmentId={environmentId}
+                          canUpdate={canUpdate}
+                          canCorrect={canCorrect}
+                          canForget={canForget}
+                          entryByKey={entryByKey}
+                          onSetState={(state) => void setState(commitment, state)}
+                          onCorrect={correctMemory}
+                          onForget={forgetMemoryOf}
+                        />
+                      ))}
+                    </ul>
+                    <SuiteListMore
+                      hasMore={matching.closed.length > closedLimit}
+                      loading={false}
+                      onLoadMore={() => setClosedLimit((limit) => limit + COMMITMENT_PAGE_STEP)}
+                    />
+                  </>
+                )}
+              </div>
             </div>
           )}
         </>

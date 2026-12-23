@@ -122,7 +122,7 @@ function CleanupRunsSection({
   const runs = state.runs.slice(0, 10);
 
   return (
-    <div className="flex flex-col">
+    <div className="mx-auto flex w-full max-w-3xl flex-col">
       <Knowledge.Heading>
         <T>Cleanup runs</T>
       </Knowledge.Heading>

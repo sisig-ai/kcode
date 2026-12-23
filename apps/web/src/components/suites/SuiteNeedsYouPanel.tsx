@@ -72,43 +72,46 @@ export function SuiteNeedsYouPanel({
 }) {
   const [reviewRunId, setReviewRunId] = useState<string | null>(null);
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container/needs-you flex min-h-0 flex-1 flex-col">
       <SuitePanelHeader
         title={<T>Needs you</T>}
         {...(suite.needsYou.length === 0 ? {} : { count: suite.needsYou.length })}
       />
-      <div className="flex min-h-0 flex-1 flex-col overflow-y-auto">
-        {suite.needsYou.length === 0 ? (
-          <Knowledge.Note>
-            <T>Nothing needs you.</T>
-          </Knowledge.Note>
-        ) : (
-          <ul className="flex flex-col divide-y divide-border/50">
-            {suite.needsYou.map((item) => (
-              <NeedsYouRow
-                key={item.id}
-                environmentId={environmentId}
-                suiteId={suite.id}
-                item={item}
-                onReview={setReviewRunId}
-              />
-            ))}
-          </ul>
-        )}
-        <Knowledge.Heading>
-          <T>Background activity</T>
-        </Knowledge.Heading>
-        {suite.activity.length === 0 ? (
-          <Knowledge.Note>
-            <T>No background checks yet.</T>
-          </Knowledge.Note>
-        ) : (
-          <ul className="flex flex-col divide-y divide-border/50">
-            {suite.activity.map((activity) => (
-              <ActivityRow key={activity.id} activity={activity} />
-            ))}
-          </ul>
-        )}
+      {/* oxlint-disable-next-line kcode/require-centered-scroll-gutter -- the gutter is only needed when the panel is wide enough to center the column beside the pane */}
+      <div className="@min-[48rem]/needs-you:scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto">
+        <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col">
+          {suite.needsYou.length === 0 ? (
+            <Knowledge.Note>
+              <T>Nothing needs you.</T>
+            </Knowledge.Note>
+          ) : (
+            <ul className="flex flex-col divide-y divide-border/50">
+              {suite.needsYou.map((item) => (
+                <NeedsYouRow
+                  key={item.id}
+                  environmentId={environmentId}
+                  suiteId={suite.id}
+                  item={item}
+                  onReview={setReviewRunId}
+                />
+              ))}
+            </ul>
+          )}
+          <Knowledge.Heading>
+            <T>Background activity</T>
+          </Knowledge.Heading>
+          {suite.activity.length === 0 ? (
+            <Knowledge.Note>
+              <T>No background checks yet.</T>
+            </Knowledge.Note>
+          ) : (
+            <ul className="flex flex-col divide-y divide-border/50">
+              {suite.activity.map((activity) => (
+                <ActivityRow key={activity.id} activity={activity} />
+              ))}
+            </ul>
+          )}
+        </div>
       </div>
       {reviewRunId === null ? null : (
         <MemoryCleanupReviewDialog
