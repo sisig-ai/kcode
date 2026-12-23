@@ -27,6 +27,15 @@ const TABLE_COPY_SERIALIZERS: Record<TableTextFormat, (table: Element) => string
 const renderTablePng = (table: HTMLTableElement) =>
   import("./tablePng").then((module) => module.renderTablePng(table));
 
+function downloadBlob(blob: Blob, name: string) {
+  const url = URL.createObjectURL(blob);
+  setTimeout(() => URL.revokeObjectURL(url), 30_000);
+  const anchor = document.createElement("a");
+  anchor.href = url;
+  anchor.download = name;
+  anchor.click();
+}
+
 export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
   const gt = useGT();
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -68,6 +77,16 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
     const table = containerRef.current?.querySelector("table");
     if (!table) return;
     copyPngToClipboard(() => renderTablePng(table), "png");
+  };
+
+  const handleDownloadPng = () => {
+    const table = containerRef.current?.querySelector("table");
+    if (!table) return;
+    void renderTablePng(table).then(
+      (png) => downloadBlob(png, "table.png"),
+      (cause: unknown) =>
+        reportMarkdownActionFailure({ operation: "download-table", format: "png" }, cause),
+    );
   };
 
   return (
@@ -112,7 +131,11 @@ export function MarkdownTable({ children, ...props }: ComponentProps<"table">) {
               <MenuItem onClick={handleCopyPng}>
                 <T>Copy as PNG</T>
               </MenuItem>
-            ) : null}
+            ) : (
+              <MenuItem onClick={handleDownloadPng}>
+                <T>Download as PNG</T>
+              </MenuItem>
+            )}
           </MenuPopup>
         </Menu>
       </div>

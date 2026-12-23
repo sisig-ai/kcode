@@ -146,6 +146,20 @@ it("saves the original image and copies the decoded preview", async () => {
   expect(state.png).toHaveBeenCalledWith("blob:decoded-preview");
 });
 
+it("downloads the image when image clipboard is unavailable", async () => {
+  vi.stubGlobal("navigator", {});
+  const { copyImage } = useMediaActions({
+    kind: "image",
+    name: "image.png",
+    src: "https://host.test/image.png",
+  });
+
+  await copyImage();
+
+  expect(state.download).toHaveBeenCalledWith("https://host.test/image.png", "image.png");
+  expect(state.clipboard).not.toHaveBeenCalled();
+});
+
 it("copies through the desktop main process, which works while the window is unfocused", async () => {
   const writeClipboardPng = vi.fn().mockResolvedValue(undefined);
   vi.stubGlobal("window", { desktopBridge: { writeClipboardPng } });

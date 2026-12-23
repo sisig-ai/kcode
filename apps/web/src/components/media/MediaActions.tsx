@@ -54,6 +54,14 @@ function allowsHostMedia(session: SessionGrantInput | null) {
   return session === null || sessionGrantsScope(session, AuthFilesystemReadScope);
 }
 
+function canCopyImageToClipboard(): boolean {
+  return (
+    typeof navigator !== "undefined" &&
+    Boolean(focusedClipboard()?.write) &&
+    typeof ClipboardItem !== "undefined"
+  );
+}
+
 function canReadHostMedia(environmentId: EnvironmentId | null): boolean {
   if (environmentId === null) return true;
   const result = appAtomRegistry.get(environmentSession.sessionStateAtom(environmentId));
@@ -111,10 +119,9 @@ export function useMediaActions(source: MediaActionSource) {
       await desktop.writeClipboardPng(new Uint8Array(await png.arrayBuffer()));
       return;
     }
-    if (!focusedClipboard()?.write || typeof ClipboardItem === "undefined") {
-      throw new Error(
-        m(msg("Image copying is unavailable. Use a secure browser connection or save the image.")),
-      );
+    if (!canCopyImageToClipboard()) {
+      await save();
+      return;
     }
     // Start the clipboard write in the user gesture; fetching/decoding may finish later.
     const png = source.copyImageSrc
@@ -160,10 +167,6 @@ export function MediaActions({
     const result = await settlePromise(async () => {
       const isImage = source.kind === "image";
       const unavailable = !canReadMedia || (source.src === null && source.asset === undefined);
-      const canCopyImage =
-        typeof navigator !== "undefined" &&
-        Boolean(focusedClipboard()?.write) &&
-        typeof ClipboardItem !== "undefined";
       const items: ContextMenuItem<MediaActionId>[] = [];
       if (reference?.kind === "file") {
         items.push({ id: "copy-full-path", label: m(msg("Copy full path")) });
@@ -183,11 +186,11 @@ export function MediaActions({
         label: isImage ? m(msg("Save image")) : m(msg("Save video")),
         disabled: unavailable,
       });
-      if (source.kind === "image") {
+      if (source.kind === "image" && canCopyImageToClipboard()) {
         items.push({
           id: "copy-image",
           label: m(msg("Copy image")),
-          disabled: unavailable || !canCopyImage,
+          disabled: unavailable,
         });
       }
 
