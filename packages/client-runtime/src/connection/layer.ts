@@ -27,6 +27,7 @@ import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
 import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
+import { shareSavedEnvironments } from "./shareEnvironments.ts";
 import {
   connectionRoutes,
   hasRelayRoute,
@@ -39,7 +40,7 @@ import * as ConnectionWakeups from "./wakeups.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
-import { request, requestAuthorizedElsewhere } from "../rpc/client.ts";
+import { requestAuthorizedElsewhere } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
 import { executeConnectedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 
@@ -288,7 +289,12 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
           }),
         )
         .pipe(Effect.orElseSucceed(() => null));
-      return offersLinkedEnvironments(config) ? primaryId : undefined;
+      if (config === null || config.managedPolicy?.limits?.linkedEnvironments === false) {
+        return undefined;
+      }
+      const clientConnections = config.environment.capabilities.clientConnections === true;
+      if (!clientConnections && !offersLinkedEnvironments(config)) return undefined;
+      return { environmentId: primaryId, clientConnections };
     });
 
     const hasPairScope = (primaryId: EnvironmentId) =>
@@ -308,18 +314,23 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
           Effect.orElseSucceed(() => false),
         );
 
-    const pairClient = (primaryId: EnvironmentId, environmentId: EnvironmentId) =>
+    const pairClient = (
+      primary: { readonly environmentId: EnvironmentId; readonly clientConnections: boolean },
+      environmentId: EnvironmentId,
+    ) =>
       registry.run(
-        primaryId,
-        requestAuthorizedElsewhere(WS_METHODS.peerLinksPairClient, { environmentId }),
+        primary.environmentId,
+        primary.clientConnections
+          ? requestAuthorizedElsewhere(WS_METHODS.clientConnectionsPair, { environmentId })
+          : requestAuthorizedElsewhere(WS_METHODS.peerLinksPairClient, { environmentId }),
       );
 
     const pairAndRegister = (
-      primaryId: EnvironmentId,
+      primary: { readonly environmentId: EnvironmentId; readonly clientConnections: boolean },
       environmentId: EnvironmentId,
       replace: boolean,
     ) =>
-      pairClient(primaryId, environmentId).pipe(
+      pairClient(primary, environmentId).pipe(
         Effect.flatMap((result) => {
           if (result.type === "unsupported") {
             return Effect.logDebug("A linked environment does not pair clients.", {
@@ -341,7 +352,10 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
         ),
       );
 
-    const adoptOne = (primaryId: EnvironmentId, environmentId: EnvironmentId) =>
+    const adoptOne = (
+      primary: { readonly environmentId: EnvironmentId; readonly clientConnections: boolean },
+      environmentId: EnvironmentId,
+    ) =>
       environmentLocks.withLock(
         environmentId,
         concurrency.withPermits(1)(
@@ -352,7 +366,7 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
               Effect.orElseSucceed(() => [] as ReadonlyArray<EnvironmentId>),
             );
             if (removed.includes(environmentId)) return;
-            yield* pairAndRegister(primaryId, environmentId, false);
+            yield* pairAndRegister(primary, environmentId, false);
           }),
         ),
       );
@@ -400,9 +414,9 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
             return;
           }
           if ((yield* Ref.get(renewed)).has(environmentId)) return;
-          const primaryId = yield* connectedPrimary;
-          if (primaryId === undefined || primaryId === environmentId) return;
-          if (!(yield* hasPairScope(primaryId))) return;
+          const primary = yield* connectedPrimary;
+          if (primary === undefined || primary.environmentId === environmentId) return;
+          if (!(yield* hasPairScope(primary.environmentId))) return;
           if (
             yield* Ref.modify(renewed, (current) => {
               if (current.has(environmentId)) return [true, current] as const;
@@ -413,25 +427,37 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
           ) {
             return;
           }
-          yield* pairAndRegister(primaryId, environmentId, true);
+          yield* pairAndRegister(primary, environmentId, true);
         }),
       );
 
     const refresh = Effect.gen(function* () {
-      const primaryId = yield* connectedPrimary;
-      if (primaryId === undefined) return;
-      const namesResult = yield* registry
-        .run(primaryId, request(WS_METHODS.peerLinksNames, {}))
-        .pipe(Effect.result);
-      if (Result.isFailure(namesResult)) {
+      const primary = yield* connectedPrimary;
+      if (primary === undefined) return;
+      const linkedResult = yield* (
+        primary.clientConnections
+          ? registry
+              .run(
+                primary.environmentId,
+                requestAuthorizedElsewhere(WS_METHODS.clientConnectionsList, {}),
+              )
+              .pipe(
+                Effect.map((result) =>
+                  result.connections.map((connection) => connection.environmentId),
+                ),
+              )
+          : registry
+              .run(primary.environmentId, requestAuthorizedElsewhere(WS_METHODS.peerLinksNames, {}))
+              .pipe(Effect.map((result) => result.links.map((link) => link.environmentId)))
+      ).pipe(Effect.result);
+      if (Result.isFailure(linkedResult)) {
         yield* Effect.logDebug("Could not read linked environments.", {
-          cause: namesResult.failure,
+          cause: linkedResult.failure,
         });
         return;
       }
-      const names = namesResult.success.links;
-      const linkedIds = new Set(names.map((link) => link.environmentId));
-      yield* removeMissingLinks(primaryId, linkedIds);
+      const linkedIds = new Set(linkedResult.success);
+      yield* removeMissingLinks(primary.environmentId, linkedIds);
       const entries = yield* SubscriptionRef.get(registry.entries);
       for (const entry of entries.values()) {
         if (isLinkedProxyEntry(entry)) {
@@ -445,11 +471,13 @@ export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironm
       );
       const candidates = [...linkedIds].filter(
         (environmentId) =>
-          environmentId !== primaryId && !entries.has(environmentId) && !removed.has(environmentId),
+          environmentId !== primary.environmentId &&
+          !entries.has(environmentId) &&
+          !removed.has(environmentId),
       );
       if (candidates.length === 0) return;
-      if (!(yield* hasPairScope(primaryId))) return;
-      yield* Effect.forEach(candidates, (environmentId) => adoptOne(primaryId, environmentId), {
+      if (!(yield* hasPairScope(primary.environmentId))) return;
+      yield* Effect.forEach(candidates, (environmentId) => adoptOne(primary, environmentId), {
         concurrency: "unbounded",
         discard: true,
       });
@@ -527,6 +555,7 @@ export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
     readonly adoptLinkedEnvironments?: { readonly origin: string };
+    readonly shareSavedEnvironments?: true;
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
@@ -580,6 +609,9 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
           Effect.andThen(adoptLinkedEnvironments(linkedOptions)),
           Effect.forkScoped,
         );
+      }
+      if (options.shareSavedEnvironments === true) {
+        yield* shareSavedEnvironments().pipe(Effect.forkScoped);
       }
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );

@@ -98,6 +98,13 @@ const mintOnEnvironment = Effect.fnUntraced(function* (payload: AuthCreatePairin
   return yield* mintPairingCredential(prepared.value, payload);
 });
 
+export const mintClientConnectionPairingCode = Effect.fn(
+  "clientRuntime.state.mintClientConnectionPairingCode",
+)(function* (prepared: PreparedConnection, label: string) {
+  const minted = yield* mintPairingCredential(prepared, { label });
+  return minted.credential;
+});
+
 /**
  * Mints a code on the environment it runs in. Each run mints its own: a code
  * is one-use, so two overlapping answers must never share one.

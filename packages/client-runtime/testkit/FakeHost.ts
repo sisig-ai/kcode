@@ -1,6 +1,10 @@
 import {
   AuthStandardClientScopes,
   ClientActivityReportInput,
+  ClientConnectionPairInput,
+  ClientConnectionShareInput,
+  ClientConnectionSummary,
+  ClientConnectionUnshareInput,
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
@@ -77,6 +81,12 @@ const decodeActivityReport = Schema.decodeUnknownSync(
 );
 const decodePeerPairingInput = Schema.decodeUnknownSync(PeerLinkClientPairingInput);
 const encodePeerPairingResult = Schema.encodeSync(PeerLinkClientPairingResult);
+const decodeClientConnectionShare = Schema.decodeUnknownSync(ClientConnectionShareInput);
+const decodeClientConnectionUnshare = Schema.decodeUnknownSync(ClientConnectionUnshareInput);
+const decodeClientConnectionPair = Schema.decodeUnknownSync(ClientConnectionPairInput);
+const encodeClientConnectionsList = Schema.encodeSync(
+  Schema.Struct({ connections: Schema.Array(ClientConnectionSummary) }),
+);
 const isRpcRequest = Schema.is(RpcRequest);
 const isRpcAck = Schema.is(RpcAck);
 const isRpcInterrupt = Schema.is(RpcInterrupt);
@@ -310,6 +320,7 @@ export interface FakeHostOptions {
   /** Links this environment offers its browser clients. */
   readonly peerLinks?: ReadonlyArray<PeerLinkName>;
   readonly pairClient?: FakePairClientHandler;
+  readonly clientConnections?: ReadonlyArray<ClientConnectionSummary>;
   /** Finds the host an environment forwards proxy requests to. */
   readonly resolveProxyHost?: (environmentId: EnvironmentId) => FakeHost | undefined;
   /** Accepted bearer / pairing tokens. When undefined, any non-empty bearer token is accepted. */
@@ -340,9 +351,19 @@ export interface FakeHost {
   readonly activityReports: Array<ClientActivityReportInput>;
   readonly revokedPairingLinks: Array<string>;
   readonly pairClientCalls: Array<EnvironmentId>;
+  readonly clientConnections: ReadonlyArray<ClientConnectionSummary>;
+  readonly clientConnectionListCalls: number;
+  readonly clientConnectionShareCalls: Array<ClientConnectionShareInput>;
+  readonly clientConnectionUnshareCalls: Array<EnvironmentId>;
+  readonly clientConnectionPairCalls: Array<EnvironmentId>;
   readonly setPeerLinks: (links: ReadonlyArray<PeerLinkName>) => void;
   readonly setPairClient: (handler: FakePairClientHandler | null) => void;
+  readonly setClientConnections: (connections: ReadonlyArray<ClientConnectionSummary>) => void;
   readonly awaitPairClientCalls: (count?: number) => Effect.Effect<void>;
+  readonly awaitClientConnectionListCalls: (count?: number) => Effect.Effect<void>;
+  readonly awaitClientConnectionShareCalls: (count?: number) => Effect.Effect<void>;
+  readonly awaitClientConnectionUnshareCalls: (count?: number) => Effect.Effect<void>;
+  readonly awaitClientConnectionPairCalls: (count?: number) => Effect.Effect<void>;
   descriptor: ExecutionEnvironmentDescriptor;
   serverConfig: ServerConfigType;
   readonly endpointBehavior: (origin?: string) => HostEndpointBehavior;
@@ -598,6 +619,24 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   let pairClientHandler: FakePairClientHandler | null = options.pairClient ?? null;
   const pairClientCalls: Array<EnvironmentId> = [];
   const pairClientChanges = yield* Queue.unbounded<void>();
+  let clientConnections: Array<ClientConnectionSummary> = [...(options.clientConnections ?? [])];
+  const clientConnectionGrants = new Map<
+    EnvironmentId,
+    {
+      readonly label: string;
+      readonly urls: ReadonlyArray<string>;
+      readonly credential: string;
+    }
+  >();
+  let clientConnectionPairCounter = 0;
+  let clientConnectionListCalls = 0;
+  const clientConnectionShareCalls: Array<ClientConnectionShareInput> = [];
+  const clientConnectionUnshareCalls: Array<EnvironmentId> = [];
+  const clientConnectionPairCalls: Array<EnvironmentId> = [];
+  const clientConnectionListChanges = yield* Queue.unbounded<void>();
+  const clientConnectionShareChanges = yield* Queue.unbounded<void>();
+  const clientConnectionUnshareChanges = yield* Queue.unbounded<void>();
+  const clientConnectionPairChanges = yield* Queue.unbounded<void>();
 
   const proxyRouteFor = (pathname: string) => {
     const prefix = `${PEER_LINK_PROXY_ROUTE_PREFIX}/`;
@@ -1093,6 +1132,102 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       );
       return;
     }
+
+    if (frame.tag === WS_METHODS.clientConnectionsList) {
+      clientConnectionListCalls += 1;
+      Queue.offerUnsafe(clientConnectionListChanges, undefined);
+      socket.sendExitSuccess(
+        frame.id,
+        encodeClientConnectionsList({ connections: clientConnections }),
+      );
+      return;
+    }
+
+    if (frame.tag === WS_METHODS.clientConnectionsShare) {
+      const input = decodeClientConnectionShare(frame.payload);
+      const now = Effect.runSyncWith(services)(Clock.currentTimeMillis);
+      clientConnectionGrants.set(input.environmentId, {
+        label: input.label,
+        urls: input.urls,
+        credential: input.credential,
+      });
+      clientConnections = [
+        ...clientConnections.filter(
+          (connection) => connection.environmentId !== input.environmentId,
+        ),
+        {
+          environmentId: input.environmentId,
+          label: input.label,
+          source: "shared" as const,
+          expiresAt: DateTime.makeUnsafe(now + 30 * 24 * 60 * 60 * 1000),
+        },
+      ];
+      clientConnectionShareCalls.push(input);
+      Queue.offerUnsafe(clientConnectionShareChanges, undefined);
+      socket.sendExitSuccess(frame.id, {});
+      return;
+    }
+
+    if (frame.tag === WS_METHODS.clientConnectionsUnshare) {
+      const input = decodeClientConnectionUnshare(frame.payload);
+      clientConnectionUnshareCalls.push(input.environmentId);
+      Queue.offerUnsafe(clientConnectionUnshareChanges, undefined);
+      const index = clientConnections.findIndex(
+        (connection) =>
+          connection.environmentId === input.environmentId && connection.source === "shared",
+      );
+      const removed = index !== -1;
+      if (removed) {
+        clientConnections = clientConnections.filter((_, candidate) => candidate !== index);
+        clientConnectionGrants.delete(input.environmentId);
+      }
+      socket.sendExitSuccess(frame.id, { removed });
+      return;
+    }
+
+    if (frame.tag === WS_METHODS.clientConnectionsPair) {
+      const input = decodeClientConnectionPair(frame.payload);
+      clientConnectionPairCalls.push(input.environmentId);
+      Queue.offerUnsafe(clientConnectionPairChanges, undefined);
+      Effect.runForkWith(services)(
+        Effect.gen(function* () {
+          const connection = clientConnections.find(
+            (candidate) => candidate.environmentId === input.environmentId,
+          );
+          if (connection === undefined) {
+            socket.sendExitFail(frame.id, {
+              _tag: "PeerLinkError",
+              reason: "unknown_link",
+              message: `This environment does not share ${input.environmentId}.`,
+            });
+            return;
+          }
+          const grant = clientConnectionGrants.get(input.environmentId);
+          const now = yield* Clock.currentTimeMillis;
+          socket.sendExitSuccess(
+            frame.id,
+            encodePeerPairingResult({
+              type: "credential",
+              environmentId: input.environmentId,
+              label: connection.label,
+              urls: grant?.urls ?? [],
+              credential:
+                grant?.credential ??
+                `client-connection-credential-${++clientConnectionPairCounter}`,
+              expiresAt: DateTime.makeUnsafe(now + 180_000),
+            }),
+          );
+        }).pipe(
+          Effect.catchDefect((defect) =>
+            Effect.sync(() => {
+              socket.sendExitDie(frame.id, defect);
+            }),
+          ),
+          Effect.forkIn(scope),
+        ),
+      );
+      return;
+    }
   };
 
   const openSocket = (url: string, headers?: Readonly<Record<string, string>>): FakeWebSocket => {
@@ -1156,15 +1291,55 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     activityReports,
     revokedPairingLinks,
     pairClientCalls,
+    get clientConnections() {
+      return clientConnections;
+    },
+    get clientConnectionListCalls() {
+      return clientConnectionListCalls;
+    },
+    clientConnectionShareCalls,
+    clientConnectionUnshareCalls,
+    clientConnectionPairCalls,
     setPeerLinks: (links) => {
       peerLinkNames = links;
     },
     setPairClient: (handler) => {
       pairClientHandler = handler;
     },
+    setClientConnections: (connections) => {
+      clientConnections = [...connections];
+    },
     awaitPairClientCalls: Effect.fn("FakeHost.awaitPairClientCalls")(function* (count = 1) {
       while (pairClientCalls.length < count) {
         yield* Queue.take(pairClientChanges);
+      }
+    }),
+    awaitClientConnectionListCalls: Effect.fn("FakeHost.awaitClientConnectionListCalls")(function* (
+      count = 1,
+    ) {
+      while (clientConnectionListCalls < count) {
+        yield* Queue.take(clientConnectionListChanges);
+      }
+    }),
+    awaitClientConnectionShareCalls: Effect.fn("FakeHost.awaitClientConnectionShareCalls")(
+      function* (count = 1) {
+        while (clientConnectionShareCalls.length < count) {
+          yield* Queue.take(clientConnectionShareChanges);
+        }
+      },
+    ),
+    awaitClientConnectionUnshareCalls: Effect.fn("FakeHost.awaitClientConnectionUnshareCalls")(
+      function* (count = 1) {
+        while (clientConnectionUnshareCalls.length < count) {
+          yield* Queue.take(clientConnectionUnshareChanges);
+        }
+      },
+    ),
+    awaitClientConnectionPairCalls: Effect.fn("FakeHost.awaitClientConnectionPairCalls")(function* (
+      count = 1,
+    ) {
+      while (clientConnectionPairCalls.length < count) {
+        yield* Queue.take(clientConnectionPairChanges);
       }
     }),
     get descriptor() {

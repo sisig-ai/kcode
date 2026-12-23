@@ -3,8 +3,10 @@ import {
   WS_METHODS,
   OrchestrationV2ShellStreamItem,
   SuitesSnapshot,
+  type EnvironmentId,
 } from "@kcode/contracts";
 import { describe, expect, it } from "@effect/vitest";
+import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
@@ -17,6 +19,7 @@ const { Auth, Connection, Shell } = Story;
 
 const encodeShellStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
 const encodeSuitesSnapshot = Schema.encodeSync(Schema.toCodecJson(SuitesSnapshot));
+const decodeJson = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Unknown));
 
 const linkedHosts = () => {
   const primary = Story.Host.define("env-linked-primary", {
@@ -326,6 +329,377 @@ describe("Spec: Linked Environment Adoption", () => {
       expectPairClientCalls(primary, []),
     );
   });
+});
+
+describe("Spec: Shared Desktop Connections", () => {
+  const sharingHosts = () => {
+    const primary = Story.Host.define("env-share-primary", {
+      label: "Sharing Desktop",
+      httpBaseUrl: "http://127.0.0.1:3783",
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        peerLinks: true,
+        clientConnections: true,
+      },
+    });
+    const target = Story.Host.define("env-share-target", {
+      label: "Saved Workstation",
+      httpBaseUrl: "http://127.0.0.1:3784",
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        peerLinks: true,
+        clientConnections: true,
+      },
+    });
+    return { primary, target };
+  };
+
+  const browserConnectionFor = (primary: HostRef) => ({
+    adoptLinkedEnvironments: { origin: primary.options.httpBaseUrl },
+  });
+
+  const clearSavedEnvironment = (environmentId: EnvironmentId): StoryStep =>
+    Story.do(`clear saved environment ${environmentId} from desktop storage`, (state) =>
+      Effect.sync(() => {
+        state.storage.targetsByEnv.delete(environmentId);
+        state.storage.disabledEnvs.delete(environmentId);
+        state.storage.removedEnvs.delete(environmentId);
+        state.storage.lastConnectedRoutes.delete(environmentId);
+        state.storage.serverConfigCache.delete(environmentId);
+        for (const key of state.storage.profiles.keys()) {
+          if (key.includes(environmentId)) state.storage.profiles.delete(key);
+        }
+        for (const key of state.storage.credentials.keys()) {
+          if (key.includes(environmentId)) state.storage.credentials.delete(key);
+        }
+      }),
+    );
+
+  it.effect(
+    "shares a saved environment from the desktop and a browser of the same primary adopts it through the proxy",
+    () => {
+      const { primary, target } = sharingHosts();
+      return Story.make({
+        name: "share-saved-environment-and-browser-adopts",
+        connection: { shareSavedEnvironments: true },
+        hosts: [primary, target],
+      })(
+        Story.Client.registerBearer(target),
+        Story.Client.setPlatformPrimary(primary),
+        Story.Client.awaitConnected(target, { minGeneration: 1 }),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.do("await sharing the saved environment", (state) =>
+          state.host(primary).awaitClientConnectionShareCalls(1),
+        ),
+        Story.do("verify the share request", (state) =>
+          Effect.sync(() => {
+            const host = state.host(primary);
+            expect(host.clientConnectionShareCalls).toHaveLength(1);
+            const call = host.clientConnectionShareCalls[0]!;
+            expect(call.environmentId).toBe(target.environmentId);
+            expect(call.label).toBe(target.options.label);
+            expect(call.urls).toEqual([target.options.httpBaseUrl]);
+            expect(call.credential).toMatch(/^pairing-cred-/);
+            expect(host.clientConnections).toEqual([
+              expect.objectContaining({
+                environmentId: target.environmentId,
+                label: target.options.label,
+                source: "shared",
+              }),
+            ]);
+            const minted = state
+              .host(target)
+              .httpRequests.filter((request) => request.pathname === "/api/auth/pairing-token");
+            expect(minted).toHaveLength(1);
+            expect(decodeJson(minted[0]!.body ?? "{}")).toEqual({
+              label: target.options.label,
+            });
+          }),
+        ),
+        clearSavedEnvironment(target.environmentId),
+        Story.do("restart as a browser client", (state) =>
+          state.restart(browserConnectionFor(primary)),
+        ),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.do("await browser pairing with the shared environment", (state) =>
+          state.host(primary).awaitClientConnectionPairCalls(1),
+        ),
+        Story.Client.awaitConnected(target, { minGeneration: 1 }),
+        Connection.expectEntry(target, {
+          profileHttpBaseUrl: `http://127.0.0.1:3783/api/links/proxy/${target.environmentId}/`,
+        }),
+        Story.do("verify the browser used client connections", (state) =>
+          Effect.sync(() => {
+            const host = state.host(primary);
+            expect(host.clientConnectionPairCalls).toEqual([target.environmentId]);
+            expect(host.pairClientCalls).toEqual([]);
+          }),
+        ),
+        Story.Host.configure(primary, "remove the shared connection", (host) => {
+          host.setClientConnections([]);
+        }),
+        Story.Network.wakeup("application-active"),
+        Connection.awaitAbsent(target),
+      );
+    },
+  );
+
+  it.effect("does not share an environment that already has a full-access link", () => {
+    const { primary, target } = sharingHosts();
+    return Story.make({
+      name: "share-skips-full-access-link",
+      connection: { shareSavedEnvironments: true },
+      hosts: [primary, target],
+    })(
+      Story.Client.registerBearer(target),
+      Story.Client.awaitConnected(target, { minGeneration: 1 }),
+      Story.Host.configure(primary, "add a full-access link", (host) => {
+        host.setClientConnections([
+          {
+            environmentId: target.environmentId,
+            label: target.options.label ?? target.environmentId,
+            source: "link",
+            expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+          },
+        ]);
+      }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.do("await reading client connections", (state) =>
+        state.host(primary).awaitClientConnectionListCalls(1),
+      ),
+      Story.settle(20),
+      Story.do("verify no share was requested", (state) =>
+        Effect.sync(() => {
+          expect(state.host(primary).clientConnectionShareCalls).toEqual([]);
+          expect(
+            state
+              .host(target)
+              .httpRequests.filter((request) => request.pathname === "/api/auth/pairing-token"),
+          ).toHaveLength(0);
+        }),
+      ),
+    );
+  });
+
+  it.effect("does not repeat an existing unexpired share after a reconnect", () => {
+    const { primary, target } = sharingHosts();
+    let listCallsBeforeReconnect = 0;
+    return Story.make({
+      name: "share-not-repeated-after-reconnect",
+      connection: { shareSavedEnvironments: true },
+      hosts: [primary, target],
+    })(
+      Story.Client.registerBearer(target),
+      Story.Client.awaitConnected(target, { minGeneration: 1 }),
+      Story.Host.configure(primary, "add an existing unexpired share", (host) => {
+        host.setClientConnections([
+          {
+            environmentId: target.environmentId,
+            label: target.options.label ?? target.environmentId,
+            source: "shared",
+            expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
+          },
+        ]);
+      }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.do("await reading client connections", (state) =>
+        state.host(primary).awaitClientConnectionListCalls(1),
+      ),
+      Story.settle(20),
+      Story.do("remember list calls", (state) =>
+        Effect.sync(() => {
+          listCallsBeforeReconnect = state.host(primary).clientConnectionListCalls;
+          expect(state.host(primary).clientConnectionShareCalls).toEqual([]);
+        }),
+      ),
+      Story.Client.reconnect(primary, { minGeneration: 2 }),
+      Story.do("await reading client connections after reconnect", (state) =>
+        state.host(primary).awaitClientConnectionListCalls(listCallsBeforeReconnect + 1),
+      ),
+      Story.settle(20),
+      Story.do("verify the share was not repeated", (state) =>
+        Effect.sync(() => {
+          expect(state.host(primary).clientConnectionShareCalls).toEqual([]);
+          expect(
+            state
+              .host(target)
+              .httpRequests.filter((request) => request.pathname === "/api/auth/pairing-token"),
+          ).toHaveLength(0);
+        }),
+      ),
+    );
+  });
+
+  it.effect("unshares removed and switched-off environments", () => {
+    const primary = sharingHosts().primary;
+    const removed = Story.Host.define("env-share-removed", {
+      label: "Removed Workstation",
+      httpBaseUrl: "http://127.0.0.1:3785",
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        peerLinks: true,
+        clientConnections: true,
+      },
+    });
+    const disabled = Story.Host.define("env-share-disabled", {
+      label: "Switched Off Workstation",
+      httpBaseUrl: "http://127.0.0.1:3786",
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        peerLinks: true,
+        clientConnections: true,
+      },
+    });
+    return Story.make({
+      name: "share-unshares-removed-and-switched-off-environments",
+      connection: { shareSavedEnvironments: true },
+      hosts: [primary, removed, disabled],
+    })(
+      Story.Client.registerBearer(removed),
+      Story.Client.registerBearer(disabled),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(removed, { minGeneration: 1 }),
+      Story.Client.awaitConnected(disabled, { minGeneration: 1 }),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.do("await sharing both environments", (state) =>
+        state.host(primary).awaitClientConnectionShareCalls(2),
+      ),
+      Story.do("verify both environments are shared", (state) =>
+        Effect.sync(() => {
+          expect(
+            state.host(primary).clientConnections.map(({ environmentId, source }) => ({
+              environmentId,
+              source,
+            })),
+          ).toEqual(
+            expect.arrayContaining([
+              { environmentId: removed.environmentId, source: "shared" },
+              { environmentId: disabled.environmentId, source: "shared" },
+            ]),
+          );
+        }),
+      ),
+      Story.Client.remove(removed),
+      Story.Client.setEnabled(disabled, false),
+      Story.do("await unsharing both environments", (state) =>
+        state.host(primary).awaitClientConnectionUnshareCalls(2),
+      ),
+      Story.do("verify both environments are unshared", (state) =>
+        Effect.sync(() => {
+          expect([...state.host(primary).clientConnectionUnshareCalls].sort()).toEqual(
+            [removed.environmentId, disabled.environmentId].sort(),
+          );
+          expect(state.host(primary).clientConnections).toEqual([]);
+        }),
+      ),
+    );
+  });
+
+  it.effect("does not share a relay-only environment", () => {
+    const primary = Story.Host.define("env-share-relay-primary", {
+      label: "Sharing Desktop",
+      httpBaseUrl: "http://127.0.0.1:3787",
+      capabilities: {
+        repositoryIdentity: true,
+        connectionProbe: true,
+        peerLinks: true,
+        clientConnections: true,
+      },
+    });
+    const relayed = Story.Host.define("env-share-relay-target", {
+      label: "Relay Workstation",
+      httpBaseUrl: "https://share-relay.example.test",
+      dpopEnabled: true,
+      capabilities: { repositoryIdentity: true, connectionProbe: true },
+    });
+    return Story.make({
+      name: "share-skips-relay-only-environment",
+      connection: { shareSavedEnvironments: true },
+      initialCloudAccount: { accountId: "account-1" },
+      hosts: [primary, relayed],
+    })(
+      Story.Relay.linkHost(relayed),
+      Story.Client.registerRelay(relayed),
+      Story.Client.awaitConnected(relayed, { minGeneration: 1 }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.do("await reading client connections", (state) =>
+        state.host(primary).awaitClientConnectionListCalls(1),
+      ),
+      Story.settle(20),
+      Story.do("verify the relay environment was not shared", (state) =>
+        Effect.sync(() => {
+          expect(state.host(primary).clientConnectionShareCalls).toEqual([]);
+          expect(state.host(primary).clientConnections).toEqual([]);
+          expect(
+            state
+              .host(relayed)
+              .httpRequests.filter((request) => request.pathname === "/api/auth/pairing-token"),
+          ).toHaveLength(0);
+        }),
+      ),
+    );
+  });
+
+  it.effect(
+    "makes no client connection calls without the capability and the browser still uses peerLinks",
+    () => {
+      const primary = Story.Host.define("env-share-old-primary", {
+        label: "Old Desktop",
+        httpBaseUrl: "http://127.0.0.1:3788",
+        capabilities: { repositoryIdentity: true, connectionProbe: true, peerLinks: true },
+      });
+      const target = Story.Host.define("env-share-old-target", {
+        label: "Old Target",
+        httpBaseUrl: "http://127.0.0.1:3789",
+        capabilities: { repositoryIdentity: true, connectionProbe: true, peerLinks: true },
+      });
+      return Story.make({
+        name: "share-without-capability-and-browser-uses-peerlinks",
+        connection: { shareSavedEnvironments: true },
+        hosts: [primary, target],
+      })(
+        Story.Client.registerBearer(target),
+        Story.Client.setPlatformPrimary(primary),
+        Story.Client.awaitConnected(target, { minGeneration: 1 }),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.settle(20),
+        Story.do("verify no client connection calls were made", (state) =>
+          Effect.sync(() => {
+            const host = state.host(primary);
+            expect(host.clientConnectionListCalls).toBe(0);
+            expect(host.clientConnectionShareCalls).toEqual([]);
+            expect(host.clientConnectionUnshareCalls).toEqual([]);
+            expect(host.clientConnectionPairCalls).toEqual([]);
+          }),
+        ),
+        setPeerLinks(primary, [target]),
+        clearSavedEnvironment(target.environmentId),
+        Story.do("restart as a browser client", (state) =>
+          state.restart(browserConnectionFor(primary)),
+        ),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.Client.awaitConnected(target, { minGeneration: 1 }),
+        Story.do("verify the browser paired through peerLinks", (state) =>
+          Effect.sync(() => {
+            const host = state.host(primary);
+            expect(host.pairClientCalls).toEqual([target.environmentId]);
+            expect(host.clientConnectionListCalls).toBe(0);
+            expect(host.clientConnectionPairCalls).toEqual([]);
+          }),
+        ),
+        Connection.expectEntry(target, {
+          profileHttpBaseUrl: `http://127.0.0.1:3788/api/links/proxy/${target.environmentId}/`,
+        }),
+      );
+    },
+  );
 });
 
 describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {

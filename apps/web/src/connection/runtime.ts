@@ -55,6 +55,7 @@ const linkedEnvironmentAdoption =
   !isElectron && !isHostedStaticApp() && typeof window !== "undefined"
     ? { adoptLinkedEnvironments: { origin: window.location.origin } }
     : {};
+const desktopEnvironmentSharing = isElectron ? { shareSavedEnvironments: true as const } : {};
 
 type ConnectionLayerSource =
   | typeof layerClientState
@@ -72,6 +73,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
       pingInterval: "10 seconds",
       ...linkedEnvironmentAdoption,
+      ...desktopEnvironmentSharing,
     }),
   ),
   Layer.provideMerge(
