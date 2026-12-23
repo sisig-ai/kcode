@@ -2674,7 +2674,8 @@ code {
   white-space: normal;
 }
 
-.chat-markdown.knowledge-prose :is(th, td):is([align="right"], [align="center"]) {
+.chat-markdown.knowledge-prose
+  :is(th, td):is([style*="text-align: right"], [style*="text-align: center"]) {
   white-space: nowrap;
 }
 

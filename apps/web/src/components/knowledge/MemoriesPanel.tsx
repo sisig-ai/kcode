@@ -341,7 +341,7 @@ export function MemoriesPanel({ source }: { readonly source: KnowledgeMemoriesSo
   ) {
     const filtering = filter.trim().length > 0;
     return (
-      <div className="flex min-h-0 flex-1 flex-col">
+      <div className="@container/memories flex min-h-0 flex-1 flex-col">
         <SuitePanelHeader title={<T>Memories</T>} />
         <div className="mx-auto flex w-full max-w-3xl flex-col">
           {source.helperText}
@@ -368,7 +368,7 @@ export function MemoriesPanel({ source }: { readonly source: KnowledgeMemoriesSo
   }
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
+    <div className="@container/memories flex min-h-0 flex-1 flex-col">
       <SuitePanelHeader title={<T>Memories</T>} />
       <div className="mx-auto flex w-full max-w-3xl flex-col">
         {source.helperText}
@@ -378,7 +378,8 @@ export function MemoriesPanel({ source }: { readonly source: KnowledgeMemoriesSo
           placeholder={source.filterPlaceholder}
         />
       </div>
-      <div className="scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto">
+      {/* oxlint-disable-next-line kcode/require-centered-scroll-gutter -- the gutter is only needed when the panel is wide enough to center the column beside the pane */}
+      <div className="@min-[48rem]/memories:scrollbar-gutter-both flex min-h-0 flex-1 flex-col overflow-y-auto">
         <div className="mx-auto flex w-full max-w-3xl flex-1 flex-col">
           <ul className="flex flex-col divide-y divide-border/50">
             {memories.state.entries.map((entry) => (
