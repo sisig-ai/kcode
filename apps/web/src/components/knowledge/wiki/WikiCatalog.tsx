@@ -154,7 +154,7 @@ export function WikiCatalog({
 
   return (
     <div className="flex flex-col @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto">
-      <div className="flex flex-col gap-1 px-2 py-2 @max-[767px]/wiki:pe-14">
+      <div className="flex flex-col gap-1 px-2 py-2">
         <Input
           size="sm"
           value={query}

@@ -236,6 +236,7 @@ export function WikiView({
     (source.lastRunState === undefined ? plannedRun !== null : source.lastRunState === "planned") &&
     bannerRunId !== null;
   const showContext = effectiveSlug !== null && runId === null && page.state.status === "ready";
+  const namesPageOrRun = slug !== null || runId !== null;
 
   const content = (
     <>
@@ -449,7 +450,12 @@ export function WikiView({
                 : "@min-[768px]/wiki:grid-rows-[minmax(0,1fr)]",
             )}
           >
-            <aside className="border-b border-border/60 @min-[768px]/wiki:flex @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-col @min-[768px]/wiki:overflow-hidden @min-[768px]/wiki:border-b-0 @min-[768px]/wiki:border-r">
+            <aside
+              className={cn(
+                "border-b border-border/60 @min-[768px]/wiki:flex @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-col @min-[768px]/wiki:overflow-hidden @min-[768px]/wiki:border-b-0 @min-[768px]/wiki:border-r",
+                namesPageOrRun && "@max-[768px]/wiki:hidden",
+              )}
+            >
               <WikiCatalog
                 key={source.scopeKey}
                 source={source}
@@ -461,7 +467,12 @@ export function WikiView({
                 onOpenRun={openRun}
               />
             </aside>
-            <div className="flex min-w-0 flex-col @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:overflow-hidden">
+            <div
+              className={cn(
+                "flex min-w-0 flex-col @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:overflow-hidden",
+                !namesPageOrRun && "@max-[768px]/wiki:hidden",
+              )}
+            >
               {runId !== null ? (
                 <WikiRunPanel
                   source={source}
@@ -485,7 +496,10 @@ export function WikiView({
             </div>
             {showContext ? (
               <aside
-                className="relative border-t border-border/60 @min-[768px]/wiki:col-span-2 @min-[768px]/wiki:min-h-0 @min-[1024px]/wiki:col-span-1 @min-[1024px]/wiki:w-(--resizable-width) @min-[1024px]/wiki:min-w-0 @min-[1024px]/wiki:flex @min-[1024px]/wiki:flex-col @min-[1024px]/wiki:border-t-0 @min-[1024px]/wiki:border-l"
+                className={cn(
+                  "relative border-t border-border/60 @min-[768px]/wiki:col-span-2 @min-[768px]/wiki:min-h-0 @min-[1024px]/wiki:col-span-1 @min-[1024px]/wiki:w-(--resizable-width) @min-[1024px]/wiki:min-w-0 @min-[1024px]/wiki:flex @min-[1024px]/wiki:flex-col @min-[1024px]/wiki:border-t-0 @min-[1024px]/wiki:border-l",
+                  !namesPageOrRun && "@max-[768px]/wiki:hidden",
+                )}
                 style={{ [RESIZABLE_WIDTH_PROPERTY]: `${contextWidth}px` } as CSSProperties}
               >
                 <RightPanelResizeHandle

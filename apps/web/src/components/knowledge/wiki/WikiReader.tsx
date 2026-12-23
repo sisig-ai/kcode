@@ -1,5 +1,6 @@
 import type { WikiIndex } from "@kcode/contracts";
 import { T, useGT, useMessages } from "gt-react";
+import { ArrowLeftIcon } from "lucide-react";
 
 import { formatRelativeTimeLabel } from "~/timestampFormat";
 import ChatMarkdown from "../../ChatMarkdown";
@@ -54,15 +55,21 @@ export function WikiReader({
 
   if (pageState.status === "loading") {
     return (
-      <p className="px-4 py-4 text-muted-foreground text-xs">
-        <T>Loading</T>
-      </p>
+      <>
+        <div className="px-4 pt-4 @min-[768px]/wiki:hidden">
+          <WikiBackButton onOpenIndex={onOpenIndex} />
+        </div>
+        <p className="px-4 py-4 text-muted-foreground text-xs">
+          <T>Loading</T>
+        </p>
+      </>
     );
   }
 
   if (pageState.status === "error") {
     return (
       <div className="flex flex-col items-start gap-2 px-4 py-4">
+        <WikiBackButton onOpenIndex={onOpenIndex} />
         <p className="text-foreground text-sm">
           <T>This page is not available.</T>
         </p>
@@ -79,7 +86,12 @@ export function WikiReader({
   const markdown = wikiMarkdownToReaderMarkdown(page.body, knownSlugs, basePath);
   return (
     <article className="mx-auto flex w-full max-w-3xl flex-col gap-3 px-4 py-4 @min-[768px]/wiki:min-h-0 @min-[768px]/wiki:flex-1 @min-[768px]/wiki:overflow-y-auto">
-      <WikiHeading title={page.title} />
+      <div className="flex items-center gap-1">
+        <WikiBackButton onOpenIndex={onOpenIndex} />
+        <div className="min-w-0 flex-1">
+          <WikiHeading title={page.title} />
+        </div>
+      </div>
       <Knowledge.Meta className="flex-wrap">
         <span className="capitalize">{page.category}</span>
         <span>{gt`rev ${{ revision: page.revision }}`}</span>
@@ -104,6 +116,21 @@ export function WikiReader({
         onWikiLink={onWikiLink}
       />
     </article>
+  );
+}
+
+function WikiBackButton({ onOpenIndex }: { readonly onOpenIndex: () => void }) {
+  const gt = useGT();
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      aria-label={gt`Back to the wiki`}
+      className="@min-[768px]/wiki:hidden"
+      onClick={onOpenIndex}
+    >
+      <ArrowLeftIcon />
+    </Button>
   );
 }
 

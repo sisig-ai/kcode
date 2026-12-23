@@ -352,7 +352,7 @@ function SuiteDetailsTab({
     <SharedTooltipTrigger render={<Toggle value={value} />} label={label} side="bottom">
       <Icon />
       <span className="flex items-center gap-1 whitespace-nowrap">
-        <span className={active ? undefined : "@max-[560px]/suite-details-tabs:sr-only"}>
+        <span className={active ? undefined : "@max-[704px]/suite-details-tabs:sr-only"}>
           {label}
         </span>
         {count === 0 ? null : attention ? (

@@ -83,7 +83,7 @@ export function RightPanelResizeHandle({
       {grip ? (
         <span
           aria-hidden
-          className="pointer-events-none absolute top-1/2 left-0 h-8 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-border transition-colors duration-150 group-hover:bg-muted-foreground group-focus-visible:bg-primary group-active:bg-primary"
+          className="pointer-events-none absolute top-1/2 left-0 h-8 w-1 -translate-x-1/2 -translate-y-1/2 rounded-full bg-muted-foreground/50 transition-colors duration-150 group-hover:bg-muted-foreground group-focus-visible:bg-primary group-active:bg-primary"
         />
       ) : (
         <span
