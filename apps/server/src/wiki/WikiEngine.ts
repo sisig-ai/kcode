@@ -123,6 +123,7 @@ interface CurrentSourceInfo {
   readonly sourceRef: string;
   readonly version: string;
   readonly origin: string;
+  readonly text: string;
   readonly hashes: ReadonlySet<string>;
   readonly legacyHash: string | null;
 }
@@ -782,6 +783,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         sourceRef: memory.key,
         version: meta.sourceVersion,
         origin: meta.sourceOrigin,
+        text: baseUnit.text,
         hashes,
         legacyHash: baseUnit.hash,
       });
@@ -815,6 +817,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           sourceRef: artifact.name,
           version: meta.sourceVersion,
           origin: meta.sourceOrigin,
+          text: artifact.content,
           hashes: parsed.hashes,
           legacyHash: null,
         });
@@ -827,6 +830,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         sourceRef: artifact.name,
         version: meta.sourceVersion,
         origin: meta.sourceOrigin,
+        text: artifact.content,
         hashes,
         legacyHash: null,
       });
@@ -880,6 +884,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             sourceRef: source.sourceRef,
             version: meta.sourceVersion,
             origin: meta.sourceOrigin,
+            text: source.text,
             hashes: parsed.hashes,
             legacyHash: null,
           });
@@ -892,6 +897,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           sourceRef: source.sourceRef,
           version: meta.sourceVersion,
           origin: meta.sourceOrigin,
+          text: source.text,
           hashes,
           legacyHash: null,
         });
@@ -925,6 +931,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           sourceRef: source.sourceRef,
           version: meta.sourceVersion,
           origin: meta.sourceOrigin,
+          text: baseUnit.text,
           hashes,
           legacyHash: baseUnit.hash,
         });
@@ -1261,7 +1268,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       settings.dailyRollover.time,
       settings.dailyRollover.timeZone,
     );
-    let preloaded: LoadedSourceUnits | null = null;
     let preflightEpoch: number | null = null;
     if (trigger === "daily") {
       const existingDaily = yield* WikiStore.readDailyRun(scopeOf(scopeId), localDate).pipe(
@@ -1269,7 +1275,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       );
       if (existingDaily !== null) return { runId: existingDaily.runId, started: false };
       const loaded = yield* loadSourceUnits(scopeId, info);
-      preloaded = loaded;
       const hasChangedSource = loaded.allUnitEntries.some((entry) => entry.changed);
       if (!hasChangedSource) {
         const pendingClaims = yield* WikiStore.listPendingClaims(scopeOf(scopeId)).pipe(
@@ -1389,7 +1394,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       epoch,
       modelSelection,
       info,
-      ...(preloaded === null ? {} : { preloaded }),
     }).pipe(
       Effect.catchIf(
         (error): error is WikiRunAbort => isWikiRunAbort(error),
@@ -1507,7 +1511,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     readonly epoch: number;
     readonly modelSelection: ModelSelection;
     readonly info: WikiScopeInfo;
-    readonly preloaded?: LoadedSourceUnits;
   }) {
     const scopeId = input.scopeId;
     const run = yield* WikiStore.readRun(scopeOf(scopeId), input.runId).pipe(
@@ -1519,7 +1522,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const wiki = settings.wiki;
     const cwd = yield* adapter.resolveCwd(scopeId, input.info);
     const nowAtStart = yield* nowIso;
-    const loaded = input.preloaded ?? (yield* loadSourceUnits(scopeId, input.info));
+    const loaded = yield* loadSourceUnits(scopeId, input.info);
     const promptOwnerEntries = loaded.ownerEntries.map((entry) => ({
       key: entry.key,
       text: entry.text,
@@ -2220,6 +2223,11 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         run.epoch,
         Effect.gen(function* () {
           const now = yield* nowIso;
+          const info = yield* adapter.readScope(scopeId);
+          if (info === null) {
+            return yield* new SuiteWikiError({ reason: `That ${adapter.noun} no longer exists.` });
+          }
+          const loaded = yield* loadSourceUnits(scopeId, info);
           for (const plan of plans) {
             if (!selected(plan)) continue;
             if (options.auto) {
@@ -2286,12 +2294,12 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
                   problem = "A cited claim is no longer waiting.";
                   break;
                 }
-                const source = yield* currentSourceOf(scopeId, claim.sourceKind, claim.sourceRef);
-                const verdict =
-                  source === null
-                    ? { ok: false as const, reason: "not_found" as const }
-                    : verifyQuote(claim.quote, source.text);
-                if (!verdict.ok) {
+                const current = loaded.currentSources.get(`${claim.sourceKind}:${claim.sourceRef}`);
+                if (
+                  current === undefined ||
+                  !isCurrentClaim(claim, loaded.currentSources) ||
+                  !verifyQuote(claim.quote, current.text).ok
+                ) {
                   problem = "A cited source changed after this plan was made.";
                   break;
                 }
@@ -2850,11 +2858,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     }
     yield* adapter.refresh(scopeId);
     return { runId, findings: lintResult.findings.map(toFinding) };
-  });
-
-  const currentSourceOf = Effect.fnUntraced(function* (scopeId: string, kind: string, ref: string) {
-    const text = yield* adapter.readSourceText(scopeId, kind, ref);
-    return text === null ? null : { text };
   });
 
   const withSql = <A, E>(effect: Effect.Effect<A, E, SqlClient.SqlClient>) =>
