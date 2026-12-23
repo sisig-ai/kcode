@@ -293,3 +293,60 @@ it("windows twenty-five threads and filters them by title", async () => {
   await expect.element(screen.getByText("Thread 7")).toBeVisible();
   expect(rowCount(screen.container)).toBe(1);
 });
+
+it("clamps long memory text and reveals it with Show more", async () => {
+  using _observer = stubGlobal("IntersectionObserver", SilentIntersectionObserver);
+  reset();
+  const longText = `${"Memory detail ".repeat(25)}tail-marker`;
+  state.listSuiteMemories.mockImplementation(async () =>
+    AsyncResult.success({
+      entries: [{ ...MEMORIES[0]!, key: "long-memory", text: longText }],
+      total: 1,
+      hasMore: false,
+    }),
+  );
+  const container = document.createElement("div");
+  container.style.width = "560px";
+  container.style.height = "900px";
+  await using screen = await render(
+    <RegistryContext.Provider value={appAtomRegistry}>
+      <SuiteMemoriesPanel environmentId={environmentId} suite={makeSuite()} />
+    </RegistryContext.Provider>,
+    { container },
+  );
+
+  const showMore = screen.getByRole("button", { name: "Show more" });
+  await expect.element(showMore).toHaveAttribute("aria-expanded", "false");
+  expect(screen.container.textContent).not.toContain("tail-marker");
+
+  await userEvent.click(showMore);
+  await expect
+    .element(screen.getByRole("button", { name: "Show less" }))
+    .toHaveAttribute("aria-expanded", "true");
+  expect(screen.container.textContent).toContain("tail-marker");
+});
+
+it("saves a memory correction with Ctrl+Enter", async () => {
+  using _observer = stubGlobal("IntersectionObserver", SilentIntersectionObserver);
+  await using screen = await mount(
+    <SuiteMemoriesPanel environmentId={environmentId} suite={makeSuite()} />,
+  );
+  await expect.element(screen.getByText("Memory 0 text.")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "Correct memory-0" }));
+  const correction = screen.getByRole("textbox", { name: "Correction for memory-0" });
+  await userEvent.clear(correction);
+  await userEvent.fill(correction, "Corrected through the shortcut.");
+  await userEvent.keyboard("{Control>}{Enter}{/Control}");
+
+  await vi.waitFor(() =>
+    expect(state.writeSuiteMemory).toHaveBeenCalledWith({
+      environmentId,
+      input: {
+        suiteId,
+        key: "memory-0",
+        text: "Corrected through the shortcut.",
+        kind: "fact",
+      },
+    }),
+  );
+});

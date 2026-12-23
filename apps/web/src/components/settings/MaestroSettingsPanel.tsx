@@ -2,7 +2,6 @@ import {
   AuthOrchestrationOperateScope,
   MAESTRO_INSTRUCTIONS_MAX_LENGTH,
   type MaestroMemoryEntry,
-  type MaestroMemoryKind,
   type MemoryArchiveEntry,
   type MemoryConsolidationRunSummary,
   type ModelSelection,
@@ -12,7 +11,7 @@ import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import { createModelSelection, pickModelSelection } from "@kcode/shared/model";
 import { useNavigate } from "@tanstack/react-router";
-import { msg, part, plural, useGT, useMessages } from "gt-react";
+import { part, plural, useGT, useMessages } from "gt-react";
 import { Trash2Icon } from "lucide-react";
 import { useEffect, useRef, useState } from "react";
 
@@ -23,11 +22,12 @@ import { useEnvironmentScope } from "../../state/session";
 import { EMPTY_SERVER_PROVIDERS } from "../../state/server";
 import { getCustomModelOptionsByInstance } from "../../modelSelection";
 import { providerInstanceEntriesFor } from "../../providerInstances";
-import { formatRelativeTimeLabel } from "../../timestampFormat";
 import { useClientSettings } from "../../hooks/useSettings";
 import { suiteCommands } from "../../state/suites";
 import { ProviderModelPicker } from "../chat/ProviderModelPicker";
 import { TraitsPicker } from "../chat/TraitsPicker";
+import { Knowledge } from "../knowledge/KnowledgeSlots";
+import { MemoryKindBadge } from "../knowledge/memoryBadges";
 import {
   MEMORY_RUN_STATE_LABELS,
   MemoryCleanupReviewDialog,
@@ -41,7 +41,6 @@ import {
   AlertDialogPopup,
   AlertDialogTitle,
 } from "../ui/alert-dialog";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
 import { Select, SelectItem, SelectPopup, SelectTrigger, SelectValue } from "../ui/select";
@@ -66,13 +65,6 @@ import {
   useScopedSettingsWriteAllowed,
   useUpdateScopedSettings,
 } from "./useScopedSettings";
-
-const MEMORY_KIND_LABELS = {
-  preference: msg("Preference"),
-  project: msg("Project"),
-  thread: msg("Thread"),
-  fact: msg("Fact"),
-} satisfies Record<MaestroMemoryKind, string>;
 
 const CLOCK_TIME_PATTERN = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -802,17 +794,11 @@ export function MaestroSettingsPanel() {
               key={entry.key}
               id={`maestro-memory-${entry.key}`}
               title={
-                <span className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="truncate">{entry.key}</span>
-                  <Badge size="sm" variant="outline">
-                    {m(MEMORY_KIND_LABELS[entry.kind])}
-                  </Badge>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Knowledge.Key value={entry.key} className="min-w-0 flex-1" />
+                  <MemoryKindBadge kind={entry.kind} />
                 </span>
               }
-              description={
-                <span className="block whitespace-pre-wrap break-words">{entry.text}</span>
-              }
-              status={formatRelativeTimeLabel(entry.updatedAt, undefined, m)}
               control={
                 <Button
                   size="xs"
@@ -824,7 +810,14 @@ export function MaestroSettingsPanel() {
                   <Trash2Icon />
                 </Button>
               }
-            />
+            >
+              <div className="flex max-w-2xl min-w-0 flex-col gap-1.5 pb-2">
+                <Knowledge.Prose text={entry.text} />
+                <Knowledge.Meta>
+                  <Knowledge.Time timestamp={entry.updatedAt} />
+                </Knowledge.Meta>
+              </div>
+            </SettingsRow>
           ))
         )}
       </SettingsSection>
@@ -889,20 +882,11 @@ export function MaestroSettingsPanel() {
               key={entry.archiveId}
               id={`maestro-journal-${entry.archiveId}`}
               title={
-                <span className="flex min-w-0 flex-wrap items-center gap-2">
-                  <span className="truncate">{entry.key}</span>
-                  <Badge size="sm" variant="outline">
-                    {m(MEMORY_KIND_LABELS[entry.kind])}
-                  </Badge>
+                <span className="flex min-w-0 items-center gap-1.5">
+                  <Knowledge.Key value={entry.key} className="min-w-0 flex-1" />
+                  <MemoryKindBadge kind={entry.kind} />
                 </span>
               }
-              description={
-                <span className="flex min-w-0 flex-col gap-0.5">
-                  <span className="block whitespace-pre-wrap break-words">{entry.text}</span>
-                  <span className="text-muted-foreground text-xs">{entry.reason}</span>
-                </span>
-              }
-              status={formatRelativeTimeLabel(entry.archivedAt, undefined, m)}
               control={
                 <Button
                   size="xs"
@@ -913,7 +897,15 @@ export function MaestroSettingsPanel() {
                   {gt`Erase`}
                 </Button>
               }
-            />
+            >
+              <div className="flex max-w-2xl min-w-0 flex-col gap-1.5 pb-2">
+                <Knowledge.Prose text={entry.text} />
+                <Knowledge.Meta className="flex-wrap">
+                  <span className="min-w-0 break-words">{entry.reason}</span>
+                  <Knowledge.Time timestamp={entry.archivedAt} />
+                </Knowledge.Meta>
+              </div>
+            </SettingsRow>
           ))
         )}
       </SettingsSection>

@@ -92,5 +92,9 @@ export function ProjectMemoriesPanel({
     forgetMemory: removeMemory,
     undoMemory: restoreMemory,
   };
-  return <MemoriesPanel source={source} />;
+  return (
+    <div className="mx-auto flex min-h-0 w-full max-w-3xl flex-1 flex-col">
+      <MemoriesPanel source={source} />
+    </div>
+  );
 }

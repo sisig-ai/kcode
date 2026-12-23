@@ -5,27 +5,23 @@ import {
   type AtomCommandResult,
 } from "@kcode/client-runtime/state/runtime";
 import type { EnvironmentId, SuiteMemoryEntry, SuiteMemoryOrigin } from "@kcode/contracts";
-import { msg, T, useGT, useMessages, type Msg } from "gt-react";
+import { T, useGT, useMessages, type Msg } from "gt-react";
 import { PencilIcon, Trash2Icon, Undo2Icon } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 
-import { formatRelativeTimeLabel } from "~/timestampFormat";
 import { useQuietThreadShell } from "../../state/entities";
+import { Knowledge } from "./KnowledgeSlots";
+import { MemoryKindBadge, MemoryOriginBadge } from "./memoryBadges";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
+import { Textarea } from "../ui/textarea";
 import { toastManager } from "../ui/toast";
 import { SuiteListFilter, SuiteListMore } from "../suites/SuiteListMore";
 import { SuitePanelHeader } from "../suites/SuitePanelHeader";
 
-const MEMORY_KIND_LABELS = {
-  preference: msg("Preference"),
-  project: msg("Project"),
-  thread: msg("Thread"),
-  fact: msg("Fact"),
-};
-
 const PROPOSAL_KEY_SUFFIX = "-proposal";
+const PREVIEW_TEXT_LIMIT = 280;
 
 /** The first page the Memories tab asks for, and how many more each later request adds. */
 const INITIAL_PAGE_SIZE = 10;
@@ -294,6 +290,7 @@ export function MemoriesPanel({ source }: { readonly source: KnowledgeMemoriesSo
               entry={entry}
               environmentId={environmentId}
               originLabels={source.originLabels}
+              filterActive={filter.trim().length > 0}
               canCorrect={source.canCorrect}
               canUndo={source.canUndo}
               canForget={source.canForget}
@@ -318,6 +315,7 @@ function MemoryRow({
   entry,
   environmentId,
   originLabels,
+  filterActive,
   canCorrect,
   canUndo,
   canForget,
@@ -328,6 +326,7 @@ function MemoryRow({
   readonly entry: SuiteMemoryEntry;
   readonly environmentId: EnvironmentId;
   readonly originLabels: Record<SuiteMemoryOrigin, string | Msg>;
+  readonly filterActive: boolean;
   readonly canCorrect: boolean;
   readonly canUndo: boolean;
   readonly canForget: boolean;
@@ -336,10 +335,11 @@ function MemoryRow({
   readonly onForget: (key: string) => Promise<boolean>;
 }) {
   const gt = useGT();
-  const m = useMessages();
   const [correcting, setCorrecting] = useState(false);
   const [correction, setCorrection] = useState("");
   const [saving, setSaving] = useState(false);
+  const [expanded, setExpanded] = useState(false);
+  const returnFocusToCorrect = useRef(false);
   const origin = entry.origin ?? (entry.kind === "preference" ? "owner" : "coordinator");
   const authorRef =
     origin === "owner" || entry.updatedByThreadId === undefined || entry.updatedByThreadId === null
@@ -347,11 +347,20 @@ function MemoryRow({
       : scopeThreadRef(environmentId, entry.updatedByThreadId);
   const authorShell = useQuietThreadShell(authorRef);
   const author = authorShell?.title.trim() ?? null;
-  const date = formatRelativeTimeLabel(entry.updatedAt, undefined, m);
+  const isLong = entry.text.length > PREVIEW_TEXT_LIMIT;
+  const showExpandToggle = isLong && !filterActive;
+  const clamped = showExpandToggle && !expanded;
+  const shownText = clamped ? `${entry.text.slice(0, PREVIEW_TEXT_LIMIT).trimEnd()}…` : entry.text;
 
   const startCorrecting = () => {
     setCorrection(entry.text);
     setCorrecting(true);
+  };
+
+  const cancelCorrection = () => {
+    returnFocusToCorrect.current = true;
+    setCorrecting(false);
+    setCorrection("");
   };
 
   const saveCorrection = async () => {
@@ -363,39 +372,33 @@ function MemoryRow({
     setCorrection("");
   };
 
+  const correctButtonRef = (node: HTMLButtonElement | null) => {
+    if (node === null || !returnFocusToCorrect.current) return;
+    returnFocusToCorrect.current = false;
+    node.focus();
+  };
+
+  const onCorrectionKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (event.nativeEvent.isComposing) return;
+    if (event.key === "Escape") {
+      event.preventDefault();
+      event.stopPropagation();
+      cancelCorrection();
+      return;
+    }
+    if (event.key === "Enter" && (event.ctrlKey || event.metaKey)) {
+      event.preventDefault();
+      if (saving || correction.trim().length === 0 || !canCorrect) return;
+      void saveCorrection();
+    }
+  };
+
   return (
-    <li className="flex flex-col gap-1 px-3 py-2">
-      <div className="flex items-start gap-2">
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 flex-wrap items-center gap-1.5">
-            <span className="min-w-0 truncate font-medium text-foreground text-xs">
-              {entry.key}
-            </span>
-            <Badge size="sm" variant="outline">
-              {m(MEMORY_KIND_LABELS[entry.kind])}
-            </Badge>
-            <Badge size="sm" variant="secondary">
-              {m(originLabels[origin])}
-            </Badge>
-            {entry.key.endsWith(PROPOSAL_KEY_SUFFIX) ? (
-              <Badge size="sm" variant="warning">
-                <T>Proposal</T>
-              </Badge>
-            ) : null}
-          </div>
-          {correcting ? null : (
-            <p className="whitespace-pre-wrap break-words text-muted-foreground text-xs">
-              {entry.text}
-            </p>
-          )}
-          {correcting ? null : (
-            <p className="text-muted-foreground text-xs opacity-70">
-              {author === null || author.length === 0 ? date : gt`${{ author }} · ${{ date }}`}
-            </p>
-          )}
-        </div>
+    <Knowledge.Card>
+      <Knowledge.CardHeader>
+        <Knowledge.Key value={entry.key} className="min-w-0 flex-1" />
         {correcting ? null : (
-          <div className="flex shrink-0 items-center">
+          <Knowledge.CardActions>
             {entry.versions === undefined || entry.versions <= 0 ? null : (
               <Button
                 size="xs"
@@ -408,6 +411,7 @@ function MemoryRow({
               </Button>
             )}
             <Button
+              ref={correctButtonRef}
               size="xs"
               variant="ghost"
               aria-label={gt`Correct ${{ key: entry.key }}`}
@@ -425,19 +429,22 @@ function MemoryRow({
             >
               <Trash2Icon />
             </Button>
-          </div>
+          </Knowledge.CardActions>
         )}
-      </div>
+      </Knowledge.CardHeader>
       {correcting ? (
-        <div className="flex flex-col gap-1">
-          <Input
-            size="compact"
+        <div className="flex flex-col gap-2">
+          <Textarea
+            size="sm"
+            rows={3}
+            autoFocus
             value={correction}
             aria-label={gt`Correction for ${{ key: entry.key }}`}
             onChange={(event) => setCorrection(event.target.value)}
+            onKeyDown={onCorrectionKeyDown}
           />
           <div className="flex items-center justify-end gap-1">
-            <Button size="micro" variant="ghost" onClick={() => setCorrecting(false)}>
+            <Button size="micro" variant="ghost" onClick={cancelCorrection}>
               <T>Cancel</T>
             </Button>
             <Button
@@ -449,7 +456,42 @@ function MemoryRow({
             </Button>
           </div>
         </div>
-      ) : null}
-    </li>
+      ) : (
+        <>
+          <div className="flex min-w-0 flex-col items-start gap-1">
+            <Knowledge.Prose text={shownText} className="min-w-0 self-stretch" />
+            {showExpandToggle ? (
+              <Button
+                size="xs"
+                variant="ghost"
+                aria-expanded={expanded}
+                onClick={() => setExpanded((current) => !current)}
+              >
+                {expanded ? <T>Show less</T> : <T>Show more</T>}
+              </Button>
+            ) : null}
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
+            <div className="flex min-w-0 flex-wrap items-center gap-1.5">
+              <MemoryOriginBadge origin={origin} label={originLabels[origin]} />
+              <MemoryKindBadge kind={entry.kind} />
+              {entry.key.endsWith(PROPOSAL_KEY_SUFFIX) ? (
+                <Badge size="sm" variant="warning">
+                  <T>Proposal</T>
+                </Badge>
+              ) : null}
+            </div>
+            <Knowledge.Meta className="max-w-full flex-wrap">
+              {author === null || author.length === 0 ? null : (
+                <SharedTooltipTrigger render={<span className="min-w-0 truncate" />} label={author}>
+                  {author}
+                </SharedTooltipTrigger>
+              )}
+              <Knowledge.Time timestamp={entry.updatedAt} />
+            </Knowledge.Meta>
+          </div>
+        </>
+      )}
+    </Knowledge.Card>
   );
 }

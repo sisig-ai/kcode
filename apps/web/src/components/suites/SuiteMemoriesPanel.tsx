@@ -13,6 +13,7 @@ import { useStableCallback } from "~/hooks/useStableCallback";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { Badge } from "../ui/badge";
+import { Knowledge } from "../knowledge/KnowledgeSlots";
 import { MemoriesPanel, type KnowledgeMemoriesSource } from "../knowledge/MemoriesPanel";
 import { MEMORY_RUN_STATE_LABELS, MemoryCleanupReviewDialog } from "./MemoryCleanupReviewDialog";
 
@@ -122,24 +123,20 @@ function CleanupRunsSection({
 
   return (
     <div className="flex flex-col">
-      <p className="px-3 pt-3 pb-1 font-medium text-muted-foreground text-xs">
+      <Knowledge.Heading>
         <T>Cleanup runs</T>
-      </p>
+      </Knowledge.Heading>
       <ul className="flex flex-col divide-y divide-border/50">
         {runs.map((run) => (
           <li key={run.runId}>
-            <button
-              type="button"
-              onClick={() => setSelectedRunId(run.runId)}
-              className="flex w-full min-w-0 cursor-pointer flex-col gap-0.5 px-3 py-2 text-left focus-visible:outline-2 focus-visible:outline-ring"
-            >
+            <Knowledge.Row onClick={() => setSelectedRunId(run.runId)}>
               <span className="flex min-w-0 flex-wrap items-center gap-1.5">
-                <span className="font-medium text-foreground text-xs">{run.localDate}</span>
+                <Knowledge.RowTitle>{run.localDate}</Knowledge.RowTitle>
                 <Badge size="sm" variant="outline">
                   {m(MEMORY_RUN_STATE_LABELS[run.state])}
                 </Badge>
               </span>
-              <span className="text-muted-foreground text-xs">
+              <Knowledge.Meta separated={false}>
                 {gt`${{ applied: run.appliedCount }} applied · ${plural(
                   { proposals: run.proposalCount },
                   {
@@ -147,8 +144,8 @@ function CleanupRunsSection({
                     other: part`${{ proposals: run.proposalCount }} proposals`,
                   },
                 )} · ${{ dropped: run.droppedCount }} dropped`}
-              </span>
-            </button>
+              </Knowledge.Meta>
+            </Knowledge.Row>
           </li>
         ))}
       </ul>

@@ -9,21 +9,41 @@ type InlineProsePart =
       readonly children: ReadonlyArray<InlineProsePart>;
     };
 
+function isSpace(character: string | undefined): boolean {
+  return character === undefined || /\s/.test(character);
+}
+
+function backtickRunEnd(text: string, start: number): number {
+  let end = start + 1;
+  while (text[end] === "`") end += 1;
+  return end;
+}
+
 function findCodeSpanEnd(text: string, openIndex: number): number {
-  return text.indexOf("`", openIndex + 1);
+  const close = text.indexOf("`", openIndex + 1);
+  return close === openIndex + 1 ? -1 : close;
 }
 
 function findBoldEnd(text: string, contentStart: number): number {
   let index = contentStart;
   while (index < text.length - 1) {
     if (text[index] === "`") {
+      const runEnd = backtickRunEnd(text, index);
+      if (runEnd - index > 1) {
+        index = runEnd;
+        continue;
+      }
       const codeEnd = findCodeSpanEnd(text, index);
       if (codeEnd !== -1) {
         index = codeEnd + 1;
         continue;
       }
     }
-    if (text[index] === "*" && text[index + 1] === "*") return index;
+    if (text[index] === "*" && text[index + 1] === "*") {
+      if (index > contentStart && !isSpace(text[index - 1])) return index;
+      index += 2;
+      continue;
+    }
     index += 1;
   }
   return -1;
@@ -45,6 +65,11 @@ function splitInlineProse(text: string, baseOffset = 0): Array<InlineProsePart> 
 
   while (index < text.length) {
     if (text[index] === "`") {
+      const runEnd = backtickRunEnd(text, index);
+      if (runEnd - index > 1) {
+        index = runEnd;
+        continue;
+      }
       const close = findCodeSpanEnd(text, index);
       if (close !== -1) {
         pushText(index);
@@ -61,6 +86,10 @@ function splitInlineProse(text: string, baseOffset = 0): Array<InlineProsePart> 
       continue;
     }
     if (text[index] === "*" && text[index + 1] === "*") {
+      if (isSpace(text[index + 2])) {
+        index += 1;
+        continue;
+      }
       const close = findBoldEnd(text, index + 2);
       if (close > index + 2) {
         pushText(index);
