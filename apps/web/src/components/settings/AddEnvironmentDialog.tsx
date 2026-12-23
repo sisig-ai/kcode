@@ -702,7 +702,7 @@ export function AddEnvironmentDialog({
         </DialogHeader>
         <DialogPanel>
           <div className="space-y-4">
-            <div className="grid gap-3 sm:grid-cols-2">
+            <div className={cn("grid gap-3", desktopBridge && "sm:grid-cols-2")}>
               {renderConnectionModeCard({
                 mode: "remote",
                 title: gt`Remote link`,
