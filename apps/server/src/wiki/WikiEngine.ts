@@ -7,7 +7,6 @@ import {
   type WikiCitation,
   type WikiFinding,
   type WikiPage,
-  type WikiPagePlanOutcome,
   type WikiPagePlanView,
   type WikiPageSummary,
   type WikiRunCounts,
@@ -23,7 +22,9 @@ import * as DateTime from "effect/DateTime";
 import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
+import * as Semaphore from "effect/Semaphore";
 import * as SqlClient from "effect/sql/SqlClient";
 import type * as SqlError from "effect/sql/SqlError";
 
@@ -35,24 +36,19 @@ import { MODEL_UNSUITABLE_DRIVERS } from "../rollover/modelSelection.ts";
 import { localDateOf } from "../rollover/rolloverDay.ts";
 import { categoryCounts, type AgentWikiSnapshot } from "./agentView.ts";
 import { lintWiki, type CurrentSource, type LintAppliedClaim } from "./lint.ts";
-import { markersIn, wikilinksIn } from "./markdown.ts";
-import {
-  autoHoldReason,
-  parsePagePlan,
-  verifyPagePlan,
-  type AppliedClaim,
-  type HeldReason,
-  type PendingClaim,
-} from "./plan.ts";
-import {
-  DEFAULT_WIKI_RULES,
-  extractPrompt,
-  parseExtractReply,
-  weavePrompt,
-  type ExtractPromptUnit,
-} from "./prompts.ts";
+import { wikilinksIn } from "./markdown.ts";
+import { autoHoldReason } from "./plan.ts";
+import { parseExtractReply } from "./prompts.ts";
 import { verifyQuote } from "./quotes.ts";
 import { renderIndex, renderLog, renderStandingOrders } from "./render.ts";
+import {
+  MAX_PROMPT_BYTES,
+  MAX_REPLY_BYTES,
+  extractBatches,
+  type PagePlanRecord,
+  type PromptContext,
+  weavePage,
+} from "./synthesis.ts";
 import {
   CLAIM_TEXT_MAX_CHARS,
   PAGE_TITLE_MAX_CHARS,
@@ -66,16 +62,168 @@ import {
   type WikiCategory,
 } from "./types.ts";
 import {
-  batchUnits,
   isSkippedArtifact,
+  hashText,
   memoryUnit,
   reportUnit,
   splitArtifactUnits,
+  splitLargeUnit,
 } from "./units.ts";
 import * as WikiStore from "./WikiStore.ts";
 import type { WikiScope, WikiTables } from "./WikiTables.ts";
 
 const STALE_CLAIM_MS = 30 * 60_000;
+const MAX_MODEL_CONCURRENCY = 4;
+const MODEL_CALL_SEMAPHORE = Semaphore.makeUnsafe(MAX_MODEL_CONCURRENCY);
+const RETRY_BACKOFF_MS = 50;
+const PROGRESS_INTERVAL_MS = 1_000;
+const TEXT_ENCODER = new TextEncoder();
+
+const utf8Bytes = (text: string): number => TEXT_ENCODER.encode(text).length;
+
+const truncateUtf8 = (text: string, maxBytes: number): string => {
+  if (maxBytes <= 0 || text === "") return "";
+  if (utf8Bytes(text) <= maxBytes) return text;
+  let bytes = 0;
+  let end = 0;
+  for (const char of text) {
+    const size = utf8Bytes(char);
+    if (bytes + size > maxBytes) break;
+    bytes += size;
+    end += char.length;
+  }
+  return text.slice(0, end);
+};
+
+const repairSuffix = (problem: string): string =>
+  truncateUtf8(
+    `\n\nYour previous reply was rejected: ${problem} Reply again with exactly one JSON object and nothing else.`,
+    512,
+  );
+
+interface WikiRunAbort {
+  readonly wikiRunAbort: "moved" | "stopped";
+}
+
+const abortRun = (reason: WikiRunAbort["wikiRunAbort"]): WikiRunAbort => ({
+  wikiRunAbort: reason,
+});
+
+const isWikiRunAbort = (value: unknown): value is WikiRunAbort =>
+  typeof value === "object" && value !== null && "wikiRunAbort" in value;
+
+interface StoredUnitHash {
+  readonly path: string | null;
+  readonly hash: string;
+  readonly chars: number;
+  readonly complete?: boolean;
+  readonly origin?: string;
+  readonly fingerprint?: string;
+}
+
+interface ParsedSourceState {
+  readonly state: WikiStore.WikiSourceStateRow;
+  readonly entries: ReadonlyArray<StoredUnitHash>;
+  readonly hashes: ReadonlySet<string>;
+  readonly origin: string | undefined;
+  readonly fingerprint: string | undefined;
+}
+
+interface CurrentSourceInfo {
+  readonly sourceKind: string;
+  readonly sourceRef: string;
+  readonly version: string;
+  readonly origin: string;
+  readonly hashes: ReadonlySet<string>;
+  readonly legacyHash: string | null;
+}
+
+interface LoadedSourceUnits {
+  readonly memoryUnits: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
+  readonly artifactUnits: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
+  readonly kanbanUnits: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
+  readonly reportUnits: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
+  readonly allUnitEntries: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>;
+  readonly sourcesRead: number;
+  readonly currentSources: ReadonlyMap<string, CurrentSourceInfo>;
+  readonly expectedHashes: ReadonlyMap<string, ReadonlySet<string>>;
+  readonly fingerprints: ReadonlyMap<string, string>;
+  readonly completionMarks: ReadonlyArray<{
+    readonly sourceKind: string;
+    readonly sourceRef: string;
+    readonly version: string;
+  }>;
+}
+
+const isStoredUnitHash = (value: unknown): value is StoredUnitHash =>
+  typeof value === "object" &&
+  value !== null &&
+  typeof (value as { readonly hash?: unknown }).hash === "string";
+
+const parseStoredUnits = (json: string | null): StoredUnitHash[] => {
+  if (json === null) return [];
+  try {
+    const value: unknown = JSON.parse(json);
+    if (!Array.isArray(value)) return [];
+    return value.filter(isStoredUnitHash).map((entry) => ({
+      path: typeof entry.path === "string" ? entry.path : null,
+      hash: entry.hash,
+      chars: typeof entry.chars === "number" ? entry.chars : 0,
+      ...(entry.complete === true ? { complete: true as const } : {}),
+      ...(typeof entry.origin === "string" ? { origin: entry.origin } : {}),
+      ...(typeof entry.fingerprint === "string" ? { fingerprint: entry.fingerprint } : {}),
+    }));
+  } catch {
+    return [];
+  }
+};
+
+const parseSourceState = (state: WikiStore.WikiSourceStateRow): ParsedSourceState => {
+  const entries = parseStoredUnits(state.unitsJson);
+  const originValue = entries.find((entry) => entry.origin !== undefined)?.origin;
+  const fingerprint = entries.find((entry) => entry.fingerprint !== undefined)?.fingerprint;
+  return {
+    state,
+    entries,
+    hashes: new Set(entries.map((entry) => entry.hash)),
+    origin: originValue,
+    fingerprint,
+  };
+};
+
+const stateIsComplete = (entries: ReadonlyArray<StoredUnitHash>): boolean =>
+  entries.length > 0 && entries.every((entry) => entry.complete === true);
+
+const unitIsChanged = (unit: Unit, state: ParsedSourceState | undefined): boolean => {
+  if (state === undefined) return true;
+  const legacy = state.state.unitsJson === null;
+  if (unit.sourceKind === "artifact" || unit.sourceKind === "kanban") {
+    return (
+      legacy ||
+      !state.hashes.has(unit.hash) ||
+      (state.origin !== undefined && state.origin !== unit.sourceOrigin)
+    );
+  }
+  if (legacy) return state.state.version !== unit.sourceVersion;
+  return (
+    !state.hashes.has(unit.hash) ||
+    state.state.version !== unit.sourceVersion ||
+    (state.origin !== undefined && state.origin !== unit.sourceOrigin)
+  );
+};
+
+const isCurrentClaim = (
+  claim: WikiStore.WikiClaimRow,
+  currentSources: ReadonlyMap<string, CurrentSourceInfo>,
+): boolean => {
+  const source = currentSources.get(`${claim.sourceKind}:${claim.sourceRef}`);
+  if (source === undefined) return false;
+  if (source.origin !== claim.sourceOrigin) return false;
+  return (
+    source.hashes.has(claim.unitHash) ||
+    (source.legacyHash !== null && source.legacyHash === claim.unitHash)
+  );
+};
 
 export const runLimits = (
   trigger: string,
@@ -209,28 +357,6 @@ export interface WikiScopeAdapter {
   ) => Effect.Effect<string | null, SqlError.SqlError>;
 }
 
-interface PagePlanRecord {
-  slug: string;
-  title: string;
-  category: string;
-  pageId: string | null;
-  isNew: boolean;
-  baseRevision: number;
-  beforeBody: string;
-  afterBody: string;
-  summary: string;
-  used: Array<{ claimId: string; marker: string }>;
-  superseded: string[];
-  earlier: string[];
-  unused: Array<{ claimId: string; reason: string }>;
-  findings: Finding[];
-  droppedParagraphs: number;
-  outcome: WikiPagePlanOutcome;
-  problems: string[];
-  revisionAfter: number | null;
-  heldReason?: HeldReason;
-  autoApplied?: boolean;
-}
 
 interface RunResult {
   dropped: Array<{ quote: string | null; reason: string }>;
@@ -528,7 +654,87 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       openConflicts: counts.openConflicts,
     });
 
-  const loadSourceUnits = Effect.fnUntraced(function* (scopeId: string, info: WikiScopeInfo) {
+  const pendingWorkBySlug = (input: {
+    readonly loaded: LoadedSourceUnits;
+    readonly pendingClaims: ReadonlyArray<WikiStore.WikiClaimRow>;
+    readonly plannedRuns: ReadonlyArray<WikiStore.WikiRunRow>;
+    readonly pages: ReadonlyArray<WikiStore.WikiPageRow>;
+    readonly epoch: number;
+  }) => {
+    const pageBySlug = new Map(input.pages.map((page) => [page.slug, page]));
+    const pendingById = new Map(input.pendingClaims.map((claim) => [claim.claimId, claim]));
+    const covered = new Set<string>();
+    for (const run of input.plannedRuns) {
+      if (run.epoch !== input.epoch) continue;
+      for (const plan of parsePlans(run.planJson)) {
+        if (plan.outcome !== "pending") continue;
+        const existing = pageBySlug.get(plan.slug) ?? null;
+        const sameBase = plan.isNew
+          ? existing === null && plan.baseRevision === 0
+          : existing !== null &&
+            existing.state === "active" &&
+            existing.pageId === plan.pageId &&
+            existing.revision === plan.baseRevision;
+        if (!sameBase) continue;
+        const allUsedCurrent = plan.used.every((used) => {
+          const claim = pendingById.get(used.claimId);
+          return claim !== undefined && isCurrentClaim(claim, input.loaded.currentSources);
+        });
+        if (!allUsedCurrent) continue;
+        for (const used of plan.used) covered.add(used.claimId);
+        for (const unused of plan.unused) covered.add(unused.claimId);
+      }
+    }
+    const bySlug = new Map<string, WikiStore.WikiClaimRow[]>();
+    for (const claim of input.pendingClaims) {
+      if (claim.targetSlug === STANDING_ORDERS_SLUG) continue;
+      if (covered.has(claim.claimId)) continue;
+      if (!isCurrentClaim(claim, input.loaded.currentSources)) continue;
+      const group = bySlug.get(claim.targetSlug);
+      if (group === undefined) bySlug.set(claim.targetSlug, [claim]);
+      else group.push(claim);
+    }
+    return { bySlug, pageBySlug };
+  };
+
+  const skippedRecord = (input: {
+    readonly slug: string;
+    readonly claims: ReadonlyArray<WikiStore.WikiClaimRow>;
+    readonly existing: WikiStore.WikiPageRow | null;
+    readonly problem: string;
+  }): PagePlanRecord => {
+    const first = input.claims[0];
+    const title = input.existing?.title ?? first?.targetTitle ?? titleFromSlug(input.slug);
+    const category =
+      input.existing?.category ??
+      (first !== undefined && isCategory(first.targetCategory) ? first.targetCategory : "open");
+    const beforeBody = input.existing?.body ?? "";
+    return {
+      slug: input.slug,
+      title,
+      category,
+      pageId: input.existing?.pageId ?? null,
+      isNew: input.existing === null,
+      baseRevision: input.existing?.revision ?? 0,
+      beforeBody,
+      afterBody: beforeBody,
+      summary: input.existing?.summary ?? "",
+      used: [],
+      superseded: [],
+      earlier: [],
+      unused: [],
+      findings: [],
+      droppedParagraphs: 0,
+      outcome: "skipped",
+      problems: [input.problem],
+      revisionAfter: null,
+    };
+  };
+
+  const loadSourceUnits = Effect.fnUntraced(function* (
+    scopeId: string,
+    info: WikiScopeInfo,
+  ): Effect.fn.Return<LoadedSourceUnits, SuiteWikiError, SqlClient.SqlClient> {
     const memories = yield* adapter
       .listMemories(scopeId)
       .pipe(
@@ -547,11 +753,22 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const states = yield* WikiStore.listSourceStates(scopeOf(scopeId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki state." })),
     );
-    const stateByKey = new Map(
-      states.map((state) => [`${state.sourceKind}:${state.sourceRef}`, state]),
-    );
+    const parsedStates = new Map<string, ParsedSourceState>();
+    for (const state of states) {
+      parsedStates.set(`${state.sourceKind}:${state.sourceRef}`, parseSourceState(state));
+    }
 
-    const memoryUnits: Array<{ unit: Unit; changed: boolean }> = memories.map((memory) => {
+    const currentSources = new Map<string, CurrentSourceInfo>();
+    const expectedHashes = new Map<string, Set<string>>();
+    const fingerprints = new Map<string, string>();
+    const completionMarks: Array<{
+      readonly sourceKind: string;
+      readonly sourceRef: string;
+      readonly version: string;
+    }> = [];
+
+    const memoryUnits: Array<{ unit: Unit; changed: boolean }> = [];
+    for (const memory of memories) {
       const meta = {
         sourceKind: "memory" as const,
         sourceRef: memory.key,
@@ -559,10 +776,24 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         sourceOrigin: memoryOrigin(memory.origin),
         sourceAt: memory.updatedAt,
       };
-      const unit = memoryUnit(meta, memory.key, memory.text);
-      const state = stateByKey.get(`memory:${memory.key}`);
-      return { unit, changed: state === undefined || state.version !== meta.sourceVersion };
-    });
+      const baseUnit = memoryUnit(meta, memory.key, memory.text);
+      const units = splitLargeUnit(baseUnit);
+      const key = `memory:${memory.key}`;
+      const parsed = parsedStates.get(key);
+      const hashes = new Set(units.map((unit) => unit.hash));
+      currentSources.set(key, {
+        sourceKind: "memory",
+        sourceRef: memory.key,
+        version: meta.sourceVersion,
+        origin: meta.sourceOrigin,
+        hashes,
+        legacyHash: baseUnit.hash,
+      });
+      expectedHashes.set(key, hashes);
+      for (const unit of units) {
+        memoryUnits.push({ unit, changed: unitIsChanged(unit, parsed) });
+      }
+    }
 
     const artifactUnits: Array<{ unit: Unit; changed: boolean }> = [];
     for (const artifact of artifacts) {
@@ -573,12 +804,53 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         sourceOrigin: adapter.artifactOrigin(artifact, info),
         sourceAt: artifact.updatedAt,
       };
-      const state = stateByKey.get(`artifact:${artifact.name}`);
-      const extracted = new Set(
-        parseUnitsJson(state?.unitsJson ?? null).map((entry) => entry.hash),
-      );
-      for (const unit of splitArtifactUnits(meta, artifact.content)) {
-        artifactUnits.push({ unit, changed: state === undefined || !extracted.has(unit.hash) });
+      const key = `artifact:${artifact.name}`;
+      const parsed = parsedStates.get(key);
+      const fingerprint = hashText(artifact.content);
+      fingerprints.set(key, fingerprint);
+      if (
+        parsed !== undefined &&
+        parsed.state.version === meta.sourceVersion &&
+        parsed.fingerprint === fingerprint &&
+        stateIsComplete(parsed.entries)
+      ) {
+        currentSources.set(key, {
+          sourceKind: "artifact",
+          sourceRef: artifact.name,
+          version: meta.sourceVersion,
+          origin: meta.sourceOrigin,
+          hashes: parsed.hashes,
+          legacyHash: null,
+        });
+        continue;
+      }
+      const units = splitArtifactUnits(meta, artifact.content);
+      const hashes = new Set(units.map((unit) => unit.hash));
+      currentSources.set(key, {
+        sourceKind: "artifact",
+        sourceRef: artifact.name,
+        version: meta.sourceVersion,
+        origin: meta.sourceOrigin,
+        hashes,
+        legacyHash: null,
+      });
+      expectedHashes.set(key, hashes);
+      if (
+        parsed !== undefined &&
+        parsed.state.unitsJson !== null &&
+        (parsed.state.version !== meta.sourceVersion ||
+          parsed.fingerprint !== fingerprint ||
+          !stateIsComplete(parsed.entries)) &&
+        units.every((unit) => parsed.hashes.has(unit.hash))
+      ) {
+        completionMarks.push({
+          sourceKind: "artifact",
+          sourceRef: artifact.name,
+          version: meta.sourceVersion,
+        });
+      }
+      for (const unit of units) {
+        artifactUnits.push({ unit, changed: unitIsChanged(unit, parsed) });
       }
     }
 
@@ -594,33 +866,88 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         sourceOrigin: source.sourceOrigin,
         sourceAt: source.sourceAt,
       };
+      const key = `${source.sourceKind}:${source.sourceRef}`;
+      const parsed = parsedStates.get(key);
       if (source.sourceKind === "kanban") {
         kanbanCount += 1;
-        const state = stateByKey.get(`kanban:${source.sourceRef}`);
-        const extracted = new Set(
-          parseUnitsJson(state?.unitsJson ?? null).map((entry) => entry.hash),
-        );
-        for (const unit of splitArtifactUnits(meta, source.text)) {
-          kanbanUnits.push({ unit, changed: state === undefined || !extracted.has(unit.hash) });
+        const fingerprint = hashText(source.text);
+        fingerprints.set(key, fingerprint);
+        if (
+          parsed !== undefined &&
+          parsed.state.version === meta.sourceVersion &&
+          parsed.fingerprint === fingerprint &&
+          stateIsComplete(parsed.entries)
+        ) {
+          currentSources.set(key, {
+            sourceKind: "kanban",
+            sourceRef: source.sourceRef,
+            version: meta.sourceVersion,
+            origin: meta.sourceOrigin,
+            hashes: parsed.hashes,
+            legacyHash: null,
+          });
+          continue;
+        }
+        const units = splitArtifactUnits(meta, source.text);
+        const hashes = new Set(units.map((unit) => unit.hash));
+        currentSources.set(key, {
+          sourceKind: "kanban",
+          sourceRef: source.sourceRef,
+          version: meta.sourceVersion,
+          origin: meta.sourceOrigin,
+          hashes,
+          legacyHash: null,
+        });
+        expectedHashes.set(key, hashes);
+        if (
+          parsed !== undefined &&
+          parsed.state.unitsJson !== null &&
+          (parsed.state.version !== meta.sourceVersion ||
+            parsed.fingerprint !== fingerprint ||
+            !stateIsComplete(parsed.entries)) &&
+          units.every((unit) => parsed.hashes.has(unit.hash))
+        ) {
+          completionMarks.push({
+            sourceKind: "kanban",
+            sourceRef: source.sourceRef,
+            version: meta.sourceVersion,
+          });
+        }
+        for (const unit of units) {
+          kanbanUnits.push({ unit, changed: unitIsChanged(unit, parsed) });
         }
       } else {
         reportCount += 1;
-        reportUnits.push({
-          unit: reportUnit(meta, source.text),
-          changed: stateByKey.get(`report:${source.sourceRef}`) === undefined,
+        const baseUnit = reportUnit(meta, source.text);
+        const units = splitLargeUnit(baseUnit);
+        const hashes = new Set(units.map((unit) => unit.hash));
+        currentSources.set(key, {
+          sourceKind: "report",
+          sourceRef: source.sourceRef,
+          version: meta.sourceVersion,
+          origin: meta.sourceOrigin,
+          hashes,
+          legacyHash: baseUnit.hash,
         });
+        expectedHashes.set(key, hashes);
+        for (const unit of units) {
+          reportUnits.push({ unit, changed: unitIsChanged(unit, parsed) });
+        }
       }
     }
 
     const allUnitEntries = [...memoryUnits, ...artifactUnits, ...kanbanUnits, ...reportUnits];
     return {
-      stateByKey,
       memoryUnits,
       artifactUnits,
       kanbanUnits,
       reportUnits,
       allUnitEntries,
       sourcesRead: memories.length + artifacts.length + kanbanCount + reportCount,
+      currentSources,
+      expectedHashes,
+      fingerprints,
+      completionMarks,
     };
   });
 
@@ -939,22 +1266,44 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       settings.dailyRollover.time,
       settings.dailyRollover.timeZone,
     );
+    let preloaded: LoadedSourceUnits | null = null;
+    let preflightEpoch: number | null = null;
     if (trigger === "daily") {
       const existingDaily = yield* WikiStore.readDailyRun(scopeOf(scopeId), localDate).pipe(
         Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
       );
       if (existingDaily !== null) return { runId: existingDaily.runId, started: false };
       const loaded = yield* loadSourceUnits(scopeId, info);
+      preloaded = loaded;
       const hasChangedSource = loaded.allUnitEntries.some((entry) => entry.changed);
       if (!hasChangedSource) {
-        const pendingClaims = yield* WikiStore.countPendingClaims(scopeOf(scopeId)).pipe(
+        const pendingClaims = yield* WikiStore.listPendingClaims(scopeOf(scopeId)).pipe(
           Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
         );
-        if (pendingClaims === 0) return { runId: null, started: false };
+        if (pendingClaims.length === 0) return { runId: null, started: false };
+        const hasCurrentClaim = pendingClaims.some(
+          (claim) =>
+            claim.targetSlug !== STANDING_ORDERS_SLUG &&
+            isCurrentClaim(claim, loaded.currentSources),
+        );
+        if (!hasCurrentClaim) return { runId: null, started: false };
+        const pages = yield* WikiStore.listActivePages(scopeOf(scopeId)).pipe(
+          Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
+        );
+        const epochForCheck = yield* adapter.startEpoch(scopeId);
+        preflightEpoch = epochForCheck;
+        const plannedRuns = yield* WikiStore.listPlannedRuns(scopeOf(scopeId)).pipe(
+          Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
+        );
+        const pendingWork = pendingWorkBySlug({
+          loaded,
+          pendingClaims,
+          plannedRuns,
+          pages,
+          epoch: epochForCheck,
+        });
+        if (pendingWork.bySlug.size === 0) return { runId: null, started: false };
         if (info.autoApply) {
-          const pending = yield* WikiStore.listPendingClaims(scopeOf(scopeId)).pipe(
-            Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
-          );
           const reviewOwned = reviewOwnedClaims(
             yield* WikiStore.listAllRuns(scopeOf(scopeId)).pipe(
               Effect.mapError(
@@ -970,17 +1319,14 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             latestIngest?.state === "planned"
               ? new Set(parsePlans(latestIngest.planJson).map((plan) => plan.slug))
               : new Set<string>();
-          const open = pending.filter((claim) => claim.targetSlug !== STANDING_ORDERS_SLUG);
-          if (
-            open.every(
+          const waitingWork = [...pendingWork.bySlug.values()]
+            .flat()
+            .filter(
               (claim) =>
-                reviewOwned.undone.has(claim.claimId) ||
-                reviewOwned.reviewable.has(claim.claimId) ||
-                attemptedSlugs.has(claim.targetSlug),
-            )
-          ) {
-            return { runId: null, started: false };
-          }
+                !reviewOwned.undone.has(claim.claimId) &&
+                !attemptedSlugs.has(claim.targetSlug),
+            );
+          if (waitingWork.length === 0) return { runId: null, started: false };
         } else {
           const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
             Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
@@ -989,7 +1335,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         }
       }
     }
-    const epoch = yield* adapter.startEpoch(scopeId);
+    const epoch = preflightEpoch ?? (yield* adapter.startEpoch(scopeId));
     const modelSelection =
       settings.wiki.synthesisModel.mode === "custom"
         ? yield* customModelSelection(settings.wiki.synthesisModel.modelSelection)
@@ -1036,7 +1382,13 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
       epoch,
       modelSelection,
       info,
+      ...(preloaded === null ? {} : { preloaded }),
     }).pipe(
+      Effect.catchIf(
+        (error): error is WikiRunAbort => isWikiRunAbort(error),
+        (error) =>
+          error.wikiRunAbort === "moved" ? adapter.markMovedAway(scopeId, runId) : Effect.void,
+      ),
       Effect.catchCause((cause) => failRunFromCause({ scopeId, runId, cause })),
       Effect.ensuring(
         Effect.sync(() => {
@@ -1099,21 +1451,12 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     }
   });
 
-  const askModel = Effect.fn(`${adapter.name}.askModel`)(function* (input: {
-    readonly scopeId: string;
-    readonly runId: string;
+  const callModelOnce = Effect.fn(`${adapter.name}.callModel`)(function* (input: {
     readonly cwd: string;
     readonly prompt: string;
     readonly modelSelection: ModelSelection;
     readonly callTimeoutSeconds: number;
   }) {
-    yield* WikiStore.addRunInputChars({
-      scope: scopeOf(input.scopeId),
-      runId: input.runId,
-      chars: input.prompt.length,
-    }).pipe(
-      Effect.mapError(() => new SuiteWikiError({ reason: "Could not record the wiki run." })),
-    );
     return yield* textGeneration
       .generateAdvice({
         cwd: input.cwd,
@@ -1126,21 +1469,28 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         Effect.timeout(Duration.seconds(input.callTimeoutSeconds + 20)),
         Effect.map((result) => ({ ok: true as const, text: result.advice })),
         Effect.catchTags({
-          TextGenerationError: (error) =>
+          TextGenerationError: (error) => {
+            const timedOut = /timed out/i.test(error.detail);
+            const permanent =
+              !timedOut &&
+              /(auth|unauthor|forbidden|not supported|unsupported|not available|no provider|login|credential|\b401\b|\b403\b)/i.test(
+                error.detail,
+              );
+            return Effect.succeed({
+              ok: false as const,
+              problem: timedOut ? "The model call timed out." : "The model call failed.",
+              transient: timedOut || !permanent,
+            });
+          },
+          TimeoutError: () =>
             Effect.succeed({
               ok: false as const,
-              problem: /timed out/i.test(error.detail)
-                ? "The model call timed out."
-                : "The model call failed.",
+              problem: "The model call timed out.",
+              transient: true,
             }),
-          TimeoutError: () =>
-            Effect.succeed({ ok: false as const, problem: "The model call timed out." }),
         }),
       );
   });
-
-  const rewrittenPrompt = (prompt: string, problem: string): string =>
-    `${prompt}\n\nYour previous reply was rejected: ${problem} Reply again with exactly one JSON object and nothing else.`;
 
   const processRun = Effect.fn(`${adapter.name}.run`)(function* (input: {
     readonly runId: string;
@@ -1148,6 +1498,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     readonly epoch: number;
     readonly modelSelection: ModelSelection;
     readonly info: WikiScopeInfo;
+    readonly preloaded?: LoadedSourceUnits;
   }) {
     const scopeId = input.scopeId;
     const run = yield* WikiStore.readRun(scopeOf(scopeId), input.runId).pipe(
@@ -1159,436 +1510,571 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const wiki = settings.wiki;
     const cwd = yield* adapter.resolveCwd(scopeId, input.info);
     const nowAtStart = yield* nowIso;
+    const loaded = input.preloaded ?? (yield* loadSourceUnits(scopeId, input.info));
+    const pages = yield* listPagesOrFail(scopeId);
+    const ownerRows = yield* ownerEntries(scopeId);
+    const promptOwnerEntries = ownerRows.map((entry) => ({ key: entry.key, text: entry.text }));
+    const context: PromptContext = {
+      pages,
+      ownerEntries: promptOwnerEntries,
+      customInstructions: wiki.customInstructions,
+    };
 
-    const {
-      stateByKey,
-      memoryUnits,
-      artifactUnits,
-      kanbanUnits,
-      reportUnits,
-      allUnitEntries,
-      sourcesRead,
-    } = yield* loadSourceUnits(scopeId, input.info);
-    let capped = false;
-    const result = emptyResult();
-    result.sourcesRead = sourcesRead;
-    const dropped: Array<{ quote: string | null; reason: string }> = [];
-    const findings: Finding[] = [];
-
-    const counts = yield* countPages(scopeId, yield* listPagesOrFail(scopeId));
-    const indexMarkdown = indexMarkdownOf(counts, counts.pendingClaims);
-    const entries = yield* ownerEntries(scopeId);
-
-    const changedUnits = allUnitEntries.filter((entry) => entry.changed).map((entry) => entry.unit);
-    const callsBefore = yield* WikiStore.callsOnDate(scopeOf(scopeId), localDate).pipe(
-      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
-    );
-    const limits = runLimits(run.trigger, callsBefore, wiki);
-    const extractBudget = limits.extractBudget(changedUnits.length > 0);
-    let extractUsed = 0;
-    let claimsExtracted = 0;
-
-    const reserve = () =>
-      WikiStore.reserveCall(scopeOf(scopeId), {
-        runId: input.runId,
-        localDate,
-        cap: limits.callCap,
-        scope: limits.scope,
-      }).pipe(
-        Effect.mapError(() => new SuiteWikiError({ reason: "Could not reserve a model call." })),
+    const progressLock = yield* Semaphore.make(1);
+    let progressStage = "";
+    let progressCompleted = 0;
+    let progressTotal = 0;
+    let progressLastSummary = "";
+    let progressLastWriteAt = Number.NEGATIVE_INFINITY;
+    const reportProgress = (stage: string, completed: number, total: number) =>
+      progressLock.withPermits(1)(
+        Effect.gen(function* () {
+          const nowMs = DateTime.toEpochMillis(yield* DateTime.now);
+          const stageChanged = progressStage !== stage;
+          if (stageChanged) {
+            progressStage = stage;
+            progressCompleted = completed;
+            progressTotal = total;
+            progressLastSummary = "";
+            progressLastWriteAt = Number.NEGATIVE_INFINITY;
+          } else {
+            progressCompleted = Math.max(progressCompleted, completed);
+            progressTotal = total;
+          }
+          const text = `${stage} ${progressCompleted}/${progressTotal}`;
+          const shouldWrite =
+            stageChanged ||
+            (text !== progressLastSummary &&
+              (progressCompleted <= 1 || nowMs - progressLastWriteAt >= PROGRESS_INTERVAL_MS));
+          if (!shouldWrite) return;
+          progressLastSummary = text;
+          progressLastWriteAt = nowMs;
+          const written = yield* adapter
+            .fence(
+              scopeId,
+              input.epoch,
+              WikiStore.updateRunSummary({
+                scope: scopeOf(scopeId),
+                runId: input.runId,
+                summary: text,
+              }),
+            )
+            .pipe(
+              Effect.mapError(
+                () => new SuiteWikiError({ reason: "Could not record the wiki run." }),
+              ),
+            );
+          if (!written.owned) return yield* Effect.fail(abortRun("moved"));
+          yield* adapter.refresh(scopeId);
+        }),
       );
 
-    const extractBatches = batchUnits(changedUnits, wiki.extractBatchMaxChars);
-    for (const batch of extractBatches) {
-      if (extractUsed >= extractBudget) break;
-      if (!(yield* reserve())) {
-        capped = true;
-        break;
-      }
-      extractUsed += 1;
-      const labelled = batch.map((unit, index) => ({ id: `u${index + 1}`, unit }));
-      const promptUnits: ExtractPromptUnit[] = labelled.map(({ id, unit }) => ({
-        id,
-        kind: unit.sourceKind,
-        ref: unit.sourceRef,
-        path: unit.path,
-        text: unit.text,
-      }));
-      const prompt = extractPrompt({
-        units: promptUnits,
-        indexMarkdown,
-        rules: DEFAULT_WIKI_RULES,
-        customInstructions: wiki.customInstructions,
-      });
-      const reply = yield* askModel({
-        runId: input.runId,
-        scopeId,
-        cwd,
-        prompt,
-        modelSelection: input.modelSelection,
-        callTimeoutSeconds: wiki.callTimeoutSeconds,
-      });
-      if (!reply.ok) {
-        return yield* new SuiteWikiError({ reason: reply.problem });
-      }
-      const ids = labelled.map((entry) => entry.id);
-      let parsed = parseExtractReply(reply.text, ids);
-      if (!parsed.ok) {
-        const retried = yield* reserve();
-        if (!retried) {
-          capped = true;
-          break;
-        }
-        extractUsed += 1;
-        const retryReply = yield* askModel({
-          runId: input.runId,
-          scopeId,
-          cwd,
-          prompt: rewrittenPrompt(prompt, parsed.problem),
-          modelSelection: input.modelSelection,
-          callTimeoutSeconds: wiki.callTimeoutSeconds,
-        });
-        if (!retryReply.ok) {
-          return yield* new SuiteWikiError({ reason: retryReply.problem });
-        }
-        parsed = parseExtractReply(retryReply.text, ids);
-        if (!parsed.ok) continue;
-      }
-      const unitById = new Map(labelled.map(({ id, unit }) => [id, unit]));
-      const claimsToInsert: WikiStore.NewClaim[] = [];
-      const createdAt = yield* nowIso;
-      for (const [id, unitResult] of parsed.units) {
-        const entry = unitById.get(id);
-        if (entry === undefined) continue;
-        if ("nothingDurable" in unitResult) continue;
-        for (const claim of unitResult.claims) {
-          const verdict = verifyQuote(claim.quote, entry.text);
-          if (!verdict.ok) {
-            dropped.push({ quote: claim.quote, reason: verdict.reason });
-            continue;
-          }
-          const text = claim.text.trim();
-          if (text === "") {
-            dropped.push({ quote: claim.quote, reason: "empty_text" });
-            continue;
-          }
-          const slug = claim.newPage?.slug ?? claim.target;
-          if (slug === undefined || !SLUG_PATTERN.test(slug) || slug.length > SLUG_MAX_CHARS) {
-            dropped.push({ quote: claim.quote, reason: "invalid_target" });
-            continue;
-          }
-          const title = claim.newPage?.title ?? null;
-          const category = claim.newPage?.category ?? null;
-          claimsToInsert.push({
-            claimId: yield* randomUuidV4,
-            runId: input.runId,
-            sourceKind: entry.sourceKind,
-            sourceRef: entry.sourceRef,
-            sourceVersion: entry.sourceVersion,
-            sourceOrigin: entry.sourceOrigin,
-            sourceAt: entry.sourceAt,
-            unit: entry.path,
-            unitHash: entry.hash,
-            quote: claim.quote,
-            text: text.slice(0, CLAIM_TEXT_MAX_CHARS),
-            targetSlug: slug,
-            targetTitle: title !== null && title.length <= PAGE_TITLE_MAX_CHARS ? title : null,
-            targetCategory: isCategory(category) ? category : null,
-            createdAt,
-          });
-        }
-      }
-      const batchStates = new Map<
-        string,
-        {
-          sourceKind: string;
-          sourceRef: string;
-          version: string;
-          units: Array<{ path: string | null; hash: string; chars: number }>;
-        }
-      >();
-      for (const unit of batch) {
-        const key = `${unit.sourceKind}:${unit.sourceRef}`;
-        const current = batchStates.get(key);
-        const hashes = [{ path: unit.path, hash: unit.hash, chars: unit.text.length }];
-        if (current === undefined) {
-          batchStates.set(key, {
-            sourceKind: unit.sourceKind,
-            sourceRef: unit.sourceRef,
-            version: unit.sourceVersion,
-            units: hashes,
-          });
-        } else {
-          current.units.push(...hashes);
-          current.version = unit.sourceVersion;
-        }
-      }
-      const committed = yield* adapter
+    if (loaded.completionMarks.length > 0) {
+      const marked = yield* adapter
         .fence(
           scopeId,
           input.epoch,
           Effect.gen(function* () {
-            for (const claim of claimsToInsert) {
-              yield* WikiStore.insertClaim(scopeOf(scopeId), claim);
-            }
-            for (const state of batchStates.values()) {
-              if (state.sourceKind !== "artifact" && state.sourceKind !== "kanban") continue;
-              const previous = stateByKey.get(`${state.sourceKind}:${state.sourceRef}`);
-              const union = parseUnitsJson(previous?.unitsJson ?? null);
-              const seen = new Set(union.map((entry) => entry.hash));
-              for (const entry of state.units) {
-                if (seen.has(entry.hash)) continue;
-                union.push(entry);
-                seen.add(entry.hash);
+            const now = yield* nowIso;
+            for (const mark of loaded.completionMarks) {
+              const row = yield* WikiStore.readSourceState(
+                scopeOf(scopeId),
+                mark.sourceKind,
+                mark.sourceRef,
+              );
+              if (row === null || row.unitsJson === null) continue;
+              const sourceKey = `${mark.sourceKind}:${mark.sourceRef}`;
+              const expected = loaded.expectedHashes.get(sourceKey);
+              const current = loaded.currentSources.get(sourceKey);
+              const fingerprint = loaded.fingerprints.get(sourceKey);
+              const scoped = parseStoredUnits(row.unitsJson).filter(
+                (entry) => expected === undefined || expected.has(entry.hash),
+              );
+              if (
+                expected === undefined ||
+                ![...expected].every((hash) => scoped.some((entry) => entry.hash === hash))
+              ) {
+                continue;
               }
-              state.units = union;
-            }
-            for (const state of batchStates.values()) {
               yield* WikiStore.upsertSourceState({
                 scope: scopeOf(scopeId),
-                sourceKind: state.sourceKind,
-                sourceRef: state.sourceRef,
-                version: state.version,
-                unitsJson:
-                  state.sourceKind === "artifact" || state.sourceKind === "kanban"
-                    ? encodeJson(state.units)
-                    : null,
+                sourceKind: mark.sourceKind,
+                sourceRef: mark.sourceRef,
+                version: mark.version,
+                unitsJson: encodeJson(
+                  scoped.map((entry) => ({
+                    ...entry,
+                    complete: true,
+                    ...(current === undefined ? {} : { origin: current.origin }),
+                    ...(fingerprint === undefined ? {} : { fingerprint }),
+                  })),
+                ),
                 runId: input.runId,
-                now: createdAt,
+                now,
               });
             }
           }),
         )
         .pipe(
-          Effect.mapError(
-            () => new SuiteWikiError({ reason: "Could not store the extracted claims." }),
-          ),
+          Effect.mapError(() => new SuiteWikiError({ reason: "Could not store the wiki state." })),
         );
-      if (!committed.owned) {
-        yield* adapter.markMovedAway(scopeId, input.runId);
-        return;
-      }
-      for (const state of batchStates.values()) {
-        stateByKey.set(`${state.sourceKind}:${state.sourceRef}`, {
-          sourceKind: state.sourceKind,
-          sourceRef: state.sourceRef,
-          version: state.version,
-          unitsJson:
-            state.sourceKind === "artifact" || state.sourceKind === "kanban"
-              ? encodeJson(state.units)
-              : null,
-        });
-      }
-      claimsExtracted += claimsToInsert.length;
-      if (claimsToInsert.length > 0) yield* adapter.refresh(scopeId);
+      if (!marked.owned) return yield* Effect.fail(abortRun("moved"));
     }
 
-    const plans: PagePlanRecord[] = [];
+    const changedUnits = loaded.allUnitEntries
+      .filter((entry) => entry.changed)
+      .map((entry) => entry.unit);
+    const callsBefore = yield* WikiStore.callsOnDate(scopeOf(scopeId), localDate).pipe(
+      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
+    );
+    const limits = runLimits(run.trigger, callsBefore, wiki);
+    const extractBudget = limits.extractBudget(changedUnits.length > 0);
+    const extractUsedRef = yield* Ref.make(0);
+    let capped = false;
+    let modelReplies = 0;
+    let modelFailureProblem: string | null = null;
+
+    const runModelCall = Effect.fn(`${adapter.name}.runModelCall`)(function* (call: {
+      readonly stage: "extract" | "weave";
+      readonly prompt: string;
+      readonly repair?: string;
+    }) {
+      const prompt =
+        call.repair === undefined ? call.prompt : `${call.prompt}${repairSuffix(call.repair)}`;
+      if (utf8Bytes(prompt) > MAX_PROMPT_BYTES) {
+        return { kind: "failed" as const, problem: "The prompt is too large." };
+      }
+      if (capped) return { kind: "capped" as const };
+      let priorFailure: string | null = null;
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        if (attempt > 0) yield* Effect.sleep(Duration.millis(RETRY_BACKOFF_MS));
+        if (capped) return { kind: "capped" as const };
+        if (call.stage === "extract") {
+          const allowed = yield* Ref.modify(extractUsedRef, (used) =>
+            used < extractBudget ? ([true, used + 1] as const) : ([false, used] as const),
+          );
+          if (!allowed) {
+            if (priorFailure !== null) {
+              modelFailureProblem = priorFailure;
+              return { kind: "failed" as const, problem: priorFailure };
+            }
+            return { kind: "budget" as const };
+          }
+        }
+        const reservation = yield* MODEL_CALL_SEMAPHORE.withPermits(1)(
+          Effect.gen(function* () {
+            const fenced = yield* adapter
+              .fence(
+                scopeId,
+                input.epoch,
+                WikiStore.reserveAttempt(scopeOf(scopeId), {
+                  runId: input.runId,
+                  localDate,
+                  cap: limits.callCap,
+                  scope: limits.scope,
+                  chars: prompt.length,
+                }),
+              )
+              .pipe(
+                Effect.mapError(
+                  () => new SuiteWikiError({ reason: "Could not reserve a model call." }),
+                ),
+              );
+            if (!fenced.owned) return { kind: "moved" as const };
+            if (fenced.value === "not_claimed") return { kind: "stopped" as const };
+            if (fenced.value === "capped") return { kind: "capped" as const };
+            const reply = yield* callModelOnce({
+              cwd,
+              prompt,
+              modelSelection: input.modelSelection,
+              callTimeoutSeconds: wiki.callTimeoutSeconds,
+            });
+            return reply.ok
+              ? { kind: "reply" as const, text: reply.text }
+              : {
+                  kind: "call_failed" as const,
+                  problem: reply.problem,
+                  transient: reply.transient,
+                };
+          }),
+        );
+        if (reservation.kind === "moved") return yield* Effect.fail(abortRun("moved"));
+        if (reservation.kind === "stopped") return yield* Effect.fail(abortRun("stopped"));
+        if (reservation.kind === "capped") {
+          capped = true;
+          return { kind: "capped" as const };
+        }
+        if (reservation.kind === "call_failed") {
+          if (reservation.transient && attempt === 0 && !capped) {
+            priorFailure = reservation.problem;
+            continue;
+          }
+          modelFailureProblem = reservation.problem;
+          return { kind: "failed" as const, problem: reservation.problem };
+        }
+        modelReplies += 1;
+        if (utf8Bytes(reservation.text) > MAX_REPLY_BYTES) {
+          return { kind: "ok" as const, text: "", rejected: "The reply was too large." };
+        }
+        return { kind: "ok" as const, text: reservation.text };
+      }
+      modelFailureProblem = "The model call failed.";
+      return { kind: "failed" as const, problem: "The model call failed." };
+    });
+
+    const extractBatchesList = extractBatches(changedUnits, wiki.extractBatchMaxChars, context);
+    const extractTotal = extractBatchesList.length;
+    if (extractTotal > 0) yield* reportProgress("Extracting", 0, extractTotal);
+    const extractCompletedRef = yield* Ref.make(0);
+    let failedExtractBatches = 0;
+    let lastExtractParseProblem: string | null = null;
+    const batchResults = yield* Effect.forEach(
+      extractBatchesList,
+      (batch) =>
+        Effect.gen(function* () {
+          const labelled = batch.units.map((unit, index) => ({ id: `u${index + 1}`, unit }));
+          const ids = labelled.map((entry) => entry.id);
+          const first = yield* runModelCall({ stage: "extract", prompt: batch.prompt });
+          let parsed: ReturnType<typeof parseExtractReply> | null = null;
+          if (first.kind === "ok") {
+            parsed =
+              first.rejected !== undefined
+                ? { ok: false, problem: first.rejected }
+                : parseExtractReply(first.text, ids);
+            if (!parsed.ok) {
+              const repair = yield* runModelCall({
+                stage: "extract",
+                prompt: batch.prompt,
+                repair: parsed.problem,
+              });
+              if (repair.kind === "ok") {
+                parsed =
+                  repair.rejected !== undefined
+                    ? { ok: false, problem: repair.rejected }
+                    : parseExtractReply(repair.text, ids);
+              } else {
+                parsed = {
+                  ok: false,
+                  problem: repair.kind === "failed" ? repair.problem : parsed.problem,
+                };
+              }
+            }
+          } else if (first.kind === "failed") {
+            parsed = { ok: false, problem: first.problem };
+          }
+          const done = yield* Ref.updateAndGet(extractCompletedRef, (count) => count + 1);
+          yield* reportProgress("Extracting", done, extractTotal);
+          if (parsed === null || !parsed.ok) {
+            let diagnostic: string | null = null;
+            if (parsed !== null) {
+              failedExtractBatches += 1;
+              diagnostic = parsed.problem;
+              lastExtractParseProblem = diagnostic;
+            }
+            return {
+              dropped:
+                diagnostic === null
+                  ? ([] as Array<{ quote: string | null; reason: string }>)
+                  : [{ quote: null, reason: `extract_reply: ${diagnostic}` }],
+              claimsExtracted: 0,
+            };
+          }
+          const unitById = new Map(labelled.map(({ id, unit }) => [id, unit]));
+          const claimsToInsert: WikiStore.NewClaim[] = [];
+          const droppedLocal: Array<{ quote: string | null; reason: string }> = [];
+          const createdAt = yield* nowIso;
+          for (const [id, unitResult] of parsed.units) {
+            const entry = unitById.get(id);
+            if (entry === undefined) continue;
+            if ("nothingDurable" in unitResult) continue;
+            for (const claim of unitResult.claims) {
+              const verdict = verifyQuote(claim.quote, entry.text);
+              if (!verdict.ok) {
+                droppedLocal.push({ quote: claim.quote, reason: verdict.reason });
+                continue;
+              }
+              const text = claim.text.trim();
+              if (text === "") {
+                droppedLocal.push({ quote: claim.quote, reason: "empty_text" });
+                continue;
+              }
+              const slug = claim.newPage?.slug ?? claim.target;
+              if (slug === undefined || !SLUG_PATTERN.test(slug) || slug.length > SLUG_MAX_CHARS) {
+                droppedLocal.push({ quote: claim.quote, reason: "invalid_target" });
+                continue;
+              }
+              const title = claim.newPage?.title ?? null;
+              const category = claim.newPage?.category ?? null;
+              claimsToInsert.push({
+                claimId: yield* randomUuidV4,
+                runId: input.runId,
+                sourceKind: entry.sourceKind,
+                sourceRef: entry.sourceRef,
+                sourceVersion: entry.sourceVersion,
+                sourceOrigin: entry.sourceOrigin,
+                sourceAt: entry.sourceAt,
+                unit: entry.path,
+                unitHash: entry.hash,
+                quote: claim.quote,
+                text: text.slice(0, CLAIM_TEXT_MAX_CHARS),
+                targetSlug: slug,
+                targetTitle: title !== null && title.length <= PAGE_TITLE_MAX_CHARS ? title : null,
+                targetCategory: isCategory(category) ? category : null,
+                createdAt,
+              });
+            }
+          }
+          const batchStates = new Map<
+            string,
+            {
+              sourceKind: string;
+              sourceRef: string;
+              version: string;
+              units: StoredUnitHash[];
+            }
+          >();
+          for (const unit of batch.units) {
+            const key = `${unit.sourceKind}:${unit.sourceRef}`;
+            const current = batchStates.get(key);
+            const fingerprint = loaded.fingerprints.get(key);
+            const entry: StoredUnitHash = {
+              path: unit.path,
+              hash: unit.hash,
+              chars: unit.text.length,
+              origin: unit.sourceOrigin,
+              ...(fingerprint === undefined ? {} : { fingerprint }),
+            };
+            if (current === undefined) {
+              batchStates.set(key, {
+                sourceKind: unit.sourceKind,
+                sourceRef: unit.sourceRef,
+                version: unit.sourceVersion,
+                units: [entry],
+              });
+            } else {
+              current.units.push(entry);
+              current.version = unit.sourceVersion;
+            }
+          }
+          const committed = yield* adapter
+            .fence(
+              scopeId,
+              input.epoch,
+              Effect.gen(function* () {
+                for (const claim of claimsToInsert) {
+                  yield* WikiStore.insertClaim(scopeOf(scopeId), claim);
+                }
+                for (const state of batchStates.values()) {
+                  const row = yield* WikiStore.readSourceState(
+                    scopeOf(scopeId),
+                    state.sourceKind,
+                    state.sourceRef,
+                  );
+                  const sourceKey = `${state.sourceKind}:${state.sourceRef}`;
+                  const expected = loaded.expectedHashes.get(sourceKey);
+                  const current = loaded.currentSources.get(sourceKey);
+                  const fingerprint = loaded.fingerprints.get(sourceKey);
+                  const existing = parseStoredUnits(row?.unitsJson ?? null)
+                    .filter((entry) => expected === undefined || expected.has(entry.hash))
+                    .map((entry) => ({
+                      ...entry,
+                      ...(current === undefined ? {} : { origin: current.origin }),
+                      ...(fingerprint === undefined ? {} : { fingerprint }),
+                    }));
+                  const byHash = new Map(existing.map((entry) => [entry.hash, entry]));
+                  for (const entry of state.units) {
+                    if (expected !== undefined && !expected.has(entry.hash)) continue;
+                    const previous = byHash.get(entry.hash);
+                    if (previous === undefined) byHash.set(entry.hash, entry);
+                    else if (previous.path === null && entry.path !== null) {
+                      byHash.set(entry.hash, { ...previous, path: entry.path });
+                    }
+                  }
+                  const merged = [...byHash.values()];
+                  const complete =
+                    expected !== undefined &&
+                    expected.size > 0 &&
+                    [...expected].every((hash) => byHash.has(hash));
+                  yield* WikiStore.upsertSourceState({
+                    scope: scopeOf(scopeId),
+                    sourceKind: state.sourceKind,
+                    sourceRef: state.sourceRef,
+                    version: state.version,
+                    unitsJson: encodeJson(
+                      complete ? merged.map((entry) => ({ ...entry, complete: true })) : merged,
+                    ),
+                    runId: input.runId,
+                    now: createdAt,
+                  });
+                }
+              }),
+            )
+            .pipe(
+              Effect.mapError(
+                () => new SuiteWikiError({ reason: "Could not store the extracted claims." }),
+              ),
+            );
+          if (!committed.owned) return yield* Effect.fail(abortRun("moved"));
+          return { dropped: droppedLocal, claimsExtracted: claimsToInsert.length };
+        }),
+      { concurrency: MAX_MODEL_CONCURRENCY },
+    );
+    const dropped: Array<{ quote: string | null; reason: string }> = [];
+    let claimsExtracted = 0;
+    for (const result of batchResults) {
+      dropped.push(...result.dropped);
+      claimsExtracted += result.claimsExtracted;
+    }
+
     const pendingClaims = yield* WikiStore.listPendingClaims(scopeOf(scopeId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
-    const bySlug = new Map<string, WikiStore.WikiClaimRow[]>();
-    for (const claim of pendingClaims) {
-      if (claim.targetSlug === STANDING_ORDERS_SLUG) continue;
-      const group = bySlug.get(claim.targetSlug);
-      if (group === undefined) bySlug.set(claim.targetSlug, [claim]);
-      else group.push(claim);
-    }
-    const pageBySlug = new Map(counts.pages.map((page) => [page.slug, page]));
-    const ranked = [...bySlug.entries()].sort((left, right) => right[1].length - left[1].length);
+    const plannedRuns = yield* WikiStore.listPlannedRuns(scopeOf(scopeId)).pipe(
+      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
+    );
+    const currentPages = yield* listPagesOrFail(scopeId);
+    const work = pendingWorkBySlug({
+      loaded,
+      pendingClaims,
+      plannedRuns,
+      pages: currentPages,
+      epoch: input.epoch,
+    });
+    const ranked = [...work.bySlug.entries()].sort(
+      ([leftSlug, leftClaims], [rightSlug, rightClaims]) => {
+        if (rightClaims.length !== leftClaims.length) return rightClaims.length - leftClaims.length;
+        return leftSlug < rightSlug ? -1 : leftSlug > rightSlug ? 1 : 0;
+      },
+    );
+    const candidates: Array<{
+      readonly slug: string;
+      readonly claims: WikiStore.WikiClaimRow[];
+      readonly existing: WikiStore.WikiPageRow | null;
+    }> = [];
     let revisedPages = 0;
     let createdPages = 0;
-
     for (const [slug, slugClaims] of ranked) {
-      const existing = pageBySlug.get(slug) ?? null;
-      if (existing !== null && revisedPages >= limits.maxRevisedPages) continue;
-      if (existing === null && createdPages >= limits.maxCreatedPages) continue;
-      if (!(yield* reserve())) {
-        capped = true;
-        break;
-      }
-      const first = slugClaims[0]!;
-      const title = existing?.title ?? first.targetTitle ?? titleFromSlug(slug);
-      const category =
-        existing?.category ??
-        (isCategory(first.targetCategory) ? first.targetCategory : ("open" as const));
-      const beforeBody = existing?.body ?? "";
-      const labelledNext: PendingClaim[] = slugClaims.map((claim, index) => ({
-        label: `c${index + 1}`,
-        claimId: claim.claimId,
-        sourceKind: claim.sourceKind as PendingClaim["sourceKind"],
-        sourceRef: claim.sourceRef,
-        sourceVersion: claim.sourceVersion,
-        sourceOrigin: claim.sourceOrigin as PendingClaim["sourceOrigin"],
-        sourceAt: claim.sourceAt,
-        quote: claim.quote,
-        text: claim.text,
-      }));
-      const appliedRows =
-        existing === null
-          ? []
-          : yield* WikiStore.listAppliedClaimsForPage(scopeOf(scopeId), existing.pageId).pipe(
-              Effect.mapError(
-                () => new SuiteWikiError({ reason: "Could not read the wiki claims." }),
-              ),
-            );
-      const appliedClaims: AppliedClaim[] = appliedRows
-        .filter((claim) => claim.marker !== null)
-        .map((claim) => ({
-          claimId: claim.claimId,
-          sourceKind: claim.sourceKind as AppliedClaim["sourceKind"],
-          sourceRef: claim.sourceRef,
-          sourceVersion: claim.sourceVersion,
-          sourceOrigin: claim.sourceOrigin as AppliedClaim["sourceOrigin"],
-          sourceAt: claim.sourceAt,
-          marker: claim.marker!,
-          quote: claim.quote,
-          text: claim.text,
-        }));
-      const nextMarkerNumber =
-        1 +
-        markersIn(beforeBody).reduce((highest, marker) => {
-          const match = /^s(\d+)$/.exec(marker);
-          return match === null ? highest : Math.max(highest, Number(match[1]));
-        }, 0);
-      const prompt = weavePrompt({
-        page:
-          existing === null
-            ? null
-            : {
-                slug: existing.slug,
-                title: existing.title,
-                category: existing.category,
-                body: existing.body,
-                revision: existing.revision,
-              },
-        ...(existing === null ? { newPage: { slug, title, category } } : {}),
-        pending: labelledNext.map((claim) => ({
-          label: claim.label,
-          text: claim.text,
-          quote: claim.quote,
-          sourceKind: claim.sourceKind,
-          sourceOrigin: claim.sourceOrigin,
-          sourceAt: claim.sourceAt,
-        })),
-        ownerEntries: entries,
-        indexMarkdown,
-        rules: DEFAULT_WIKI_RULES,
-        customInstructions: wiki.customInstructions,
-      });
-      const reply = yield* askModel({
-        runId: input.runId,
-        scopeId,
-        cwd,
-        prompt,
-        modelSelection: input.modelSelection,
-        callTimeoutSeconds: wiki.callTimeoutSeconds,
-      });
-      if (!reply.ok) {
-        return yield* new SuiteWikiError({ reason: reply.problem });
-      }
-      let parsed = parsePagePlan(reply.text);
-      if (!parsed.ok) {
-        const retried = yield* reserve();
-        if (!retried) {
-          capped = true;
-          break;
-        }
-        const retryReply = yield* askModel({
-          runId: input.runId,
-          scopeId,
-          cwd,
-          prompt: rewrittenPrompt(prompt, parsed.problem),
-          modelSelection: input.modelSelection,
-          callTimeoutSeconds: wiki.callTimeoutSeconds,
-        });
-        if (!retryReply.ok) {
-          return yield* new SuiteWikiError({ reason: retryReply.problem });
-        }
-        parsed = parsePagePlan(retryReply.text);
-      }
-      if (existing !== null) revisedPages += 1;
-      else createdPages += 1;
-      const record: PagePlanRecord = {
-        slug,
-        title,
-        category,
-        pageId: existing?.pageId ?? null,
-        isNew: existing === null,
-        baseRevision: existing?.revision ?? 0,
-        beforeBody,
-        afterBody: beforeBody,
-        summary: existing?.summary ?? "",
-        used: [],
-        superseded: [],
-        earlier: [],
-        unused: [],
-        findings: [],
-        droppedParagraphs: 0,
-        outcome: "skipped",
-        problems: [],
-        revisionAfter: null,
-      };
-      if (!parsed.ok) {
-        record.problems = [parsed.problem];
-        plans.push(record);
-        continue;
-      }
-      if (parsed.plan.newPage !== undefined && existing !== null) {
-        record.problems = ["The page already exists."];
-        plans.push(record);
-        continue;
-      }
-      const verification = verifyPagePlan({
-        body: beforeBody,
-        plan: {
-          pageId: record.pageId,
-          ...(parsed.plan.newPage === undefined ? {} : { newPage: parsed.plan.newPage }),
-          baseRevision: parsed.plan.baseRevision,
-          ...(parsed.plan.summary === undefined ? {} : { summary: parsed.plan.summary }),
-          edits: parsed.plan.edits,
-          uses: parsed.plan.uses,
-          unused: parsed.plan.unused,
-        },
-        pending: labelledNext,
-        applied: appliedClaims,
-        nextMarkerNumber,
-      });
-      record.findings = verification.findings;
-      if (parsed.plan.summary !== undefined) record.summary = parsed.plan.summary;
-      if (verification.ok) {
-        record.afterBody = verification.body;
-        record.used = verification.used;
-        record.superseded = verification.superseded.map((claim) => claim.claimId);
-        record.earlier = verification.earlier.map((claim) => claim.claimId);
-        record.unused = verification.unused;
-        record.droppedParagraphs = verification.droppedParagraphs.length;
-        record.outcome = "pending";
+      const existing = work.pageBySlug.get(slug) ?? null;
+      if (existing !== null) {
+        if (revisedPages >= limits.maxRevisedPages) continue;
+        revisedPages += 1;
       } else {
-        record.problems = [verification.reason];
+        if (createdPages >= limits.maxCreatedPages) continue;
+        createdPages += 1;
       }
-      plans.push(record);
+      candidates.push({ slug, claims: slugClaims, existing });
     }
-
-    findings.push(...plans.flatMap((plan) => plan.findings));
-    const pendingPlans = plans.filter((plan) => plan.outcome === "pending");
-    const pendingUnits = countChangedUnits(
-      memoryUnits,
-      artifactUnits,
-      kanbanUnits,
-      reportUnits,
-      stateByKey,
+    const weaveContext: PromptContext = {
+      pages: currentPages,
+      ownerEntries: promptOwnerEntries,
+      customInstructions: wiki.customInstructions,
+    };
+    const weaveTotal = candidates.length;
+    if (weaveTotal > 0) yield* reportProgress("Weaving", 0, weaveTotal);
+    const weaveCompletedRef = yield* Ref.make(0);
+    const pageResults = yield* Effect.forEach(
+      candidates,
+      (candidate) =>
+        Effect.gen(function* () {
+          const applied =
+            candidate.existing === null
+              ? []
+              : yield* WikiStore.listAppliedClaimsForPage(
+                  scopeOf(scopeId),
+                  candidate.existing.pageId,
+                ).pipe(
+                  Effect.mapError(
+                    () => new SuiteWikiError({ reason: "Could not read the wiki claims." }),
+                  ),
+                );
+          const pageAsk: { capped: boolean; failureProblem: string | null } = {
+            capped: false,
+            failureProblem: null,
+          };
+          const ask = Effect.fn(`${adapter.name}.askPage`)(function* (
+            prompt: string,
+            repair?: string,
+          ) {
+            const result = yield* runModelCall({
+              stage: "weave",
+              prompt,
+              ...(repair === undefined ? {} : { repair }),
+            });
+            if (result.kind === "ok") return result.text;
+            if (result.kind === "capped" || result.kind === "budget") {
+              pageAsk.capped = true;
+              return null;
+            }
+            pageAsk.failureProblem = result.problem;
+            return null;
+          });
+          const record = yield* weavePage({
+            slug: candidate.slug,
+            claims: candidate.claims,
+            existing: candidate.existing,
+            applied,
+            context: weaveContext,
+            ask,
+          });
+          const done = yield* Ref.updateAndGet(weaveCompletedRef, (count) => count + 1);
+          yield* reportProgress("Weaving", done, weaveTotal);
+          if (pageAsk.failureProblem !== null) {
+            if (record.outcome === "pending") {
+              record.problems = [...record.problems, pageAsk.failureProblem];
+              return record;
+            }
+            return skippedRecord({
+              slug: candidate.slug,
+              claims: candidate.claims,
+              existing: candidate.existing,
+              problem: pageAsk.failureProblem,
+            });
+          }
+          if (record.outcome === "skipped" && record.problems.length === 0 && pageAsk.capped) {
+            return null;
+          }
+          return record;
+        }),
+      { concurrency: MAX_MODEL_CONCURRENCY },
     );
+    const plans = pageResults.filter((plan): plan is PagePlanRecord => plan !== null);
+    const findings: Finding[] = plans.flatMap((plan) => plan.findings);
+    const freshStates = yield* WikiStore.listSourceStates(scopeOf(scopeId)).pipe(
+      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki state." })),
+    );
+    const freshByKey = new Map(
+      freshStates.map((state) => [
+        `${state.sourceKind}:${state.sourceRef}`,
+        parseSourceState(state),
+      ]),
+    );
+    const pendingUnits = loaded.allUnitEntries.filter((entry) =>
+      unitIsChanged(entry.unit, freshByKey.get(`${entry.unit.sourceKind}:${entry.unit.sourceRef}`)),
+    ).length;
     const pendingAfter = yield* WikiStore.countPendingClaims(scopeOf(scopeId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
     );
-    const state: WikiRunState = pendingPlans.length > 0 ? "planned" : "noop";
-    const summary = `${counted(sourcesRead, "source", "sources")}, ${counted(pendingPlans.length, "page planned", "pages planned")}, ${counted(pendingAfter, "claim waiting", "claims waiting")}${capped ? "; daily cap reached" : ""}`;
+    const failedSummary =
+      modelReplies === 0 && modelFailureProblem !== null
+        ? modelFailureProblem
+        : extractTotal > 0 &&
+            failedExtractBatches === extractTotal &&
+            lastExtractParseProblem !== null &&
+            modelFailureProblem === null
+          ? lastExtractParseProblem
+          : null;
+    const pendingPlans = plans.filter((plan) => plan.outcome === "pending");
+    const state: WikiRunState =
+      failedSummary !== null ? "failed" : pendingPlans.length > 0 ? "planned" : "noop";
+    const summary =
+      failedSummary !== null
+        ? failedSummary
+        : `${counted(loaded.sourcesRead, "source", "sources")}, ${counted(pendingPlans.length, "page planned", "pages planned")}, ${counted(pendingAfter, "claim waiting", "claims waiting")}${capped ? "; daily cap reached" : ""}`;
     const finalResult: RunResult = {
       dropped,
       findings,
       pendingUnits,
-      sourcesRead,
+      sourcesRead: loaded.sourcesRead,
       claimsExtracted,
       capped,
       pagesRestored: 0,
@@ -1615,10 +2101,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         }),
       )
       .pipe(Effect.mapError(() => new SuiteWikiError({ reason: "Could not store the wiki run." })));
-    if (!committed.owned) {
-      yield* adapter.markMovedAway(scopeId, input.runId);
-      return;
-    }
+    if (!committed.owned) return yield* Effect.fail(abortRun("moved"));
     yield* adapter.refresh(scopeId);
     yield* Effect.logInfo(`${adapter.name} run finished`, {
       scopeId,
@@ -2380,65 +2863,3 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     }),
   };
 });
-
-interface ExtractedUnitHash {
-  readonly path: string | null;
-  readonly hash: string;
-  readonly chars: number;
-}
-
-const parseUnitsJson = (json: string | null): ExtractedUnitHash[] => {
-  if (json === null) return [];
-  try {
-    const value: unknown = JSON.parse(json);
-    if (!Array.isArray(value)) return [];
-    return value.filter(
-      (entry): entry is ExtractedUnitHash =>
-        typeof entry === "object" &&
-        entry !== null &&
-        typeof (entry as { readonly hash?: unknown }).hash === "string",
-    );
-  } catch {
-    return [];
-  }
-};
-
-const countChangedUnits = (
-  memories: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>,
-  artifacts: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>,
-  kanbanCards: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>,
-  reports: ReadonlyArray<{ readonly unit: Unit; readonly changed: boolean }>,
-  stateByKey: ReadonlyMap<
-    string,
-    {
-      readonly sourceKind: string;
-      readonly sourceRef: string;
-      readonly version: string;
-      readonly unitsJson: string | null;
-    }
-  >,
-): number => {
-  const isChanged = (unit: Unit): boolean => {
-    const state = stateByKey.get(`${unit.sourceKind}:${unit.sourceRef}`);
-    if (unit.sourceKind === "report") return state === undefined;
-    if (unit.sourceKind === "memory")
-      return state === undefined || state.version !== unit.sourceVersion;
-    if (unit.sourceKind !== "artifact" && unit.sourceKind !== "kanban") return true;
-    if (state === undefined || state.unitsJson === null) return true;
-    try {
-      const value: unknown = JSON.parse(state.unitsJson);
-      if (!Array.isArray(value)) return true;
-      return !value.some(
-        (entry) =>
-          typeof entry === "object" &&
-          entry !== null &&
-          (entry as { readonly hash?: unknown }).hash === unit.hash,
-      );
-    } catch {
-      return true;
-    }
-  };
-  return [...memories, ...artifacts, ...kanbanCards, ...reports].filter((entry) =>
-    isChanged(entry.unit),
-  ).length;
-};

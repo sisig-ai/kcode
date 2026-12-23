@@ -2,7 +2,13 @@ import type { WikiPagePlanOutcome } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 
 import { markersIn } from "./markdown.ts";
-import { parsePagePlan, verifyPagePlan, type AppliedClaim, type PendingClaim } from "./plan.ts";
+import {
+  parsePagePlan,
+  verifyPagePlan,
+  type AppliedClaim,
+  type HeldReason,
+  type PendingClaim,
+} from "./plan.ts";
 import {
   DEFAULT_WIKI_RULES,
   extractPrompt,
@@ -41,6 +47,8 @@ export type PagePlanRecord = {
   outcome: WikiPagePlanOutcome;
   problems: string[];
   revisionAfter: number | null;
+  heldReason?: HeldReason;
+  autoApplied?: boolean;
 };
 
 export type PromptContext = {

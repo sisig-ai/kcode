@@ -159,6 +159,7 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
     readonly pageCount: number;
     readonly lastRunAt: string | null;
     readonly lastRunState: string | null;
+    readonly lastRunSummary: string | null;
     readonly pageUpdatedAt: string | null;
     readonly pendingClaims: number;
   }>`
@@ -172,6 +173,9 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
         (SELECT state FROM ${sql.literal(scope.tables.runs)}
           WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
           ORDER BY created_at DESC, rowid DESC LIMIT 1) AS "lastRunState",
+        (SELECT summary FROM ${sql.literal(scope.tables.runs)}
+          WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
+          ORDER BY created_at DESC, rowid DESC LIMIT 1) AS "lastRunSummary",
         (SELECT MAX(updated_at) FROM ${sql.literal(scope.tables.pages)}
           WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id})
           AS "pageUpdatedAt",
@@ -185,6 +189,17 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
   const lastRunState =
     row?.lastRunState != null && isWikiRunState(row.lastRunState) ? row.lastRunState : null;
   const pageUpdatedAt = row?.pageUpdatedAt ?? null;
+  const stampParts = [
+    enabled ? "1" : "0",
+    schedule,
+    autoApply ? "1" : "0",
+    pageCount,
+    lastRunAt ?? "",
+    lastRunState ?? "",
+    pageUpdatedAt ?? "",
+    row?.pendingClaims ?? 0,
+  ];
+  if (lastRunState === "claimed") stampParts.push(row?.lastRunSummary ?? "");
   return {
     enabled,
     schedule,
@@ -192,16 +207,7 @@ export const readWikiSummary = Effect.fn("WikiStore.readWikiSummary")(function* 
     pageCount,
     lastRunAt,
     lastRunState,
-    stamp: [
-      enabled ? "1" : "0",
-      schedule,
-      autoApply ? "1" : "0",
-      pageCount,
-      lastRunAt ?? "",
-      lastRunState ?? "",
-      pageUpdatedAt ?? "",
-      row?.pendingClaims ?? 0,
-    ].join(":"),
+    stamp: stampParts.join(":"),
   };
 });
 
@@ -215,6 +221,23 @@ export const listSourceStates = Effect.fn("WikiStore.listSourceStates")(function
       FROM ${sql.literal(scope.tables.sourceState)}
       WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
     `;
+});
+
+export const readSourceState = Effect.fn("WikiStore.readSourceState")(function* (
+  scope: WikiScope,
+  sourceKind: string,
+  sourceRef: string,
+) {
+  const sql = yield* SqlClient.SqlClient;
+  const rows = yield* sql<WikiSourceStateRow>`
+      SELECT source_kind AS "sourceKind", source_ref AS "sourceRef", version,
+             units_json AS "unitsJson"
+      FROM ${sql.literal(scope.tables.sourceState)}
+      WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
+        AND source_kind = ${sourceKind} AND source_ref = ${sourceRef}
+      LIMIT 1
+    `;
+  return rows[0] ?? null;
 });
 
 export const listActivePages = Effect.fn("WikiStore.listActivePages")(function* (scope: WikiScope) {
@@ -404,6 +427,71 @@ export const readLatestIngestRun = Effect.fn("WikiStore.readLatestIngestRun")(fu
       LIMIT 1
     `;
   return rows[0] ?? null;
+});
+
+export const listPlannedRuns = Effect.fn("WikiStore.listPlannedRuns")(function* (scope: WikiScope) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql<WikiRunRow>`
+      SELECT ${sql.literal(runColumnsOf(scope))}
+      FROM ${sql.literal(scope.tables.runs)}
+      WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id} AND state = 'planned'
+      ORDER BY created_at, rowid
+    `;
+});
+
+export const reserveAttempt = Effect.fn("WikiStore.reserveAttempt")(function* (
+  scope: WikiScope,
+  input: {
+    readonly runId: string;
+    readonly localDate: string;
+    readonly cap: number;
+    readonly scope: "run" | "day";
+    readonly chars: number;
+  },
+) {
+  const sql = yield* SqlClient.SqlClient;
+  return yield* sql.withTransaction(
+    Effect.gen(function* () {
+      const runRows = yield* sql<{ readonly state: string; readonly calls: number }>`
+          SELECT state, calls FROM ${sql.literal(scope.tables.runs)}
+          WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
+            AND run_id = ${input.runId}
+          LIMIT 1
+        `;
+      const run = runRows[0];
+      if (run === undefined || run.state !== "claimed") return "not_claimed" as const;
+      const calls =
+        input.scope === "run"
+          ? run.calls
+          : ((yield* sql<{ readonly calls: number }>`
+              SELECT COALESCE(SUM(calls), 0) AS "calls"
+              FROM ${sql.literal(scope.tables.runs)}
+              WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
+                AND local_date = ${input.localDate}
+            `)[0]?.calls ?? 0);
+      if (calls >= input.cap) return "capped" as const;
+      yield* sql`
+          UPDATE ${sql.literal(scope.tables.runs)}
+          SET calls = calls + 1, input_chars = input_chars + ${input.chars}
+          WHERE ${sql.literal(scope.tables.scopeColumn)} = ${scope.id}
+            AND run_id = ${input.runId} AND state = 'claimed'
+        `;
+      return "reserved" as const;
+    }),
+  );
+});
+
+export const updateRunSummary = Effect.fn("WikiStore.updateRunSummary")(function* (input: {
+  readonly scope: WikiScope;
+  readonly runId: string;
+  readonly summary: string;
+}) {
+  const sql = yield* SqlClient.SqlClient;
+  yield* sql`
+      UPDATE ${sql.literal(input.scope.tables.runs)} SET summary = ${input.summary}
+      WHERE ${sql.literal(input.scope.tables.scopeColumn)} = ${input.scope.id}
+        AND run_id = ${input.runId} AND state = 'claimed'
+    `;
 });
 
 export const readDailyRun = Effect.fn("WikiStore.readDailyRun")(function* (
