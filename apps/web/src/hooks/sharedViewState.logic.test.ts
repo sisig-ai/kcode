@@ -1,11 +1,24 @@
-import type { ClientViewStateEntry } from "@kcode/contracts";
-import { describe, expect, it } from "vite-plus/test";
+import type {
+  ClientViewStateEntry,
+  ClientViewStateKey,
+  ClientViewStateSetInput,
+  ClientViewStateSetResult,
+} from "@kcode/contracts";
+import { EnvironmentId } from "@kcode/contracts";
+import type { AtomCommandResult } from "@kcode/client-runtime/state/runtime";
+import { AsyncResult } from "effect/reactivity";
+import { afterEach, describe, expect, it, vi } from "vite-plus/test";
 
 import {
   decideSharedViewStateSnapshot,
   decideSharedViewStateChanged,
   initialSharedViewState,
 } from "./sharedViewState.logic";
+import { createSharedViewStateSession } from "./sharedViewStateSession";
+
+type WriteResult = AtomCommandResult<ClientViewStateSetResult, unknown>;
+const ENTRY_KEY = "threadsSectionCollapsed" as const;
+const THEME_KEY = "theme" as const;
 
 const entry = (
   key: ClientViewStateEntry["key"],
@@ -119,6 +132,22 @@ describe("shared view state decisions", () => {
     expect(decision.adoptions.map((adoption) => adoption.key)).toEqual(["customThemes", "theme"]);
   });
 
+  it("writes the local value on desktop when the snapshot rev is not newer and local differs", () => {
+    const state = {
+      ...initialSharedViewState({ threadsSectionCollapsed: 4 }),
+      snapshotReceived: true,
+    };
+    const decision = decideSharedViewStateSnapshot({
+      state,
+      entries: [entry("threadsSectionCollapsed", "false", 4)],
+      local: { threadsSectionCollapsed: "true" },
+      isDesktop: true,
+    });
+
+    expect(decision.adoptions).toEqual([]);
+    expect(decision.writes).toEqual([{ key: "threadsSectionCollapsed", value: "true" }]);
+  });
+
   it("lets a pending local write win over an older incoming entry", () => {
     const state = {
       ...initialSharedViewState({ theme: 1 }),
@@ -133,5 +162,102 @@ describe("shared view state decisions", () => {
 
     expect(decision.adoption).toBeNull();
     expect(decision.state.pending).toEqual({ theme: "grove" });
+  });
+});
+
+describe("shared view state session", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("keeps the last local value through an in-flight write and emits accepted writes", async () => {
+    vi.useFakeTimers();
+    const local: Partial<Record<ClientViewStateKey, string | null>> = {};
+    const writes: Array<ClientViewStateSetInput> = [];
+    const replies: Array<(result: WriteResult) => void> = [];
+    let emitCount = 0;
+    let themeChanges = 0;
+    const session = createSharedViewStateSession({
+      envId: EnvironmentId.make("env-1"),
+      initialState: initialSharedViewState(),
+      isDesktop: true,
+      readLocal: (key) => local[key] ?? null,
+      readAllLocal: () => ({ ...local }),
+      applyAdoptions: (adoptions) => {
+        for (const adoption of adoptions) local[adoption.key] = adoption.value;
+      },
+      onRevs: () => {},
+      onThemeChanged: () => {
+        themeChanges += 1;
+      },
+      emitChange: () => {
+        emitCount += 1;
+      },
+      write: (input) => {
+        const { onlyIfMissing, ...setInput } = input;
+        writes.push({ ...setInput, ...(onlyIfMissing === true ? { onlyIfMissing: true } : {}) });
+        return new Promise<WriteResult>((resolve) => {
+          replies.push(resolve);
+        });
+      },
+      scheduleTimer: (callback, delayMs) => setTimeout(callback, delayMs) as unknown as number,
+      clearTimer: (handle) => clearTimeout(handle),
+      isConnectionFailure: () => false,
+      onWriteFailure: () => {},
+      onRejectedWrite: () => {},
+    });
+    try {
+      session.handleEvent({
+        type: "snapshot",
+        entries: [{ key: ENTRY_KEY, value: "false", rev: 1 }],
+      });
+
+      local[ENTRY_KEY] = "true";
+      session.recordLocalChange(ENTRY_KEY);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes).toEqual([{ key: ENTRY_KEY, value: "true" }]);
+
+      local[ENTRY_KEY] = "false";
+      session.recordLocalChange(ENTRY_KEY);
+      const emittedBeforeReply = emitCount;
+      replies.shift()!(
+        AsyncResult.success({
+          entry: { key: ENTRY_KEY, value: "true", rev: 2 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(local[ENTRY_KEY]).toBe("false");
+      expect(emitCount).toBeGreaterThan(emittedBeforeReply);
+
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes).toEqual([
+        { key: ENTRY_KEY, value: "true" },
+        { key: ENTRY_KEY, value: "false" },
+      ]);
+      replies.shift()!(
+        AsyncResult.success({
+          entry: { key: ENTRY_KEY, value: "false", rev: 3 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes).toHaveLength(2);
+
+      local[THEME_KEY] = "grove";
+      session.recordLocalChange(THEME_KEY);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes.at(-1)).toEqual({ key: THEME_KEY, value: "grove" });
+      const emittedBeforeThemeReply = emitCount;
+      replies.shift()!(
+        AsyncResult.success({
+          entry: { key: THEME_KEY, value: "grove", rev: 4 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(emitCount).toBeGreaterThan(emittedBeforeThemeReply);
+      expect(themeChanges).toBeGreaterThan(0);
+      expect(session.state.pending).toEqual({});
+    } finally {
+      session.dispose();
+    }
   });
 });

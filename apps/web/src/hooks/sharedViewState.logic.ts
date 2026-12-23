@@ -189,7 +189,16 @@ export function decideSharedViewStateSnapshot(input: {
   for (const entry of sortedEntries([...incoming.values()])) {
     serverValues[entry.key] = entry.value;
     const lastSeen = revs[entry.key];
-    if (input.isDesktop && lastSeen !== undefined && entry.rev <= lastSeen) continue;
+    if (input.isDesktop && lastSeen !== undefined && entry.rev <= lastSeen) {
+      const localValue = input.local[entry.key] ?? null;
+      if (
+        !Object.hasOwn(pending, entry.key) &&
+        !sameSharedValue(entry.key, entry.value, localValue)
+      ) {
+        writes.push({ key: entry.key, value: localValue });
+      }
+      continue;
+    }
     revs[entry.key] = entry.rev;
     if (Object.hasOwn(pending, entry.key)) {
       if (pending[entry.key] === entry.value) delete pending[entry.key];

@@ -1,20 +1,26 @@
+import type { AtomCommandResult } from "@kcode/client-runtime/state/runtime";
 import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
-  isAtomCommandInterrupted,
+  isAtomCommandOutcomeUnknown,
   runAtomCommand,
+  squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
+import { EnvironmentRpcUnavailableError } from "@kcode/client-runtime/rpc";
+import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import {
   CLIENT_VIEW_STATE_KEYS,
   EnvironmentId,
   WS_METHODS,
   type ClientViewStateEntry,
-  type ClientViewStateEvent,
   type ClientViewStateKey,
 } from "@kcode/contracts";
 import { AsyncResult } from "effect/reactivity";
+import * as Schema from "effect/Schema";
 import * as Stream from "effect/Stream";
+import { getMessages, msg } from "gt-react";
 
+import { stackedThreadToast, toastManager } from "../components/ui/toast";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { isElectron } from "../env";
 import { isHostedStaticApp } from "../hostedPairing";
@@ -33,7 +39,6 @@ import {
 } from "../themePalette";
 import { parsePersistedState, useUiStateStore, type PersistedUiState } from "../uiStateStore";
 import {
-  decideSharedViewStateChanged,
   decideSharedViewStateSnapshot,
   initialSharedViewState,
   isNonEmptySharedValue,
@@ -41,7 +46,6 @@ import {
   sameSharedValue,
   type SharedIdCollectionKey,
   type SharedViewStateAdoption,
-  type SharedViewStateDecisionState,
   type SharedViewStateRevs,
   type SharedViewStateValueMap,
 } from "./sharedViewState.logic";
@@ -50,10 +54,13 @@ import {
   registerSharedViewStateQueries,
   subscribeSharedViewStateChanges,
 } from "./sharedViewStateBridge";
+import {
+  createSharedViewStateSession,
+  type SharedViewStateSession,
+} from "./sharedViewStateSession";
 import { writeLocalStorageRaw } from "./useLocalStorage";
 import { refreshTheme, THEME_STORAGE_KEY } from "./useTheme";
 
-const WRITE_DEBOUNCE_MS = 400;
 const REVS_STORAGE_KEY_PREFIX = "kcode:client-view-state-revs:v1:";
 
 const STORAGE_KEYS: Readonly<Record<ClientViewStateKey, string | null>> = {
@@ -101,12 +108,7 @@ const clientViewStateSetCommand = createEnvironmentRpcCommand(connectionAtomRunt
   },
 });
 
-interface ActiveSession {
-  readonly envId: EnvironmentId;
-  state: SharedViewStateDecisionState;
-  readonly timers: Map<ClientViewStateKey, number>;
-  adopting: boolean;
-}
+const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
 
 interface AdoptionFlags {
   readonly customThemes: boolean;
@@ -115,7 +117,7 @@ interface AdoptionFlags {
 
 const NO_ADOPTION_FLAGS: AdoptionFlags = { customThemes: false, theme: false };
 
-let activeSession: ActiveSession | null = null;
+let activeSession: SharedViewStateSession | null = null;
 let deferredTheme: { readonly envId: EnvironmentId; readonly value: string } | null = null;
 
 function hasSharedThemeSelection(): boolean {
@@ -247,10 +249,10 @@ function applyUiStateCollectionAdoption(key: UiStateCollectionKey, value: string
   }
 }
 
-function applyAdoption(session: ActiveSession, adoption: SharedViewStateAdoption): AdoptionFlags {
+function applyAdoption(envId: EnvironmentId, adoption: SharedViewStateAdoption): AdoptionFlags {
   const { key, value } = adoption;
   if (key === "theme" && value !== null && !isKnownThemePreference(value)) {
-    deferredTheme = { envId: session.envId, value };
+    deferredTheme = { envId, value };
     return NO_ADOPTION_FLAGS;
   }
   if (isSharedIdCollectionKey(key)) {
@@ -276,13 +278,13 @@ function applyAdoption(session: ActiveSession, adoption: SharedViewStateAdoption
 }
 
 function applyAdoptions(
-  session: ActiveSession,
+  envId: EnvironmentId,
   adoptions: ReadonlyArray<SharedViewStateAdoption>,
 ): void {
   let customThemes = false;
   let theme = false;
   for (const adoption of adoptions) {
-    const flags = applyAdoption(session, adoption);
+    const flags = applyAdoption(envId, adoption);
     customThemes ||= flags.customThemes;
     theme ||= flags.theme;
   }
@@ -299,187 +301,28 @@ function retryDeferredTheme(): void {
   const { value } = deferredTheme;
   deferredTheme = null;
   if (sameSharedValue("theme", value, readLocalSharedValue("theme"))) return;
-  activeSession.adopting = true;
-  applyAdoptions(activeSession, [{ key: "theme", value }]);
-  activeSession.adopting = false;
+  activeSession.adopt([{ key: "theme", value }]);
   emitSharedViewStateChange();
 }
 
-function cancelTimer(session: ActiveSession, key: ClientViewStateKey): void {
-  const timer = session.timers.get(key);
-  if (timer === undefined) return;
-  window.clearTimeout(timer);
-  session.timers.delete(key);
-}
-
-function valueMatchesServer(
-  state: SharedViewStateDecisionState,
-  key: ClientViewStateKey,
-  value: string | null,
-): boolean {
-  const serverValue = Object.hasOwn(state.serverValues, key)
-    ? (state.serverValues[key] ?? null)
-    : null;
-  return sameSharedValue(key, value, serverValue);
-}
-
-function scheduleWrite(session: ActiveSession, key: ClientViewStateKey, delayMs: number): void {
-  cancelTimer(session, key);
-  const timer = window.setTimeout(() => {
-    session.timers.delete(key);
-    void flushWrite(session, key);
-  }, delayMs);
-  session.timers.set(key, timer);
-}
-
-function recordLocalChange(session: ActiveSession, key: ClientViewStateKey): void {
-  if (key === "theme") deferredTheme = null;
-  const state = session.state;
-  const value = readLocalSharedValue(key);
-  if (state.snapshotReceived && valueMatchesServer(state, key, value)) {
-    if (Object.hasOwn(state.pending, key)) {
-      cancelTimer(session, key);
-      const pending = { ...state.pending };
-      delete pending[key];
-      session.state = { ...state, pending };
-    }
-    return;
-  }
-  session.state = { ...state, pending: { ...state.pending, [key]: value } };
-  if (session.state.snapshotReceived) scheduleWrite(session, key, WRITE_DEBOUNCE_MS);
-}
-
-function applyOwnWriteResult(
-  session: ActiveSession,
-  key: ClientViewStateKey,
-  sentValue: string | null,
-  entry: ClientViewStateEntry,
-): void {
-  const state = session.state;
-  const lastSeen = state.revs[key];
-  const acceptRev = lastSeen === undefined || entry.rev >= lastSeen;
-  const revs = acceptRev ? { ...state.revs, [key]: entry.rev } : state.revs;
-  const serverValues = acceptRev
-    ? { ...state.serverValues, [key]: entry.value }
-    : state.serverValues;
-  const pending = { ...state.pending };
-  let pendingCleared = false;
-  if (Object.hasOwn(pending, key) && pending[key] === sentValue) {
-    delete pending[key];
-    pendingCleared = true;
-  }
-  session.state = { ...state, revs, serverValues, pending };
-  if (acceptRev) writeStoredRevs(session.envId, revs);
-  if (pendingCleared) cancelTimer(session, key);
-  if (key === "theme") deferredTheme = null;
-  if (
-    acceptRev &&
-    !Object.hasOwn(pending, key) &&
-    !sameSharedValue(key, entry.value, readLocalSharedValue(key))
-  ) {
-    session.adopting = true;
-    applyAdoptions(session, [{ key, value: entry.value }]);
-    session.adopting = false;
-    emitSharedViewStateChange();
-  }
-}
-
-async function flushWrite(session: ActiveSession, key: ClientViewStateKey): Promise<void> {
-  if (activeSession !== session || !session.state.snapshotReceived) return;
-  if (!Object.hasOwn(session.state.pending, key)) return;
-  const value = session.state.pending[key] ?? null;
-  if (valueMatchesServer(session.state, key, value)) {
-    const pending = { ...session.state.pending };
-    delete pending[key];
-    session.state = { ...session.state, pending };
-    return;
-  }
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    clientViewStateSetCommand,
-    { environmentId: session.envId, input: { key, value } },
-    { reportFailure: false, reportDefect: false },
-  );
-  if (activeSession !== session) return;
-  if (result._tag === "Success") {
-    applyOwnWriteResult(session, key, value, result.value.entry);
-  } else if (!isAtomCommandInterrupted(result)) {
-    console.debug("[CLIENT_VIEW_STATE] write failed", { key });
-  }
-}
-
-async function sendSeed(
-  session: ActiveSession,
-  key: ClientViewStateKey,
-  value: string | null,
-): Promise<void> {
-  const result = await runAtomCommand(
-    appAtomRegistry,
-    clientViewStateSetCommand,
-    { environmentId: session.envId, input: { key, value, onlyIfMissing: true } },
-    { reportFailure: false, reportDefect: false },
-  );
-  if (activeSession !== session) return;
-  if (result._tag === "Success") {
-    applyOwnWriteResult(session, key, null, result.value.entry);
-  } else if (!isAtomCommandInterrupted(result)) {
-    console.debug("[CLIENT_VIEW_STATE] seed failed", { key });
-  }
-}
-
-function handleEvent(session: ActiveSession, event: ClientViewStateEvent): void {
-  if (event.type === "snapshot") {
-    deferredTheme = null;
-    const decision = decideSharedViewStateSnapshot({
-      state: session.state,
-      entries: event.entries,
-      local: readLocalValues(),
-      isDesktop: isElectron,
-    });
-    session.state = decision.state;
-    writeStoredRevs(session.envId, decision.state.revs);
-    session.adopting = true;
-    applyAdoptions(session, decision.adoptions);
-    session.adopting = false;
-    for (const write of decision.writes) {
-      if (write.onlyIfMissing === true) void sendSeed(session, write.key, write.value);
-      else scheduleWrite(session, write.key, WRITE_DEBOUNCE_MS);
-    }
-    emitSharedViewStateChange();
-    return;
-  }
-
-  const previous = session.state;
-  const decision = decideSharedViewStateChanged({
-    state: previous,
-    entry: event.entry,
-    local: readLocalValues(),
+function reportRejectedWrite(result: Parameters<typeof squashAtomCommandFailure>[0]): void {
+  void getMessages().then((m) => {
+    const error = squashAtomCommandFailure(result);
+    toastManager.add(
+      stackedThreadToast({
+        type: "error",
+        title: m(msg("Setting not saved")),
+        description: thrownErrorMessage(error, m) ?? m(msg("Could not save. Try again.")),
+      }),
+    );
   });
-  if (decision.state === previous) return;
-  session.state = decision.state;
-  writeStoredRevs(session.envId, decision.state.revs);
-  if (event.entry.key === "theme") deferredTheme = null;
-  if (
-    Object.hasOwn(previous.pending, event.entry.key) &&
-    !Object.hasOwn(decision.state.pending, event.entry.key)
-  ) {
-    cancelTimer(session, event.entry.key);
-  }
-  if (decision.adoption !== null) {
-    session.adopting = true;
-    applyAdoptions(session, [decision.adoption]);
-    session.adopting = false;
-  }
-  emitSharedViewStateChange();
 }
 
-function flushAll(session: ActiveSession): void {
-  if (!session.state.snapshotReceived) return;
-  for (const key of CLIENT_VIEW_STATE_KEYS) {
-    if (!Object.hasOwn(session.state.pending, key)) continue;
-    cancelTimer(session, key);
-    void flushWrite(session, key);
-  }
+function isConnectionWriteFailure(
+  result: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
+): boolean {
+  if (isAtomCommandOutcomeUnknown(result)) return true;
+  return isEnvironmentRpcUnavailable(squashAtomCommandFailure(result));
 }
 
 export function startSharedViewState(): () => void {
@@ -494,11 +337,8 @@ export function startSharedViewState(): () => void {
   let unsubscribeEvents: (() => void) | null = null;
 
   const detach = () => {
-    if (activeSession !== null) {
-      for (const timer of activeSession.timers.values()) window.clearTimeout(timer);
-      activeSession.timers.clear();
-      activeSession = null;
-    }
+    activeSession?.dispose();
+    activeSession = null;
     unsubscribeEvents?.();
     unsubscribeEvents = null;
     releaseSubscription?.();
@@ -519,12 +359,43 @@ export function startSharedViewState(): () => void {
     detach();
     if (next === null) return;
     activeEnv = next;
-    const session: ActiveSession = {
+    const session = createSharedViewStateSession({
       envId: next,
-      state: initialSharedViewState(readStoredRevs(next)),
-      timers: new Map(),
-      adopting: false,
-    };
+      initialState: initialSharedViewState(readStoredRevs(next)),
+      isDesktop: isElectron,
+      readLocal: readLocalSharedValue,
+      readAllLocal: readLocalValues,
+      applyAdoptions: (adoptions) => applyAdoptions(next, adoptions),
+      onRevs: (revs) => writeStoredRevs(next, revs),
+      onThemeChanged: () => {
+        deferredTheme = null;
+      },
+      emitChange: emitSharedViewStateChange,
+      write: ({ key, value, onlyIfMissing }) =>
+        runAtomCommand(
+          appAtomRegistry,
+          clientViewStateSetCommand,
+          {
+            environmentId: next,
+            input: {
+              key,
+              value,
+              ...(onlyIfMissing === true ? { onlyIfMissing: true } : {}),
+            },
+          },
+          { reportFailure: false, reportDefect: false },
+        ),
+      scheduleTimer: (callback, delayMs) => window.setTimeout(callback, delayMs),
+      clearTimer: (handle) => window.clearTimeout(handle),
+      isConnectionFailure: isConnectionWriteFailure,
+      onWriteFailure: (key, phase) => {
+        console.debug(
+          phase === "seed" ? "[CLIENT_VIEW_STATE] seed failed" : "[CLIENT_VIEW_STATE] write failed",
+          { key },
+        );
+      },
+      onRejectedWrite: reportRejectedWrite,
+    });
     activeSession = session;
     const eventAtom = clientViewStateSubscription({ environmentId: next, input: {} });
     releaseSubscription = appAtomRegistry.mount(eventAtom);
@@ -533,19 +404,18 @@ export function startSharedViewState(): () => void {
       (result) => {
         if (activeSession !== session) return;
         const event = AsyncResult.getOrElse(result, () => null);
-        if (event !== null) handleEvent(session, event);
+        if (event !== null) session.handleEvent(event);
       },
       { immediate: true },
     );
   };
 
   const unsubscribeChanges = subscribeSharedViewStateChanges((key) => {
-    if (activeSession === null) return;
-    recordLocalChange(activeSession, key);
+    activeSession?.recordLocalChange(key);
   });
   const unsubscribeCustomThemes = subscribeToCustomThemes(retryDeferredTheme);
   const onPageHide = () => {
-    if (activeSession !== null) flushAll(activeSession);
+    activeSession?.flushAll();
   };
   window.addEventListener("pagehide", onPageHide);
 
@@ -573,20 +443,12 @@ export function startSharedViewState(): () => void {
 export function __applySharedViewStateSnapshotForTests(
   entries: ReadonlyArray<ClientViewStateEntry>,
 ): void {
-  const session: ActiveSession = {
-    envId: EnvironmentId.make("shared-view-state-test"),
-    state: initialSharedViewState(),
-    timers: new Map(),
-    adopting: false,
-  };
+  const envId = EnvironmentId.make("shared-view-state-test");
   const decision = decideSharedViewStateSnapshot({
-    state: session.state,
+    state: initialSharedViewState(),
     entries,
     local: readLocalValues(),
     isDesktop: false,
   });
-  session.state = decision.state;
-  session.adopting = true;
-  applyAdoptions(session, decision.adoptions);
-  session.adopting = false;
+  applyAdoptions(envId, decision.adoptions);
 }
