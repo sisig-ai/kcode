@@ -2457,6 +2457,76 @@ it.effect("rejects a reply over 16 KiB and retries with a bounded repair prompt"
   );
 });
 
+it.effect(
+  "an oversized weave reply triggers a too-large repair and repeated oversize leaves a useful problem",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* seedMemory(sql, "alpha", "Alpha fact is durable and recorded.");
+        yield* seedMemory(sql, "beta", "Beta fact is durable and recorded.");
+        const oversized = "x".repeat(16 * 1024 + 1);
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              extractUnitBlocks(prompt).map((block) => {
+                const quote =
+                  block.ref === "alpha"
+                    ? "Alpha fact is durable and recorded."
+                    : "Beta fact is durable and recorded.";
+                return {
+                  unit: block.id,
+                  claims: [
+                    claim({
+                      text: quote,
+                      quote,
+                      newPage: newPage(block.ref, block.ref, "entities"),
+                    }),
+                  ],
+                };
+              }),
+            );
+          }
+          if (prompt.includes('"slug":"beta"')) return oversized;
+          if (!prompt.includes("Your previous reply was rejected")) return oversized;
+          return weaveReply({
+            edits: [
+              {
+                op: "add_section",
+                path: "Facts",
+                text: "Alpha fact is durable and recorded. [^c1]",
+              },
+            ],
+          });
+        };
+        yield* TestClock.setTime(BASE_MS);
+        const runId = yield* wiki.synthesize(SUITE);
+        yield* drain(400);
+        const repairPrompts = harness.calls
+          .filter((call) => call.prompt.includes("Your previous reply was rejected"))
+          .map((call) => call.prompt);
+        assert.lengthOf(repairPrompts, 2);
+        assert.isTrue(
+          repairPrompts.every(
+            (prompt) =>
+              prompt.includes("The reply was too large.") &&
+              !prompt.includes("no JSON object found") &&
+              utf8Bytes(prompt) <= 32 * 1024,
+          ),
+        );
+        const detail = yield* wiki.readRun(SUITE, runId);
+        assert.equal(detail.run.state, "planned");
+        assert.equal(detail.pages.find((page) => page.slug === "alpha")?.outcome, "pending");
+        const beta = detail.pages.find((page) => page.slug === "beta");
+        assert.equal(beta?.outcome, "skipped");
+        assert.include(beta?.problems.join(" ") ?? "", "The reply was too large.");
+        assert.notInclude(beta?.problems.join(" ") ?? "", "no JSON object found");
+      }),
+    );
+  },
+);
+
 it.effect("changing one source only reweaves its page and an unchanged run makes no call", () => {
   const test = makeTest();
   return test.run(({ wiki, sql, harness }) =>
@@ -2681,6 +2751,35 @@ it.effect("a malformed unrelated extract still leaves a pending weave reviewable
     }),
   );
 });
+
+it.effect(
+  "a malformed extract whose repair fails permanently fails the run instead of noop",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* seedMemory(sql, "fact", "One durable fact goes here.");
+        harness.replies.push("not json");
+        harness.failWhen = ({ stage, index }) =>
+          stage === "extract" && index === 1 ? "401 unauthorized" : null;
+        yield* TestClock.setTime(BASE_MS);
+        const runId = yield* wiki.synthesize(SUITE);
+        yield* drain();
+        assert.lengthOf(harness.calls, 2);
+        assert.include(harness.calls[1]?.prompt ?? "", "Your previous reply was rejected");
+        const runs = yield* runRows(sql);
+        assert.lengthOf(runs, 1);
+        assert.equal(runs[0]?.state, "failed");
+        assert.equal(runs[0]?.summary, "The model call failed.");
+        const detail = yield* wiki.readRun(SUITE, runId);
+        assert.equal(detail.run.state, "failed");
+        assert.lengthOf(detail.pages, 0);
+        assert.lengthOf(yield* claimRows(sql), 0);
+      }),
+    );
+  },
+);
 
 it.effect(
   "a timed-out page leaves good siblings applicable and a retry touches only the failed page",
