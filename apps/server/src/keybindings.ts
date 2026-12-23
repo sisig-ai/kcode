@@ -8,7 +8,9 @@ import {
   ResolvedKeybindingsConfig,
   type ServerRemoveKeybindingInput,
   type ServerUpsertKeybindingInput,
+  MODEL_PICKER_JUMP_KEYBINDING_COMMANDS,
   ServerConfigIssue,
+  THREAD_JUMP_KEYBINDING_COMMANDS,
 } from "@kcode/contracts";
 import * as Array from "effect/Array";
 import * as Cache from "effect/Cache";
@@ -144,6 +146,16 @@ const LATE_DEFAULT_KEYBINDINGS: ReadonlyArray<{
     add: defaultKeybinding("usage.period.quarter", "mod+alt+4"),
     replaceWith: defaultKeybinding("usage.period.quarter", "mod+shift+4"),
   },
+  ...THREAD_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
+    id: `${command}:ctrl+alt+${index + 1}`,
+    match: defaultKeybinding(command, `mod+${index + 1}`),
+    add: defaultKeybinding(command, `ctrl+alt+${index + 1}`),
+  })),
+  ...MODEL_PICKER_JUMP_KEYBINDING_COMMANDS.map((command, index) => ({
+    id: `${command}:ctrl+alt+${index + 1}`,
+    match: defaultKeybinding(command, `mod+${index + 1}`),
+    add: defaultKeybinding(command, `ctrl+alt+${index + 1}`),
+  })),
 ];
 
 function keybindingShortcutContext(rule: KeybindingRule): string | null {

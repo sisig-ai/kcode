@@ -289,6 +289,37 @@ it.layer(NodeServices.layer)("keybindings", (it) => {
     }).pipe(Effect.provide(layerKeybindings())),
   );
 
+  it.effect("adds the web Ctrl+Alt jump defaults to configs with the desktop jumps", () =>
+    Effect.gen(function* () {
+      const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;
+      yield* writeKeybindingsConfig(keybindingsConfigPath, [
+        { key: "mod+1", command: "thread.jump.1", when: "!modelPickerOpen && isDesktop" },
+        { key: "mod+1", command: "modelPicker.jump.1", when: "modelPickerOpen && isDesktop" },
+      ]);
+
+      const keybindings = yield* Keybindings.Keybindings;
+      yield* keybindings.syncDefaultKeybindingsOnStartup;
+
+      const persisted = yield* readKeybindingsConfig(keybindingsConfigPath);
+      assert.isTrue(
+        persisted.some(
+          (entry) =>
+            entry.key === "ctrl+alt+1" &&
+            entry.command === "thread.jump.1" &&
+            entry.when === "!modelPickerOpen && isWeb",
+        ),
+      );
+      assert.isTrue(
+        persisted.some(
+          (entry) =>
+            entry.key === "ctrl+alt+1" &&
+            entry.command === "modelPicker.jump.1" &&
+            entry.when === "modelPickerOpen && isWeb",
+        ),
+      );
+    }).pipe(Effect.provide(layerKeybindings())),
+  );
+
   it.effect("moves configs saved with Cmd+Shift+3/4 usage shortcuts to the macOS ones", () =>
     Effect.gen(function* () {
       const { keybindingsConfigPath } = yield* ServerConfig.ServerConfig;

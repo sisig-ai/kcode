@@ -374,10 +374,7 @@ interface UiStateStore extends UiState {
   markThreadVisited: (threadId: string, visitedAt: string) => void;
   markThreadUnread: (threadId: string, latestTurnCompletedAt: string | null | undefined) => void;
   setDefaultAdvertisedEndpointKey: (key: string | null) => void;
-  setSidebarProjectScopeKeys: (
-    projectKeys: readonly string[],
-    options?: SharedWriteOptions,
-  ) => void;
+  setSidebarProjectScopeKeys: (projectKeys: readonly string[]) => void;
   setPullRequestMergeMethod: (method: PullRequestMergeMethod) => void;
   setProjectExpanded: (
     projectIds: string | readonly string[],
@@ -441,14 +438,14 @@ export const useUiStateStore = create<UiStateStore>((set) => ({
     }),
   setDefaultAdvertisedEndpointKey: (key) =>
     set((state) => setDefaultAdvertisedEndpointKey(state, key)),
-  setSidebarProjectScopeKeys: (projectKeys, options) => {
+  setSidebarProjectScopeKeys: (projectKeys) => {
     let changed = false;
     set((state) => {
       const next = setSidebarProjectScopeKeys(state, projectKeys);
       changed = next !== state;
       return next;
     });
-    if (changed && options?.notifyShared !== false) {
+    if (changed) {
       notifySharedViewStateChanged("sidebarProjectScopeKeys");
     }
   },
