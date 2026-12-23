@@ -70,8 +70,8 @@ export function WikiView({
     if (!toolbarVisible || toolbar === null) return;
     return observeResize(toolbar, ([entry]) => {
       if (entry === undefined) return;
-      // Matches the @max-[22rem]/toolbar container query that hides the toolbar's Lint button.
-      setCompactToolbar(entry.contentRect.width <= 22 * 16);
+      // Matches the @max-[352px]/toolbar container query that hides the toolbar's Lint button.
+      setCompactToolbar(entry.contentRect.width <= 352);
     });
   }, [toolbarVisible]);
   const [failure, setFailure] = useState<{
@@ -258,7 +258,7 @@ export function WikiView({
               <Button
                 size="xs"
                 variant="outline"
-                className={index.enabled ? "@max-[22rem]/toolbar:hidden" : undefined}
+                className={index.enabled ? "@max-[352px]/toolbar:hidden" : undefined}
                 disabled={!canLint || linting || !index.enabled}
                 onClick={() => void runLint()}
               >

@@ -66,7 +66,10 @@ export function WikiCatalog({
   const search = source.commands.search;
   const scopeKey = source.scopeKey;
   const [query, setQuery] = useState("");
-  const [hits, setHits] = useState<ReadonlyArray<WikiSearchHit>>([]);
+  const [answer, setAnswer] = useState<{
+    readonly needle: string;
+    readonly hits: ReadonlyArray<WikiSearchHit> | null;
+  } | null>(null);
 
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- waits for a pause in typing, then asks the server which pages match
   useEffect(() => {
@@ -76,7 +79,10 @@ export function WikiCatalog({
     const timer = window.setTimeout(() => {
       void search(needle).then((result) => {
         if (cancelled) return;
-        setHits(result._tag === "Success" ? result.value.hits : []);
+        setAnswer({
+          needle,
+          hits: result._tag === "Success" ? result.value.hits : null,
+        });
       });
     }, SEARCH_DEBOUNCE_MS);
     return () => {
@@ -100,28 +106,38 @@ export function WikiCatalog({
   }
 
   const trimmedQuery = query.trim();
-  const searchHits =
-    trimmedQuery.length === 0 ? null : hits.length === 0 ? (
-      <p className="border-b border-border/50 px-3 py-3 text-muted-foreground text-xs">
-        <T>No matches</T>
-      </p>
-    ) : (
-      <ul className="flex flex-col gap-0.5 border-b border-border/50 px-2 py-2">
-        {hits.map((hit) => (
-          <li key={hit.slug}>
-            <Knowledge.Row onClick={() => onOpenSlug(hit.slug)}>
-              <SharedTooltipTrigger
-                render={<Knowledge.RowTitle className="min-w-0" />}
-                label={hit.title}
-              >
-                {hit.title}
-              </SharedTooltipTrigger>
-              <span className="line-clamp-2 text-muted-foreground text-xs">{hit.snippet}</span>
-            </Knowledge.Row>
-          </li>
-        ))}
-      </ul>
-    );
+  const currentAnswer = trimmedQuery.length > 0 && answer?.needle === trimmedQuery ? answer : null;
+  const visibleHits =
+    trimmedQuery.length === 0
+      ? null
+      : currentAnswer !== null
+        ? currentAnswer.hits
+        : answer !== null && answer.hits !== null
+          ? answer.hits
+          : null;
+  const showNoMatches =
+    currentAnswer !== null && currentAnswer.hits !== null && currentAnswer.hits.length === 0;
+  const searchHits = showNoMatches ? (
+    <p className="border-b border-border/50 px-3 py-3 text-muted-foreground text-xs">
+      <T>No matches</T>
+    </p>
+  ) : visibleHits === null || visibleHits.length === 0 ? null : (
+    <ul className="flex flex-col gap-0.5 border-b border-border/50 px-2 py-2">
+      {visibleHits.map((hit) => (
+        <li key={hit.slug}>
+          <Knowledge.Row onClick={() => onOpenSlug(hit.slug)}>
+            <SharedTooltipTrigger
+              render={<Knowledge.RowTitle className="min-w-0" />}
+              label={hit.title}
+            >
+              {hit.title}
+            </SharedTooltipTrigger>
+            <span className="line-clamp-2 text-muted-foreground text-xs">{hit.snippet}</span>
+          </Knowledge.Row>
+        </li>
+      ))}
+    </ul>
+  );
 
   const pageMarkers = new Map<string, { conflict: boolean; stale: boolean }>();
   const findingCounts = new Map<WikiFindingKind, number>();
@@ -164,7 +180,7 @@ export function WikiCatalog({
               <section key={category} className="flex flex-col gap-0.5">
                 <Knowledge.Heading
                   count={pages.length}
-                  className="sticky top-0 z-10 -mx-2 bg-background px-3"
+                  className="sticky top-0 z-10 -mx-2 bg-background px-4 surface-grain"
                 >
                   {categoryLabel(category)}
                 </Knowledge.Heading>
