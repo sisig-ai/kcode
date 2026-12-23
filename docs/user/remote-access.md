@@ -2,10 +2,6 @@
 
 Drive KCode from your phone, browser (`app.kcode.local`), or another desktop app while your agents run on a host computer or server. The host must stay awake and running while you work.
 
-## Open the web app from another device
-
-Open the web app that a KCode server serves from any browser that can reach it. It shows what the desktop app on that server shows: the same Suites, threads, icons, linked machines, and machines saved in the desktop app. The browser needs no extra pairing for those machines. Traffic goes through the server, so the browser (for example an iPad) needs a route to that one server only. Anyone with full access to that server can use every machine that the desktop app shares with it; machines that the desktop app reaches only through KCode Connect are not shared.
-
 ## KCode Connect (recommended)
 
 KCode Connect links your host to your other devices without router port-forwarding.
@@ -37,6 +33,10 @@ By default, any device signed into your KCode Connect account can connect. Turn 
 ### More machines with KCode Chat
 
 Free KCode Connect accounts can link up to **3 host machines** (phones and browsers don't count). Link a paid KCode Chat account from your account menu → **KCode Chat → Link KCode Chat** to raise the limit to **10** (Pro) or **100** (Premier).
+
+## Open the web app from another device
+
+Open the web app that a KCode server serves from any browser that can reach it. It shows what the desktop app on that server shows: the same Suites, threads, icons, linked machines, and machines saved in the desktop app. The browser needs no extra pairing for those machines. Traffic goes through the server, so the browser (for example an iPad) needs a route to that one server only. Anyone with full access to that server can use every machine that the desktop app shares with it; machines that the desktop app reaches only through KCode Connect are not shared. The desktop app and its web app share theme, light/dark mode, custom themes with their CSS, sidebar sections, project order, and the sidebar's project and environment filters both ways, while other view settings go from the desktop app to that web app, and a change in the browser stays in that browser until the same setting changes in the desktop app.
 
 ## Pair over a LAN or private network
 

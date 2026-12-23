@@ -1,6 +1,6 @@
 # Appearance and themes
 
-Customize KCode's theme, light/dark appearance, math rendering, motion, and custom CSS. Appearance settings are shared between the desktop app and the web app served by its server, while mobile apps keep their own settings.
+Customize KCode's theme, light/dark appearance, math rendering, motion, and custom CSS. The desktop app and the web app served by its server share theme, light/dark mode, custom themes with their CSS, sidebar sections, project order, and the sidebar's project and environment filters both ways; other view settings, such as fonts and math rendering, go from the desktop app to that web app, and a change in the browser stays in that browser until the same setting changes in the desktop app. Mobile apps keep their own settings.
 
 ## Switch themes and appearance
 
@@ -18,7 +18,7 @@ Git-backed projects show branch and worktree controls below the composer before 
 
 ## Math
 
-Turn on **Settings → Appearance → Render math** (shared between desktop and its web app; mobile keeps its own) to render LaTeX in agent replies and Markdown previews on web, desktop, and mobile.
+Turn on **Settings → Appearance → Render math** (desktop shares it with its web app; a browser change stays in that browser until the desktop changes it; mobile keeps its own) to render LaTeX in agent replies and Markdown previews on web, desktop, and mobile.
 
 - Supports `$…$`, `$$…$$`, `\(…\)`, `\[…\]`, and fenced `math` blocks outside of code.
 - Currency like `$5 and $10` stays plain text; use `\$` to escape other literal dollar signs.
