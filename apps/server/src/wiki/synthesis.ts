@@ -11,22 +11,21 @@ import {
 } from "./plan.ts";
 import {
   DEFAULT_WIKI_RULES,
+  PROMPT_BYTE_BUDGET,
+  buildWeavePrompt,
   extractPrompt,
-  pageContextForPrompt,
-  weavePrompt,
+  extractPromptBaseBytes,
+  extractPromptUnitBytes,
   MAX_EXTRACT_UNITS,
+  MAX_PROMPT_BYTES,
+  MAX_REPLY_BYTES,
   MAX_WEAVE_CLAIMS,
 } from "./prompts.ts";
 import { WIKI_CATEGORIES, type Finding, type Unit, type WikiCategory } from "./types.ts";
 import { splitLargeUnit } from "./units.ts";
 import type * as WikiStore from "./WikiStore.ts";
 
-export const MAX_PROMPT_BYTES = 32768;
-export const MAX_REPLY_BYTES = 16384;
-const RETRY_RESERVED_BYTES = 512;
-const PROMPT_BYTE_BUDGET = MAX_PROMPT_BYTES - RETRY_RESERVED_BYTES;
-const UTF8 = new TextEncoder();
-const utf8Bytes = (text: string): number => UTF8.encode(text).length;
+export { MAX_PROMPT_BYTES, MAX_REPLY_BYTES };
 
 export type PagePlanRecord = {
   slug: string;
@@ -72,45 +71,13 @@ const nextMarkerNumberFor = (body: string): number =>
     return match === null ? highest : Math.max(highest, Number(match[1]));
   }, 0);
 
-const tokensOf = (text: string): Set<string> => {
-  const tokens = new Set<string>();
-  for (const match of text
-    .slice(0, 100_000)
-    .toLowerCase()
-    .matchAll(/[a-z0-9_-]{3,}/g)) {
-    tokens.add(match[0]);
-  }
-  return tokens;
-};
-
-const scoreText = (text: string, tokens: ReadonlySet<string>): number => {
-  if (tokens.size === 0) return 0;
-  let score = 0;
-  for (const match of text.toLowerCase().matchAll(/[a-z0-9_-]{3,}/g)) {
-    if (tokens.has(match[0])) score += 1;
-  }
-  return score;
-};
-
-const compactIndexForPages = (
-  pages: ReadonlyArray<WikiStore.WikiPageRow>,
-  queryText: string,
-): string => {
-  const tokens = tokensOf(queryText);
-  const others = pages
-    .filter((page) => page.slug !== "standing-orders")
-    .map((page, index) => ({
-      page,
-      index,
-      score: scoreText(`${page.slug} ${page.title} ${page.summary}`, tokens),
-    }))
-    .sort((left, right) => right.score - left.score || left.index - right.index)
-    .map((entry) => entry.page);
+const indexMarkdownForPages = (pages: ReadonlyArray<WikiStore.WikiPageRow>): string => {
   const lines = [
     "# Index",
     "- [[standing-orders|Standing orders]]: Every owner decision, verbatim.",
   ];
-  for (const page of others.slice(0, 24)) {
+  for (const page of pages) {
+    if (page.slug === "standing-orders") continue;
     const summary = page.summary.replace(/\s+/g, " ").trim();
     const short = summary.length > 120 ? `${summary.slice(0, 119)}…` : summary;
     const title = page.title.replace(/\s+/g, " ").trim();
@@ -149,49 +116,54 @@ export function extractBatches(
   context: PromptContext,
 ): Array<{ units: Unit[]; prompt: string }> {
   const bounded = units.flatMap((unit) => splitLargeUnit(unit));
+  const baseBytes = extractPromptBaseBytes({
+    rules: DEFAULT_WIKI_RULES,
+    customInstructions: context.customInstructions,
+  });
+  const indexMarkdown = indexMarkdownForPages(context.pages);
   const batches: Array<{ units: Unit[]; prompt: string }> = [];
   let current: Unit[] = [];
   let currentChars = 0;
+  let currentBytes = baseBytes;
 
-  const promptFor = (batchUnits: Unit[]): string => {
-    const query = batchUnits
-      .map((unit) => `${unit.sourceKind} ${unit.sourceRef} ${unit.path ?? ""} ${unit.text}`)
-      .join("\n");
-    return extractPrompt({
-      units: batchUnits.map((unit, index) => ({
+  const commit = () => {
+    if (current.length === 0) return;
+    const prompt = extractPrompt({
+      units: current.map((unit, index) => ({
         id: `u${index + 1}`,
         kind: unit.sourceKind,
         ref: unit.sourceRef,
         path: unit.path,
         text: unit.text,
       })),
-      indexMarkdown: compactIndexForPages(context.pages, query),
+      indexMarkdown,
       rules: DEFAULT_WIKI_RULES,
       customInstructions: context.customInstructions,
     });
-  };
-  const fitsWhole = (batchUnits: Unit[], prompt: string): boolean =>
-    utf8Bytes(prompt) <= PROMPT_BYTE_BUDGET &&
-    batchUnits.every((unit) => unit.text === "" || prompt.includes(unit.text));
-  const commit = () => {
-    if (current.length === 0) return;
-    batches.push({ units: current, prompt: promptFor(current) });
+    batches.push({ units: current, prompt });
     current = [];
     currentChars = 0;
+    currentBytes = baseBytes;
   };
 
   for (const unit of bounded) {
-    const unitChars = unit.text.length;
-    const exceedsChars = current.length > 0 && currentChars + unitChars > maxChars;
+    const unitCost = extractPromptUnitBytes({
+      id: "u32",
+      kind: unit.sourceKind,
+      ref: unit.sourceRef,
+      path: unit.path,
+      text: unit.text,
+    });
+    const exceedsChars = current.length > 0 && currentChars + unit.text.length > maxChars;
     const exceedsCount = current.length >= MAX_EXTRACT_UNITS;
-    if (exceedsChars || exceedsCount) commit();
-    if (current.length > 0) {
-      const candidate = [...current, unit];
-      const prompt = promptFor(candidate);
-      if (!fitsWhole(candidate, prompt)) commit();
+    const exceedsPrompt = current.length > 0 && currentBytes + unitCost > PROMPT_BYTE_BUDGET;
+    if (exceedsChars || exceedsCount || exceedsPrompt) commit();
+    if (baseBytes + unitCost > PROMPT_BYTE_BUDGET) {
+      throw new Error("A source unit does not fit whole in an extract prompt.");
     }
     current.push(unit);
-    currentChars += unitChars;
+    currentChars += unit.text.length;
+    currentBytes += unitCost;
   }
   commit();
   return batches;
@@ -240,10 +212,13 @@ export function weavePage<E, R>(input: {
     let body = beforeBody;
     let nextMarkerNumber = nextMarkerNumberFor(body);
     let processedAny = false;
+    const indexMarkdown = indexMarkdownForPages(context.pages);
 
-    for (let start = 0; start < claims.length; start += MAX_WEAVE_CLAIMS) {
-      const sliceClaims = claims.slice(start, start + MAX_WEAVE_CLAIMS);
-      const labelled = sliceClaims.map((row, index) => toPending(row, `c${index + 1}`));
+    for (let start = 0; start < claims.length;) {
+      const candidateClaims = claims.slice(start, start + MAX_WEAVE_CLAIMS);
+      const candidateLabelled = candidateClaims.map((row, index) =>
+        toPending(row, `c${index + 1}`),
+      );
       const pageInput =
         existing === null
           ? body === ""
@@ -257,16 +232,10 @@ export function weavePage<E, R>(input: {
               revision: existing.revision,
             };
       const newPage = existing === null && body === "" ? { slug, title, category } : undefined;
-      const queryText = [
-        slug,
-        title,
-        body.slice(0, 4000),
-        ...sliceClaims.map((row) => `${row.text} ${row.quote} ${row.targetSlug}`),
-      ].join("\n");
-      const prompt = weavePrompt({
+      const planned = buildWeavePrompt({
         page: pageInput,
         ...(newPage === undefined ? {} : { newPage }),
-        pending: labelled.map((claim) => ({
+        pending: candidateLabelled.map((claim) => ({
           label: claim.label,
           text: claim.text,
           quote: claim.quote,
@@ -275,17 +244,24 @@ export function weavePage<E, R>(input: {
           sourceAt: claim.sourceAt,
         })),
         ownerEntries: context.ownerEntries,
-        indexMarkdown: compactIndexForPages(context.pages, queryText),
+        indexMarkdown,
         rules: DEFAULT_WIKI_RULES,
         customInstructions: context.customInstructions,
       });
-      const omittedSections = pageInput === null ? [] : pageContextForPrompt(body).omittedPaths;
+      const claimCount = planned.claimCount;
+      if (claimCount === 0) {
+        record.problems = ["The first pending claim does not fit in a weave prompt."];
+        break;
+      }
+      const sliceClaims = candidateClaims.slice(0, claimCount);
+      const labelled = candidateLabelled.slice(0, claimCount);
+      const omittedSections = planned.omittedPaths;
 
-      const firstReply = yield* input.ask(prompt);
+      const firstReply = yield* input.ask(planned.prompt);
       if (firstReply === null) break;
       let parsed = parsePagePlan(firstReply);
       if (!parsed.ok) {
-        const retryReply = yield* input.ask(prompt, parsed.problem);
+        const retryReply = yield* input.ask(planned.prompt, parsed.problem);
         if (retryReply === null) {
           if (!processedAny) record.problems = [parsed.problem];
           break;
@@ -300,7 +276,6 @@ export function weavePage<E, R>(input: {
         record.problems = ["The page already exists."];
         break;
       }
-      if (parsed.plan.summary !== undefined) record.summary = parsed.plan.summary;
       const verification = verifyPagePlan({
         body,
         plan: {
@@ -361,6 +336,7 @@ export function weavePage<E, R>(input: {
       }
       body = verification.body;
       record.afterBody = body;
+      if (parsed.plan.summary !== undefined) record.summary = parsed.plan.summary;
       record.outcome = "pending";
       processedAny = true;
       nextMarkerNumber = nextMarkerNumberFor(body);
@@ -375,6 +351,7 @@ export function weavePage<E, R>(input: {
           appliedSoFar.push(toApplied(row, used.marker));
         }
       }
+      start += claimCount;
     }
     return record;
   });

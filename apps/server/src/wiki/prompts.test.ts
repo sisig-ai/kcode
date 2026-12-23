@@ -1,4 +1,5 @@
 import { assert, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
 
 import {
   DEFAULT_WIKI_RULES,
@@ -8,6 +9,9 @@ import {
   parseExtractReply,
   weavePrompt,
 } from "./prompts.ts";
+import { extractBatches, weavePage } from "./synthesis.ts";
+import type { Unit } from "./types.ts";
+import type * as WikiStore from "./WikiStore.ts";
 
 it("pins the default wiki rules text", () => {
   const lines = DEFAULT_WIKI_RULES.split("\n");
@@ -203,32 +207,152 @@ it("builds a weave prompt that requires markers and protects standing orders", (
 
 const utf8Bytes = (text: string): number => new TextEncoder().encode(text).length;
 
-it("caps extract prompts at 32 units and the UTF-8 budget", () => {
-  const units = Array.from({ length: 40 }, (_, index) => ({
-    id: `u${index + 1}`,
-    kind: "memory" as const,
-    ref: `fact-${index + 1}`,
-    path: index % 2 === 0 ? null : `Section ${index}`,
-    text: `Durable deploy fact ${index + 1} ${"😀".repeat(1200)}`,
-  }));
-  const indexMarkdown = [
-    "# Index",
-    ...Array.from(
-      { length: 120 },
-      (_, index) =>
-        `- [[page-${index}|Page ${index}]]: ${index === 77 ? "Deploy notes for the suite." : "General notes."}`,
+const pageRow = (number: number, summary: string): WikiStore.WikiPageRow => ({
+  pageId: `page-${number}`,
+  scopeId: "scope-1",
+  slug: `page-${number}`,
+  title: `Page ${number}`,
+  category: "overview",
+  summary,
+  body: "",
+  revision: 1,
+  state: "active",
+  compiledThrough: "",
+  updatedAt: "2026-01-01T00:00:00.000Z",
+  updatedBy: "run-0",
+  createdAt: "2026-01-01T00:00:00.000Z",
+});
+
+const claimRow = (
+  index: number,
+  overrides: Partial<WikiStore.WikiClaimRow> = {},
+): WikiStore.WikiClaimRow => ({
+  claimId: `claim-${String(index).padStart(2, "0")}`,
+  scopeId: "scope-1",
+  runId: "run-1",
+  sourceKind: "memory",
+  sourceRef: `memory:fact-${index}`,
+  sourceVersion: "v1",
+  sourceOrigin: "member",
+  sourceAt: "2026-01-01T00:00:00.000Z",
+  unit: null,
+  unitHash: `hash-${index}`,
+  quote: `Quote for fact ${index} is long enough.`,
+  text: `Fact number ${index}.`,
+  targetSlug: "overview",
+  targetTitle: null,
+  targetCategory: null,
+  state: "pending",
+  pageId: null,
+  marker: null,
+  dropReason: null,
+  quoteState: "ok",
+  createdAt: "2026-01-01T00:00:00.000Z",
+  ...overrides,
+});
+
+const unit = (index: number, text: string): Unit => ({
+  sourceKind: "memory",
+  sourceRef: `fact-${index}`,
+  sourceVersion: "v1",
+  sourceOrigin: "member",
+  sourceAt: "2026-01-01T00:00:00.000Z",
+  path: index % 2 === 0 ? null : `Section ${index}`,
+  text,
+  hash: `hash-${index}`,
+});
+
+const promptUnitBlocks = (prompt: string): string[] =>
+  [
+    ...prompt.matchAll(
+      /<unit id="u\d+" kind="[^"]+" ref="[^"]+"(?: path="[^"]*")?>\n([\s\S]*?)\n<\/unit>/g,
     ),
-  ].join("\n");
-  const prompt = extractPrompt({
-    units,
-    indexMarkdown,
-    rules: `${DEFAULT_WIKI_RULES}\n${"rule ".repeat(5000)}`,
-    customInstructions: `Prefer deploy pages. ${"😀".repeat(2000)}`,
+  ].map((match) => match[1]!);
+
+it("packs whole extract units within 32-unit and UTF-8 prompt bounds", () => {
+  const units = Array.from({ length: 40 }, (_, index) =>
+    unit(index, `Durable deploy fact ${index + 1} ${"😀".repeat(1200)}`),
+  );
+  const pages = Array.from({ length: 120 }, (_, index) =>
+    pageRow(index, index === 77 ? "Deploy notes for the suite." : "General notes."),
+  );
+  const customInstructions = `Prefer deploy pages. ${"😀".repeat(1979)}`;
+  const batches = extractBatches(units, 64_000, {
+    pages,
+    ownerEntries: [],
+    customInstructions,
   });
-  assert.isAtMost(utf8Bytes(prompt), MAX_PROMPT_BYTES - 512);
-  assert.lengthOf([...prompt.matchAll(/<unit id="u\d+"/g)], 32);
-  assert.include(prompt, "Reply with at most 16384 UTF-8 bytes");
-  assert.include(prompt, "[[page-77|Page 77]]");
+  assert.lengthOf(
+    batches.flatMap((batch) => batch.units),
+    40,
+  );
+  assert.deepEqual(
+    batches.flatMap((batch) => batch.units.map((entry) => entry.text)),
+    units.map((entry) => entry.text),
+  );
+  for (const batch of batches) {
+    assert.isAtMost(batch.units.length, 32);
+    assert.isAtMost(utf8Bytes(batch.prompt), MAX_PROMPT_BYTES - 512);
+    assert.deepEqual(
+      promptUnitBlocks(batch.prompt),
+      batch.units.map((entry) => entry.text),
+    );
+    assert.include(batch.prompt, "Reply with at most 16384 UTF-8 bytes");
+    assert.notInclude(batch.prompt, "reserve");
+  }
+  assert.isTrue(batches.some((batch) => batch.prompt.includes("[[page-77|Page 77]]")));
+  assert.isTrue(batches.every((batch) => batch.prompt.includes(customInstructions)));
+});
+
+it("packs repeated identical unit texts without counting them as one", () => {
+  const text = `Repeated deploy fact ${"z".repeat(160)}`;
+  const units = [unit(1, text), unit(2, text), unit(3, text)];
+  const batches = extractBatches(units, 500, {
+    pages: [],
+    ownerEntries: [],
+    customInstructions: "",
+  });
+  assert.lengthOf(batches, 2);
+  assert.deepEqual(
+    batches.map((batch) => batch.units.map((entry) => entry.text)),
+    [[text, text], [text]],
+  );
+  for (const batch of batches) {
+    assert.deepEqual(
+      promptUnitBlocks(batch.prompt),
+      batch.units.map((entry) => entry.text),
+    );
+  }
+});
+
+it("preserves owner custom instructions up to 2000 characters", () => {
+  const customInstructions = `Prefer short headings. ${"😀".repeat(1900)}`;
+  const extract = extractPrompt({
+    units: [{ id: "u1", kind: "memory", ref: "memory:1", path: null, text: "Unit text." }],
+    indexMarkdown: "# Index",
+    rules: DEFAULT_WIKI_RULES,
+    customInstructions,
+  });
+  assert.include(extract, customInstructions);
+  const weave = weavePrompt({
+    page: null,
+    newPage: { slug: "overview", title: "Overview", category: "overview" },
+    pending: [
+      {
+        label: "c1",
+        text: "A claim.",
+        quote: "A long enough quote.",
+        sourceKind: "memory",
+        sourceOrigin: "member",
+        sourceAt: "2026-01-01T00:00:00Z",
+      },
+    ],
+    ownerEntries: [],
+    indexMarkdown: "# Index",
+    rules: DEFAULT_WIKI_RULES,
+    customInstructions,
+  });
+  assert.include(weave, customInstructions);
 });
 
 it("caps weave prompts and keeps the relevant owner entry", () => {
@@ -268,3 +392,118 @@ it("caps weave prompts and keeps the relevant owner entry", () => {
   assert.include(prompt, "Reply with at most 16384 UTF-8 bytes");
   assert.lengthOf([...prompt.matchAll(/^\[\^c\d+\] \(/gm)], 12);
 });
+
+it.effect("keeps full max-length Unicode claim text and quotes across adaptive weave slices", () =>
+  Effect.gen(function* () {
+    const existing: WikiStore.WikiPageRow = {
+      pageId: "page-notes",
+      scopeId: "scope-1",
+      slug: "notes",
+      title: "Notes",
+      category: "overview",
+      summary: "Notes summary.",
+      body: `## Notes\n\n${"n".repeat(8000)}`,
+      revision: 2,
+      state: "active",
+      compiledThrough: "",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      updatedBy: "run-0",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const claims = Array.from({ length: 14 }, (_, index) => {
+      const number = String(index + 1).padStart(2, "0");
+      return claimRow(index + 1, {
+        text: `claim-${number} ${"😀".repeat(291)}`,
+        quote: `quote-${number} ${"🙂".repeat(291)}`,
+      });
+    });
+    const prompts: string[] = [];
+    const record = yield* weavePage({
+      slug: "notes",
+      claims,
+      existing,
+      applied: [],
+      context: { pages: [], ownerEntries: [], customInstructions: "" },
+      ask: (prompt) => {
+        prompts.push(prompt);
+        return Effect.succeed(
+          JSON.stringify({
+            baseRevision: 2,
+            summary: "Updated.",
+            edits: [{ op: "append_to_section", path: "Notes", text: "Applied fact. [^c1]" }],
+            uses: [{ marker: "c1", claim: "c1" }],
+            unused: [],
+          }),
+        );
+      },
+    });
+    assert.equal(record.outcome, "pending");
+    assert.isAbove(prompts.length, 1);
+    for (const prompt of prompts) {
+      assert.isAtMost(utf8Bytes(prompt), MAX_PROMPT_BYTES - 512);
+      assert.isAtMost([...prompt.matchAll(/^\[\^c\d+\] \(/gm)].length, 12);
+    }
+    for (const claim of claims) {
+      assert.equal(prompts.filter((prompt) => prompt.includes(claim.text)).length, 1);
+      assert.equal(prompts.filter((prompt) => prompt.includes(claim.quote)).length, 1);
+    }
+  }),
+);
+
+it.effect("keeps the last good summary when a later weave slice fails verification", () =>
+  Effect.gen(function* () {
+    const existing: WikiStore.WikiPageRow = {
+      pageId: "page-notes",
+      scopeId: "scope-1",
+      slug: "notes",
+      title: "Notes",
+      category: "overview",
+      summary: "Old summary.",
+      body: "## Notes\n\nOld body.",
+      revision: 1,
+      state: "active",
+      compiledThrough: "",
+      updatedAt: "2026-01-01T00:00:00.000Z",
+      updatedBy: "run-0",
+      createdAt: "2026-01-01T00:00:00.000Z",
+    };
+    const claims = Array.from({ length: 13 }, (_, index) => claimRow(index + 1));
+    let calls = 0;
+    const record = yield* weavePage({
+      slug: "notes",
+      claims,
+      existing,
+      applied: [],
+      context: { pages: [], ownerEntries: [], customInstructions: "" },
+      ask: () => {
+        calls += 1;
+        if (calls === 1) {
+          return Effect.succeed(
+            JSON.stringify({
+              baseRevision: 1,
+              summary: "Good summary.",
+              edits: [{ op: "append_to_section", path: "Notes", text: "Good fact. [^c1]" }],
+              uses: [{ marker: "c1", claim: "c1" }],
+              unused: [],
+            }),
+          );
+        }
+        return Effect.succeed(
+          JSON.stringify({
+            baseRevision: 1,
+            summary: "Failed summary.",
+            edits: [{ op: "replace_section", path: "Missing", text: "Bad fact. [^c1]" }],
+            uses: [{ marker: "c1", claim: "c1" }],
+            unused: [],
+          }),
+        );
+      },
+    });
+    assert.equal(calls, 2);
+    assert.equal(record.outcome, "pending");
+    assert.equal(record.summary, "Good summary.");
+    assert.include(record.afterBody, "Good fact. [^s1]");
+    assert.notInclude(record.afterBody, "Bad fact.");
+    assert.deepEqual(record.problems, ["edit_failed"]);
+  }),
+);

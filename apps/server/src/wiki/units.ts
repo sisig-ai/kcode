@@ -1,7 +1,10 @@
 // oxlint-disable effecttsgo/node-builtin-import -- sha256 hashing is a pure local operation; Effect's crypto service would add a runtime dependency for no gain.
 import * as NodeCrypto from "node:crypto";
 
+import { utf8ByteLength } from "./prompts.ts";
 import { UNIT_MAX_CHARS, type Unit, type UnitMeta } from "./types.ts";
+
+const LARGE_UNIT_MAX_BYTES = 16 * 1024;
 
 export function hashText(text: string): string {
   return NodeCrypto.createHash("sha256").update(text).digest("hex").slice(0, 16);
@@ -53,13 +56,6 @@ function splitParagraphs(text: string): string[] {
     .filter((paragraph) => paragraph.trim() !== "");
 }
 
-const LARGE_UNIT_MAX_BYTES = 16 * 1024;
-const textEncoder = new TextEncoder();
-
-function utf8ByteLength(text: string): number {
-  return textEncoder.encode(text).length;
-}
-
 function codePointLengthAt(text: string, index: number): number {
   const code = text.charCodeAt(index);
   if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
@@ -81,9 +77,13 @@ function safeCharEnd(text: string, start: number, maxChars: number): number {
 }
 
 function chunkText(text: string): string[] {
-  if (text.length <= UNIT_MAX_CHARS) return [text];
+  if (text.length <= UNIT_MAX_CHARS && utf8ByteLength(text) <= LARGE_UNIT_MAX_BYTES) return [text];
 
   const chunks: string[] = [];
+  const splitOversized = (chunk: string): string[] =>
+    utf8ByteLength(chunk) <= LARGE_UNIT_MAX_BYTES
+      ? [chunk]
+      : hardSplitByUtf8Bytes(chunk, LARGE_UNIT_MAX_BYTES);
   let current = "";
   const flush = () => {
     if (current !== "") {
@@ -121,29 +121,79 @@ function chunkText(text: string): string[] {
     }
   }
   flush();
-  return chunks;
+  return chunks.flatMap(splitOversized);
 }
 
 function hardSplitByUtf8Bytes(text: string, maxBytes: number): string[] {
   const chunks: string[] = [];
-  let current = "";
+  let start = 0;
   let bytes = 0;
-  for (const char of text) {
-    const charBytes = utf8ByteLength(char);
-    if (bytes + charBytes > maxBytes && current !== "") {
-      chunks.push(current);
-      current = "";
+  let index = 0;
+  while (index < text.length) {
+    const code = text.charCodeAt(index);
+    let size: number;
+    let units = 1;
+    if (code < 0x80) {
+      size = 1;
+    } else if (code < 0x800) {
+      size = 2;
+    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
+      const next = text.charCodeAt(index + 1);
+      if (next >= 0xdc00 && next <= 0xdfff) {
+        size = 4;
+        units = 2;
+      } else {
+        size = 3;
+      }
+    } else {
+      size = 3;
+    }
+    if (bytes + size > maxBytes && index > start) {
+      chunks.push(text.slice(start, index));
+      start = index;
       bytes = 0;
     }
-    current += char;
-    bytes += charBytes;
+    bytes += size;
+    index += units;
   }
-  if (current !== "") chunks.push(current);
+  if (start < text.length) chunks.push(text.slice(start));
   return chunks;
 }
 
+function losslessParagraphs(text: string): string[] {
+  const raw = text.split(/(\n{2,})/);
+  const paragraphs: string[] = [];
+  let pending = "";
+  for (let index = 0; index < raw.length; index += 2) {
+    let content = raw[index] ?? "";
+    const separator = raw[index + 1];
+    if (content === "" && separator !== undefined) {
+      pending += separator;
+      continue;
+    }
+    if (content === "") continue;
+    if (pending !== "") {
+      content = pending + content;
+      pending = "";
+    }
+    if (separator !== undefined) {
+      const nextContent = raw[index + 2];
+      if (nextContent === undefined || nextContent === "") {
+        content += separator;
+      } else if (separator.length > 2) {
+        content += separator.slice(2);
+      }
+    }
+    paragraphs.push(content);
+  }
+  if (pending !== "") {
+    if (paragraphs.length > 0) paragraphs[paragraphs.length - 1] += pending;
+    else paragraphs.push(pending);
+  }
+  return paragraphs;
+}
+
 export function splitLargeUnit(unit: Unit): Unit[] {
-  if (unit.sourceKind !== "memory" && unit.sourceKind !== "report") return [unit];
   if (utf8ByteLength(unit.text) <= LARGE_UNIT_MAX_BYTES) return [unit];
 
   const pieces: string[] = [];
@@ -156,7 +206,7 @@ export function splitLargeUnit(unit: Unit): Unit[] {
       currentBytes = 0;
     }
   };
-  for (const paragraph of splitParagraphs(unit.text)) {
+  for (const paragraph of losslessParagraphs(unit.text)) {
     const paragraphBytes = utf8ByteLength(paragraph);
     if (paragraphBytes > LARGE_UNIT_MAX_BYTES) {
       flush();
