@@ -55,6 +55,7 @@ vi.mock("../auth/EnvironmentAuth.ts", async (importOriginal) => {
           authCalls.revoked.push(sessionId);
           return true;
         }),
+      isBrowserOriginAllowed: () => false,
     }),
   };
 });

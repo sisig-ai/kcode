@@ -123,6 +123,8 @@ import * as AntigravityInstallation from "./provider/AntigravityInstallation.ts"
 import * as BackgroundPolicy from "./background/BackgroundPolicy.ts";
 import * as BuiltInDrivers from "./sourceControl/builtInDrivers.ts";
 import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
+import * as ClientConnections from "./peer/ClientConnections.ts";
+import * as ClientViewState from "./clientViewState.ts";
 import * as CodexInstallation from "./provider/CodexInstallation.ts";
 import * as ControlPlaneMove from "./controlPlane/ControlPlaneMove.ts";
 import * as DatabaseStorage from "./persistence/DatabaseStorage.ts";
@@ -3099,6 +3101,8 @@ const layerUnusedConfigRpcServices = Layer.mergeAll(
   Layer.mock(PeerLinkRequests.PeerLinkRequests)({}),
   Layer.mock(PeerThreadRelay.PeerThreadRelay)({}),
   Layer.mock(PeerClientPairing.PeerClientPairing)({}),
+  Layer.mock(ClientConnections.ClientConnections)({}),
+  Layer.mock(ClientViewState.ClientViewState)({}),
   Layer.mock(ThreadHandoff.ThreadHandoff)({}),
   Layer.mock(PortScanner.PortDiscovery)({ trackAgent: () => () => undefined }),
   Layer.mock(PreviewManager.PreviewManager)({}),
@@ -3252,7 +3256,7 @@ it.effect(
         Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
         Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
         Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-        Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+        Layer.mock(EnvironmentAuth.EnvironmentAuth)({ isBrowserOriginAllowed: () => false }),
       );
       const serverBrowser = yield* ServerBrowser.ServerBrowser;
       const rpcLayer = Ws.layerWsRpc(
@@ -3386,7 +3390,7 @@ it.effect("memory consolidation RPCs list runs, proposals and approvals", () =>
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({ isBrowserOriginAllowed: () => false }),
     );
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const rpcLayer = Ws.layerWsRpc(
@@ -3517,7 +3521,7 @@ it.effect("kanban RPCs create a card, comment as the user and read it back", () 
       Layer.mock(ManagedProjectFolders.ManagedProjectFolders)({ namedProjectsRoot: "/unused" }),
       Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
       Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-      Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+      Layer.mock(EnvironmentAuth.EnvironmentAuth)({ isBrowserOriginAllowed: () => false }),
     );
     const serverBrowser = yield* ServerBrowser.ServerBrowser;
     const rpcLayer = Ws.layerWsRpc(
@@ -3946,7 +3950,7 @@ const layerProjectKnowledgeRpcMocks = (
     managedFolders,
     Layer.mock(ThreadWorkspaceService.ThreadWorkspaceService)({}),
     Layer.mock(ServerEnvironment.ServerEnvironment)({}),
-    Layer.mock(EnvironmentAuth.EnvironmentAuth)({}),
+    Layer.mock(EnvironmentAuth.EnvironmentAuth)({ isBrowserOriginAllowed: () => false }),
   );
 
 it.effect("project knowledge RPCs read and edit memory and Artifacts as the owner", () =>
