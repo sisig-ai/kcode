@@ -113,10 +113,7 @@ const DESKTOP_LOCAL_CONNECTION_ID_PREFIX = "local:";
 
 export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironments")(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const lastTried = new Map<
-    EnvironmentId,
-    { readonly urls: ReadonlyArray<string>; readonly succeeded: boolean }
-  >();
+  const lastTried = new Map<EnvironmentId, ReadonlyArray<string>>();
   const seen = new Set<EnvironmentId>();
 
   const connectedPrimary = Effect.gen(function* () {
@@ -257,10 +254,8 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
           if (current !== null && existing.urls.some((url) => originOf(url) === current)) {
             continue;
           }
-        }
-        const tried = lastTried.get(environmentId);
-        if (tried !== undefined && sameOrigins(tried.urls, urls)) {
-          if (!tried.succeeded || !expiringSoon) continue;
+          const triedUrls = lastTried.get(environmentId);
+          if (triedUrls !== undefined && sameOrigins(triedUrls, urls)) continue;
         }
       }
       const credential = yield* mintClientConnectionPairingCode(prepared, entry.target.label).pipe(
@@ -273,7 +268,7 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         ),
       );
       if (Option.isNone(credential)) continue;
-      lastTried.set(environmentId, { urls, succeeded: false });
+      lastTried.set(environmentId, urls);
       const desktopLocal =
         entry.target._tag === "BearerConnectionTarget" &&
         entry.target.connectionId.startsWith(DESKTOP_LOCAL_CONNECTION_ID_PREFIX);
@@ -296,7 +291,6 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         });
         continue;
       }
-      lastTried.set(environmentId, { urls, succeeded: true });
     }
   });
 

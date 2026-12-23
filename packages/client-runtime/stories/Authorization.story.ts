@@ -657,6 +657,82 @@ describe("Spec: Shared Desktop Connections", () => {
     );
   });
 
+  it.effect(
+    "shares an expiring listed share again on the next trigger after a failed attempt",
+    () => {
+      const { primary, target } = sharingHosts();
+      const expiredAt = DateTime.makeUnsafe("1970-01-01T00:00:00.000Z");
+      const pairingTokens = (state: ClientStoryState, host: HostRef) =>
+        state
+          .host(host)
+          .httpRequests.filter((request) => request.pathname === "/api/auth/pairing-token");
+      let attemptsAfterFailure = 0;
+      return Story.make({
+        name: "share-expiring-retried-after-failure",
+        connection: { shareSavedEnvironments: true },
+        hosts: [primary, target],
+      })(
+        Story.Client.registerBearer(target),
+        Story.Client.awaitConnected(target, { minGeneration: 1 }),
+        Story.Host.configure(primary, "add an expiring share and fail sharing", (host) => {
+          host.setClientConnections([
+            {
+              environmentId: target.environmentId,
+              label: target.options.label ?? target.environmentId,
+              source: "shared",
+              expiresAt: expiredAt,
+              urls: [target.options.httpBaseUrl],
+            },
+          ]);
+          host.setClientConnectionShareFault({});
+        }),
+        Story.Client.setPlatformPrimary(primary),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.do("await a failed share attempt", (state) =>
+          state.host(primary).awaitClientConnectionShareCalls(1),
+        ),
+        Story.settle(20),
+        Story.do("verify the failed share left the expiring share in place", (state) =>
+          Effect.sync(() => {
+            const host = state.host(primary);
+            attemptsAfterFailure = host.clientConnectionShareCalls.length;
+            expect(attemptsAfterFailure).toBeGreaterThanOrEqual(1);
+            expect(host.clientConnections[0]?.expiresAt).toEqual(expiredAt);
+          }),
+        ),
+        Story.Host.configure(primary, "let sharing succeed", (host) => {
+          host.setClientConnectionShareFault(null);
+        }),
+        Story.Client.reconnect(primary, { minGeneration: 2 }),
+        Story.do("await the retried share attempt", (state) =>
+          state.host(primary).awaitClientConnectionShareCalls(attemptsAfterFailure + 1),
+        ),
+        Story.settle(20),
+        Story.do("verify the share was shared again", (state) =>
+          Effect.sync(() => {
+            const host = state.host(primary);
+            expect(host.clientConnectionShareCalls.length).toBeGreaterThan(attemptsAfterFailure);
+            expect(
+              host.clientConnectionShareCalls.every(
+                (call) => call.environmentId === target.environmentId,
+              ),
+            ).toBe(true);
+            expect(pairingTokens(state, target)).toHaveLength(
+              host.clientConnectionShareCalls.length,
+            );
+            expect(host.clientConnections).toEqual([
+              expect.objectContaining({
+                environmentId: target.environmentId,
+                source: "shared",
+              }),
+            ]);
+            expect(host.clientConnections[0]?.expiresAt).not.toEqual(expiredAt);
+          }),
+        ),
+      );
+    },
+  );
+
   it.effect("unshares removed and switched-off environments", () => {
     const primary = sharingHosts().primary;
     const removed = Story.Host.define("env-share-removed", {

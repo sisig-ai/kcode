@@ -359,6 +359,7 @@ export interface FakeHost {
   readonly setPeerLinks: (links: ReadonlyArray<PeerLinkName>) => void;
   readonly setPairClient: (handler: FakePairClientHandler | null) => void;
   readonly setClientConnections: (connections: ReadonlyArray<ClientConnectionSummary>) => void;
+  readonly setClientConnectionShareFault: (fault: null | { readonly once?: boolean }) => void;
   readonly awaitPairClientCalls: (count?: number) => Effect.Effect<void>;
   readonly awaitClientConnectionListCalls: (count?: number) => Effect.Effect<void>;
   readonly awaitClientConnectionShareCalls: (count?: number) => Effect.Effect<void>;
@@ -629,6 +630,7 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     }
   >();
   let clientConnectionPairCounter = 0;
+  let clientConnectionShareFault: null | { readonly once?: boolean } = null;
   let clientConnectionListCalls = 0;
   const clientConnectionShareCalls: Array<ClientConnectionShareInput> = [];
   const clientConnectionUnshareCalls: Array<EnvironmentId> = [];
@@ -1145,6 +1147,18 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
 
     if (frame.tag === WS_METHODS.clientConnectionsShare) {
       const input = decodeClientConnectionShare(frame.payload);
+      clientConnectionShareCalls.push(input);
+      Queue.offerUnsafe(clientConnectionShareChanges, undefined);
+      if (clientConnectionShareFault !== null) {
+        const fault = clientConnectionShareFault;
+        if (fault.once) clientConnectionShareFault = null;
+        socket.sendExitFail(frame.id, {
+          _tag: "PeerLinkError",
+          reason: "unreachable",
+          message: "share failed",
+        });
+        return;
+      }
       const now = Effect.runSyncWith(services)(Clock.currentTimeMillis);
       clientConnectionGrants.set(input.environmentId, {
         label: input.label,
@@ -1164,8 +1178,6 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
           ...(input.desktopLocal === true ? { desktopLocal: true } : {}),
         },
       ];
-      clientConnectionShareCalls.push(input);
-      Queue.offerUnsafe(clientConnectionShareChanges, undefined);
       socket.sendExitSuccess(frame.id, {});
       return;
     }
@@ -1310,6 +1322,9 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     },
     setClientConnections: (connections) => {
       clientConnections = [...connections];
+    },
+    setClientConnectionShareFault: (fault) => {
+      clientConnectionShareFault = fault;
     },
     awaitPairClientCalls: Effect.fn("FakeHost.awaitPairClientCalls")(function* (count = 1) {
       while (pairClientCalls.length < count) {
