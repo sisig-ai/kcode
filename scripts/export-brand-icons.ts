@@ -42,10 +42,14 @@ import {
   MACOS_SHADOW_BLUR_SIGMA,
   WINDOWS_ICON_SIZES,
   type IconExportFailureError,
+  type PngIcnsImage,
   type PngIconImage,
 } from "./lib/icon-export.ts";
 
-const RETIRED_MARK_FRAGMENT = ["M24 32H32V40H24", "Z"].join("");
+const RETIRED_MARK_FRAGMENTS = [
+  ["M24 32H32V40H24", "Z"].join(""),
+  ["M24,32H32V40H24", "Z"].join(""),
+];
 
 export class IconExportAssetsStaleError extends Schema.TaggedError<IconExportAssetsStaleError>()(
   "IconExportAssetsStaleError",
@@ -253,7 +257,7 @@ const buildGeneratedAssets = Effect.fn("iconExport.buildGeneratedAssets")(functi
     );
     generated.set(channel.outputs.macos, yield* macos(1024));
 
-    const icnsImages: Array<{ type: string; contents: Buffer }> = [];
+    const icnsImages: PngIcnsImage[] = [];
     for (const rendition of ICNS_PNG_RENDITIONS) {
       icnsImages.push({ type: rendition.type, contents: yield* macos(rendition.size) });
     }
@@ -426,9 +430,10 @@ const listTrackedFiles = Effect.fn("iconExport.listTrackedFiles")(function* (
     { concurrency: "unbounded" },
   );
   if (exitCode !== 0) {
-    return yield* attemptSync("list-tracked-files", "git ls-files", () => {
-      throw new Error(`git ls-files failed with exit code ${exitCode}: ${stderr.trim()}`);
-    });
+    return yield* fail(
+      "list-tracked-files",
+      "git ls-files",
+    )(new Error(`git ls-files failed with exit code ${exitCode}: ${stderr.trim()}`));
   }
   return stdout;
 });
@@ -439,18 +444,25 @@ const findRetiredMarkFiles = Effect.fn("iconExport.findRetiredMarkFiles")(functi
   const fs = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
   const trackedFiles = yield* listTrackedFiles(repositoryRoot);
-  const fragment = Buffer.from(RETIRED_MARK_FRAGMENT);
+  const fragments = RETIRED_MARK_FRAGMENTS.map((fragment) => Buffer.from(fragment));
   const retired: string[] = [];
   for (const relativePath of trackedFiles.split("\0").filter((file) => file.length > 0)) {
     if (relativePath.startsWith(".repos/")) continue;
     const targetPath = path.join(repositoryRoot, relativePath);
-    const info = yield* fs.stat(targetPath).pipe(Effect.orElseSucceed(() => undefined));
+    const info = yield* fs.stat(targetPath).pipe(
+      Effect.catchIf(
+        (error) => error.reason._tag === "NotFound",
+        () => Effect.undefined,
+      ),
+      Effect.mapError(fail("stat-file", relativePath)),
+    );
     if (info?.type !== "File") continue;
     const contents = yield* fs
       .readFile(targetPath)
       .pipe(Effect.mapError(fail("read-file", relativePath)));
     if (contents.includes(0)) continue;
-    if (Buffer.from(contents).includes(fragment)) retired.push(relativePath);
+    const buffer = Buffer.from(contents);
+    if (fragments.some((fragment) => buffer.includes(fragment))) retired.push(relativePath);
   }
   return retired;
 });

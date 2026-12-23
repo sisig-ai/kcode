@@ -18,14 +18,9 @@ const APP_BUNDLE_ID = isDevelopment
   ? `com.kcode.kcode.dev.${devBundleIdSuffix || "local"}`
   : "com.kcode.kcode";
 const APP_PROTOCOL_SCHEMES = isDevelopment ? ["kcode-dev"] : ["kcode"];
-const LAUNCHER_VERSION = 22;
-const developmentMacIconPngPath = NodePath.join(
-  repoRoot,
-  "assets",
-  "dev",
-  "blueprint-macos-1024.png",
-);
-const productionMacIconPngPath = NodePath.join(repoRoot, "assets", "prod", "black-macos-1024.png");
+const LAUNCHER_VERSION = 23;
+const developmentMacIconIcnsPath = NodePath.join(repoRoot, "assets", "dev", "blueprint-macos.icns");
+const productionMacIconIcnsPath = NodePath.join(repoRoot, "assets", "prod", "black-macos.icns");
 // oxlint-disable-next-line kcode/no-global-process-runtime -- Standalone launcher script has no Effect runtime.
 const hostPlatform = NodeOS.platform();
 
@@ -199,7 +194,7 @@ function registerMacLauncherBundle(appBundlePath) {
 // Bundle-internal paths are macOS paths whatever host builds them.
 function resolveMacLauncherIconPaths(runtimeDir, development = isDevelopment) {
   return {
-    sourceIconPath: development ? developmentMacIconPngPath : productionMacIconPngPath,
+    sourceIconPath: development ? developmentMacIconIcnsPath : productionMacIconIcnsPath,
     generatedIconPath: NodePath.posix.join(
       runtimeDir,
       development ? "icon-dev.icns" : "icon-prod.icns",
@@ -223,37 +218,8 @@ function ensureMacIconIcns(runtimeDir) {
     return generatedIconPath;
   }
 
-  const iconsetRoot = NodeFS.mkdtempSync(NodePath.join(runtimeDir, "dev-iconset-"));
-  const iconsetDir = NodePath.join(iconsetRoot, "icon.iconset");
-  NodeFS.mkdirSync(iconsetDir, { recursive: true });
-
-  try {
-    for (const size of [16, 32, 128, 256, 512]) {
-      runChecked("sips", [
-        "-z",
-        String(size),
-        String(size),
-        sourceIconPath,
-        "--out",
-        NodePath.join(iconsetDir, `icon_${size}x${size}.png`),
-      ]);
-
-      const retinaSize = size * 2;
-      runChecked("sips", [
-        "-z",
-        String(retinaSize),
-        String(retinaSize),
-        sourceIconPath,
-        "--out",
-        NodePath.join(iconsetDir, `icon_${size}x${size}@2x.png`),
-      ]);
-    }
-
-    runChecked("iconutil", ["-c", "icns", iconsetDir, "-o", generatedIconPath]);
-    return generatedIconPath;
-  } finally {
-    NodeFS.rmSync(iconsetRoot, { recursive: true, force: true });
-  }
+  NodeFS.copyFileSync(sourceIconPath, generatedIconPath);
+  return generatedIconPath;
 }
 
 function resolveMacBundleInfoPlistStrings(executableName) {
