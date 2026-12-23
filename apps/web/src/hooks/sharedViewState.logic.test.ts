@@ -5,7 +5,6 @@ import {
   decideSharedViewStateSnapshot,
   decideSharedViewStateChanged,
   initialSharedViewState,
-  preserveUnknownSharedIds,
 } from "./sharedViewState.logic";
 
 const entry = (
@@ -84,15 +83,21 @@ describe("shared view state decisions", () => {
     expect(decision.adoptions).toEqual([{ key: "theme", value: "grove" }]);
   });
 
-  it("keeps unknown ids in collection values", () => {
-    const merged = preserveUnknownSharedIds({
-      key: "projectOrder",
-      localValue: JSON.stringify(["known-b", "known-a"]),
-      serverValue: JSON.stringify(["known-a", "unknown", "known-b"]),
-      knownIds: new Set(["known-a", "known-b"]),
-    });
+  it("adopts a differing browser snapshot entry whatever its rev", () => {
+    const state = {
+      ...initialSharedViewState({ theme: 8, projectOrder: 9 }),
+      snapshotReceived: true,
+    };
+    const input = {
+      state,
+      entries: [entry("theme", "grove", 8), entry("projectOrder", '["a"]', 9)],
+      local: { theme: "dark", projectOrder: '["a"]' },
+    };
 
-    expect(JSON.parse(merged ?? "null")).toEqual(["known-b", "unknown", "known-a"]);
+    expect(decideSharedViewStateSnapshot({ ...input, isDesktop: false }).adoptions).toEqual([
+      { key: "theme", value: "grove" },
+    ]);
+    expect(decideSharedViewStateSnapshot({ ...input, isDesktop: true }).adoptions).toEqual([]);
   });
 
   it("adopts custom themes before the theme id in one snapshot", () => {

@@ -59,9 +59,20 @@ describe("uiStateStore pure functions", () => {
     });
     const groups = [group("a", "local", "remote"), group("b", "local"), group("c", "local")];
 
-    const next = reorderProjects(makeUiState(), groups, 0, 2);
+    const next = reorderProjects(
+      makeUiState({ projectOrder: ["offline:stale", "local:a", "local:b", "remote:a", "local:c"] }),
+      groups,
+      0,
+      2,
+    );
 
-    expect(next.projectOrder).toEqual(["local:b", "local:c", "local:a", "remote:a"]);
+    expect(next.projectOrder).toEqual([
+      "offline:stale",
+      "local:b",
+      "local:c",
+      "local:a",
+      "remote:a",
+    ]);
   });
 });
 

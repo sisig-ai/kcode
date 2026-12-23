@@ -130,21 +130,12 @@ export function sameSharedValue(
   if (BOOLEAN_KEYS.has(key)) {
     return (a === null ? "false" : a) === (b === null ? "false" : b);
   }
-  if (key === "projectExpandedById" || key === "themeHalves") {
+  if (RECORD_KEYS.has(key)) {
     const leftRecord = canonicalRecord(parseJson(a, {}));
     const rightRecord = canonicalRecord(parseJson(b, {}));
     return leftRecord !== null && rightRecord !== null && leftRecord === rightRecord;
   }
-  if (key === "customThemes") {
-    const leftValue = parseJson(a, []);
-    const rightValue = parseJson(b, []);
-    return (
-      Array.isArray(leftValue) &&
-      Array.isArray(rightValue) &&
-      JSON.stringify(leftValue) === JSON.stringify(rightValue)
-    );
-  }
-  if (ARRAY_KEYS.has(key) && !RECORD_KEYS.has(key)) {
+  if (ARRAY_KEYS.has(key)) {
     const leftValue = parseJson(a, []);
     const rightValue = parseJson(b, []);
     return (
@@ -198,7 +189,7 @@ export function decideSharedViewStateSnapshot(input: {
   for (const entry of sortedEntries([...incoming.values()])) {
     serverValues[entry.key] = entry.value;
     const lastSeen = revs[entry.key];
-    if (lastSeen !== undefined && entry.rev <= lastSeen) continue;
+    if (input.isDesktop && lastSeen !== undefined && entry.rev <= lastSeen) continue;
     revs[entry.key] = entry.rev;
     if (Object.hasOwn(pending, entry.key)) {
       if (pending[entry.key] === entry.value) delete pending[entry.key];
@@ -267,52 +258,4 @@ export function decideSharedViewStateChanged(input: {
     state: { ...state, revs, serverValues, pending },
     adoption,
   };
-}
-
-export function preserveUnknownSharedIds(input: {
-  readonly key: SharedIdCollectionKey;
-  readonly localValue: string | null;
-  readonly serverValue: string | null;
-  readonly knownIds: ReadonlySet<string>;
-}): string | null {
-  if (input.key === "projectExpandedById") {
-    const local = parseJson(input.localValue, {});
-    const server = parseJson(input.serverValue, {});
-    if (
-      local === null ||
-      typeof local !== "object" ||
-      Array.isArray(local) ||
-      server === null ||
-      typeof server !== "object" ||
-      Array.isArray(server)
-    ) {
-      return input.localValue;
-    }
-    const unknown: Record<string, unknown> = {};
-    for (const [id, value] of Object.entries(server)) {
-      if (!input.knownIds.has(id)) unknown[id] = value;
-    }
-    if (Object.keys(unknown).length === 0) return input.localValue;
-    return JSON.stringify({ ...unknown, ...local });
-  }
-
-  const local = parseJson(input.localValue, []);
-  const server = parseJson(input.serverValue, []);
-  if (!Array.isArray(local) || !Array.isArray(server)) return input.localValue;
-  const localIds = local.filter((id): id is string => typeof id === "string");
-  const serverIds = server.filter((id): id is string => typeof id === "string");
-  const unknownInServer = new Set(serverIds.filter((id) => !input.knownIds.has(id)));
-  if (unknownInServer.size === 0) return input.localValue;
-  const localQueue = localIds.filter((id) => !unknownInServer.has(id));
-  const result: string[] = [];
-  let next = 0;
-  for (const id of serverIds) {
-    if (unknownInServer.has(id)) {
-      result.push(id);
-    } else if (next < localQueue.length) {
-      result.push(localQueue[next++]!);
-    }
-  }
-  while (next < localQueue.length) result.push(localQueue[next++]!);
-  return JSON.stringify([...new Set(result)]);
 }

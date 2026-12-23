@@ -1,8 +1,4 @@
 import {
-  buildProjectGroups,
-  selectProjectGroupingSettings,
-} from "@kcode/client-runtime/state/project-grouping";
-import {
   createEnvironmentRpcCommand,
   createEnvironmentRpcSubscriptionAtomFamily,
   isAtomCommandInterrupted,
@@ -19,13 +15,11 @@ import {
 import { AsyncResult } from "effect/reactivity";
 import * as Stream from "effect/Stream";
 
-import { environmentCatalog } from "../connection/catalog";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { isElectron } from "../env";
 import { isHostedStaticApp } from "../hostedPairing";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
-import { environmentProjects } from "../state/projects";
 import { primaryServerConfigAtom } from "../state/server";
 import {
   applySharedCustomThemes,
@@ -37,19 +31,13 @@ import {
   THEME_FOLLOW_SYSTEM_STORAGE_KEY,
   THEME_HALVES_STORAGE_KEY,
 } from "../themePalette";
-import {
-  legacyProjectCwdPreferenceKey,
-  parsePersistedState,
-  useUiStateStore,
-  type PersistedUiState,
-} from "../uiStateStore";
+import { parsePersistedState, useUiStateStore, type PersistedUiState } from "../uiStateStore";
 import {
   decideSharedViewStateChanged,
   decideSharedViewStateSnapshot,
   initialSharedViewState,
   isNonEmptySharedValue,
   isSharedIdCollectionKey,
-  preserveUnknownSharedIds,
   sameSharedValue,
   type SharedIdCollectionKey,
   type SharedViewStateAdoption,
@@ -63,7 +51,6 @@ import {
   subscribeSharedViewStateChanges,
 } from "./sharedViewStateBridge";
 import { writeLocalStorageRaw } from "./useLocalStorage";
-import { getClientSettings } from "./useSettings";
 import { refreshTheme, THEME_STORAGE_KEY } from "./useTheme";
 
 const WRITE_DEBOUNCE_MS = 400;
@@ -238,43 +225,8 @@ function decodeJson(value: string | null): unknown {
   }
 }
 
-function loadedProjectIds(): ReadonlySet<string> {
-  const projects = appAtomRegistry.get(environmentProjects.projectsAtom);
-  const ids = new Set<string>();
-  const groups = buildProjectGroups({
-    projects,
-    settings: selectProjectGroupingSettings(getClientSettings()),
-    preferredEnvironmentId: appAtomRegistry.get(primaryEnvironmentIdAtom),
-  });
-  for (const group of groups) {
-    ids.add(group.key);
-    for (const member of group.members) ids.add(member.physicalProjectKey);
-  }
-  for (const project of projects) {
-    ids.add(`${project.environmentId}:${project.id}`);
-    ids.add(legacyProjectCwdPreferenceKey(project.workspaceRoot));
-  }
-  return ids;
-}
-
-function loadedIdsForCollection(key: SharedIdCollectionKey): ReadonlySet<string> {
-  if (key === "sidebarExcludedEnvironmentIds") {
-    return new Set(appAtomRegistry.get(environmentCatalog.catalogValueAtom).entries.keys());
-  }
-  return loadedProjectIds();
-}
-
 function applyUiStateCollectionAdoption(key: UiStateCollectionKey, value: string | null): void {
-  let nextValue = value;
-  if (nextValue !== null) {
-    nextValue = preserveUnknownSharedIds({
-      key,
-      localValue: nextValue,
-      serverValue: readLocalSharedValue(key),
-      knownIds: loadedIdsForCollection(key),
-    });
-  }
-  const parsed = parsePersistedState({ [key]: decodeJson(nextValue) } as PersistedUiState);
+  const parsed = parsePersistedState({ [key]: decodeJson(value) } as PersistedUiState);
   switch (key) {
     case "projectExpandedById":
       useUiStateStore.setState({ projectExpandedById: parsed.projectExpandedById });
@@ -380,27 +332,10 @@ function scheduleWrite(session: ActiveSession, key: ClientViewStateKey, delayMs:
   session.timers.set(key, timer);
 }
 
-function valueForWrite(
-  state: SharedViewStateDecisionState,
-  key: ClientViewStateKey,
-  value: string | null,
-): string | null {
-  if (!isSharedIdCollectionKey(key)) return value;
-  const serverValue = Object.hasOwn(state.serverValues, key)
-    ? (state.serverValues[key] ?? null)
-    : null;
-  return preserveUnknownSharedIds({
-    key,
-    localValue: value,
-    serverValue,
-    knownIds: loadedIdsForCollection(key),
-  });
-}
-
 function recordLocalChange(session: ActiveSession, key: ClientViewStateKey): void {
   if (key === "theme") deferredTheme = null;
   const state = session.state;
-  const value = valueForWrite(state, key, readLocalSharedValue(key));
+  const value = readLocalSharedValue(key);
   if (state.snapshotReceived && valueMatchesServer(state, key, value)) {
     if (Object.hasOwn(state.pending, key)) {
       cancelTimer(session, key);
@@ -452,13 +387,7 @@ function applyOwnWriteResult(
 async function flushWrite(session: ActiveSession, key: ClientViewStateKey): Promise<void> {
   if (activeSession !== session || !session.state.snapshotReceived) return;
   if (!Object.hasOwn(session.state.pending, key)) return;
-  const value = valueForWrite(session.state, key, session.state.pending[key] ?? null);
-  if (value !== (session.state.pending[key] ?? null)) {
-    session.state = {
-      ...session.state,
-      pending: { ...session.state.pending, [key]: value },
-    };
-  }
+  const value = session.state.pending[key] ?? null;
   if (valueMatchesServer(session.state, key, value)) {
     const pending = { ...session.state.pending };
     delete pending[key];
@@ -582,9 +511,9 @@ export function startSharedViewState(): () => void {
   const syncActive = () => {
     if (stopped) return;
     const envId = appAtomRegistry.get(primaryEnvironmentIdAtom);
-    const capability =
-      appAtomRegistry.get(primaryServerConfigAtom)?.environment.capabilities.clientViewState ===
-      true;
+    const config = appAtomRegistry.get(primaryServerConfigAtom);
+    if (config === null && activeEnv !== null && envId === activeEnv) return;
+    const capability = config?.environment.capabilities.clientViewState === true;
     const next = envId !== null && capability ? envId : null;
     if (next === activeEnv) return;
     detach();
