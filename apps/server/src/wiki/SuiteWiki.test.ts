@@ -29,7 +29,7 @@ import * as SuiteService from "../suite/SuiteService.ts";
 import * as TextGeneration from "../textGeneration/TextGeneration.ts";
 import * as SuiteWiki from "./SuiteWiki.ts";
 import { readWikiSummary } from "./SuiteWikiSources.ts";
-import { reserveCall } from "./WikiStore.ts";
+import { reserveAttempt } from "./WikiStore.ts";
 import { suiteWikiScope } from "./WikiTables.ts";
 
 const BASE_MS = Date.parse("2026-07-10T04:30:00.000Z");
@@ -944,49 +944,66 @@ it.effect("a manual build makes more than 12 extract calls for more than 12 batc
   );
 });
 
-it.effect("reserveCall day scope refuses at the daily cap, run scope checks the run itself", () => {
-  const test = makeTest();
-  return test.run(({ sql }) =>
-    Effect.gen(function* () {
-      yield* seedSuite(sql, true);
-      yield* sql`
+it.effect(
+  "reserveAttempt day scope refuses at the daily cap, run scope checks the run itself",
+  () => {
+    const test = makeTest();
+    return test.run(({ sql }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* sql`
         INSERT INTO wiki_runs (run_id, suite_id, kind, trigger, local_date, state, epoch,
                                claimed_at, calls, created_at)
         VALUES ('run-a', 'suite-1', 'ingest', 'daily', '2026-07-10', 'noop', 0,
                 ${iso(BASE_MS)}, 24, ${iso(BASE_MS)})
       `;
-      yield* sql`
+        yield* sql`
         INSERT INTO wiki_runs (run_id, suite_id, kind, trigger, local_date, state, epoch,
                                claimed_at, calls, created_at)
         VALUES ('run-b', 'suite-1', 'ingest', 'user', '2026-07-10', 'claimed', 0,
                 ${iso(BASE_MS)}, 0, ${iso(BASE_MS)})
       `;
-      const dayReserved = yield* reserveCall(suiteWikiScope(SUITE), {
-        runId: "run-b",
-        localDate: "2026-07-10",
-        cap: 24,
-        scope: "day",
-      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-      assert.isFalse(dayReserved);
-      assert.equal((yield* runUsage(sql, "run-b"))[0]?.calls, 0);
-      const runReserved = yield* reserveCall(suiteWikiScope(SUITE), {
-        runId: "run-b",
-        localDate: "2026-07-10",
-        cap: Number.POSITIVE_INFINITY,
-        scope: "run",
-      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-      assert.isTrue(runReserved);
-      assert.equal((yield* runUsage(sql, "run-b"))[0]?.calls, 1);
-      const runOverCap = yield* reserveCall(suiteWikiScope(SUITE), {
-        runId: "run-b",
-        localDate: "2026-07-10",
-        cap: 1,
-        scope: "run",
-      }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
-      assert.isFalse(runOverCap);
-    }),
-  );
-});
+        const dayReserved = yield* reserveAttempt(suiteWikiScope(SUITE), {
+          runId: "run-b",
+          localDate: "2026-07-10",
+          cap: 24,
+          scope: "day",
+          chars: 10,
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        assert.equal(dayReserved, "capped");
+        assert.equal((yield* runUsage(sql, "run-b"))[0]?.calls, 0);
+        assert.equal((yield* runUsage(sql, "run-b"))[0]?.inputChars, 0);
+        const runReserved = yield* reserveAttempt(suiteWikiScope(SUITE), {
+          runId: "run-b",
+          localDate: "2026-07-10",
+          cap: Number.POSITIVE_INFINITY,
+          scope: "run",
+          chars: 12,
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        assert.equal(runReserved, "reserved");
+        assert.equal((yield* runUsage(sql, "run-b"))[0]?.calls, 1);
+        assert.equal((yield* runUsage(sql, "run-b"))[0]?.inputChars, 12);
+        const runOverCap = yield* reserveAttempt(suiteWikiScope(SUITE), {
+          runId: "run-b",
+          localDate: "2026-07-10",
+          cap: 1,
+          scope: "run",
+          chars: 5,
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        assert.equal(runOverCap, "capped");
+        const notClaimed = yield* reserveAttempt(suiteWikiScope(SUITE), {
+          runId: "run-a",
+          localDate: "2026-07-10",
+          cap: 24,
+          scope: "day",
+          chars: 5,
+        }).pipe(Effect.provideService(SqlClient.SqlClient, sql));
+        assert.equal(notClaimed, "not_claimed");
+        assert.equal((yield* runUsage(sql, "run-a"))[0]?.calls, 24);
+      }),
+    );
+  },
+);
 
 it("runLimits gives unattended runs the configured numbers and user runs no limits", () => {
   const defaults = {
@@ -2430,6 +2447,158 @@ it.effect("changing one source only reweaves its page and an unchanged run makes
 });
 
 it.effect(
+  "a retry weaves a pending artifact unit while re-extracting only its revised sibling",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, true);
+        yield* seedArtifact(
+          sql,
+          "notes.md",
+          [
+            "## Alpha",
+            "",
+            "Alpha fact is durable and recorded.",
+            "",
+            "## Beta",
+            "",
+            "Beta fact is durable and recorded.",
+          ].join("\n"),
+        );
+        let failWeave = true;
+        harness.failWhen = ({ stage, prompt }) =>
+          stage === "weave" && failWeave && prompt.includes('"slug":"shared"')
+            ? "The model call timed out."
+            : null;
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              extractUnitBlocks(prompt).map((block) => {
+                const quote = block.text.includes("## Alpha")
+                  ? "Alpha fact is durable and recorded."
+                  : block.text.includes("Updated beta")
+                    ? "Updated beta fact is durable and recorded."
+                    : "Beta fact is durable and recorded.";
+                return {
+                  unit: block.id,
+                  claims: [claim({ text: quote, quote, target: "shared" })],
+                };
+              }),
+            );
+          }
+          return plansFromPending(prompt);
+        };
+        yield* TestClock.setTime(BASE_MS);
+        const firstRun = yield* wiki.synthesize(SUITE);
+        yield* settleRetries(5);
+        const firstDetail = yield* wiki.readRun(SUITE, firstRun);
+        assert.lengthOf(firstDetail.pages, 1);
+        assert.notEqual(firstDetail.pages[0]?.outcome, "pending");
+        assert.lengthOf(yield* claimRows(sql), 2);
+        assert.isTrue((yield* claimRows(sql)).every((row) => row.state === "pending"));
+
+        yield* sql`
+          UPDATE suite_artifacts
+          SET content = ${[
+            "## Alpha",
+            "",
+            "Alpha fact is durable and recorded.",
+            "",
+            "## Beta",
+            "",
+            "Updated beta fact is durable and recorded.",
+          ].join("\n")},
+              revision = 2, updated_at = ${iso(BASE_MS + 60_000)}
+          WHERE suite_id = 'suite-1' AND name = 'notes.md'
+        `;
+        failWeave = false;
+        const callsBeforeRetry = harness.calls.length;
+        const retryRun = yield* wiki.synthesize(SUITE);
+        yield* drain(400);
+        const retryCalls = harness.calls.slice(callsBeforeRetry);
+        const retryExtracts = retryCalls.filter((call) =>
+          call.prompt.startsWith("# Extract claims"),
+        );
+        assert.lengthOf(retryExtracts, 1);
+        assert.include(
+          retryExtracts[0]?.prompt ?? "",
+          "Updated beta fact is durable and recorded.",
+        );
+        assert.notInclude(retryExtracts[0]?.prompt ?? "", "Alpha fact is durable and recorded.");
+        const retryWeaves = retryCalls.filter((call) => call.prompt.startsWith("# Weave claims"));
+        assert.lengthOf(retryWeaves, 1);
+        assert.include(retryWeaves[0]?.prompt ?? "", "Alpha fact is durable and recorded.");
+        assert.include(retryWeaves[0]?.prompt ?? "", "Updated beta fact is durable and recorded.");
+        const retryDetail = yield* wiki.readRun(SUITE, retryRun);
+        assert.equal(retryDetail.run.state, "planned");
+        assert.lengthOf(retryDetail.pages, 1);
+        assert.equal(retryDetail.pages[0]?.outcome, "pending");
+        yield* wiki.applyRun(SUITE, retryRun);
+        const body = (yield* pageRows(sql)).find((page) => page.slug === "shared")?.body ?? "";
+        assert.equal(body.split("Durable note").length - 1, 2);
+      }),
+    );
+  },
+);
+
+it.effect("a malformed unrelated extract still leaves a pending weave reviewable", () => {
+  const test = makeTest();
+  return test.run(({ wiki, sql, harness }) =>
+    Effect.gen(function* () {
+      yield* seedSuite(sql, true);
+      yield* seedMemory(sql, "pending-a", "Pending fact stays reviewable.");
+      let failWeave = true;
+      let failExtract = false;
+      harness.failWhen = ({ stage, prompt }) =>
+        stage === "weave" && failWeave && prompt.includes('"slug":"target"')
+          ? "The model call timed out."
+          : null;
+      harness.fallback = (prompt) => {
+        if (prompt.startsWith("# Extract claims")) {
+          if (failExtract) return "not json";
+          return extractReply(
+            extractUnitBlocks(prompt).map((block) => {
+              const quote =
+                block.ref === "pending-a"
+                  ? "Pending fact stays reviewable."
+                  : "Unrelated fact is durable.";
+              return {
+                unit: block.id,
+                claims: [claim({ text: quote, quote, target: "target" })],
+              };
+            }),
+          );
+        }
+        return plansFromPending(prompt);
+      };
+      yield* TestClock.setTime(BASE_MS);
+      yield* wiki.synthesize(SUITE);
+      yield* settleRetries(5);
+      assert.lengthOf(yield* claimRows(sql), 1);
+
+      yield* seedMemory(sql, "unrelated", "Unrelated fact is durable.");
+      failWeave = false;
+      failExtract = true;
+      const callsBeforeRetry = harness.calls.length;
+      const retryRun = yield* wiki.synthesize(SUITE);
+      yield* drain(400);
+      const retryExtracts = harness.calls
+        .slice(callsBeforeRetry)
+        .filter((call) => call.prompt.startsWith("# Extract claims"));
+      assert.lengthOf(retryExtracts, 2);
+      assert.isTrue(retryExtracts.every((call) => call.prompt.includes('ref="unrelated"')));
+      assert.include(retryExtracts[1]?.prompt ?? "", "Your previous reply was rejected");
+      const retryDetail = yield* wiki.readRun(SUITE, retryRun);
+      assert.equal(retryDetail.run.state, "planned");
+      assert.lengthOf(retryDetail.pages, 1);
+      assert.equal(retryDetail.pages[0]?.slug, "target");
+      assert.equal(retryDetail.pages[0]?.outcome, "pending");
+    }),
+  );
+});
+
+it.effect(
   "a timed-out page leaves good siblings applicable and a retry touches only the failed page",
   () => {
     const test = makeTest();
@@ -2474,12 +2643,6 @@ it.effect(
         const bad = planned.pages.find((page) => page.slug === "bad-page");
         assert.isDefined(bad);
         assert.notEqual(bad?.outcome, "pending");
-
-        yield* wiki.applyRun(SUITE, runId);
-        const afterApply = yield* pageRows(sql);
-        assert.isDefined(afterApply.find((page) => page.slug === "good-a"));
-        assert.isDefined(afterApply.find((page) => page.slug === "good-b"));
-        assert.isUndefined(afterApply.find((page) => page.slug === "bad-page"));
         const badClaims = (yield* claimRows(sql)).filter((row) => row.targetSlug === "bad-page");
         assert.isAbove(badClaims.length, 0);
         assert.isTrue(badClaims.every((row) => row.state === "pending"));
@@ -2500,6 +2663,16 @@ it.effect(
         assert.equal(retryDetail.run.state, "planned");
         assert.lengthOf(retryDetail.pages, 1);
         assert.equal(retryDetail.pages[0]?.slug, "bad-page");
+
+        yield* wiki.applyRun(SUITE, runId);
+        const afterApply = yield* pageRows(sql);
+        assert.isDefined(afterApply.find((page) => page.slug === "good-a"));
+        assert.isDefined(afterApply.find((page) => page.slug === "good-b"));
+        assert.isUndefined(afterApply.find((page) => page.slug === "bad-page"));
+        const badClaimsAfterFirstApply = (yield* claimRows(sql)).filter(
+          (row) => row.targetSlug === "bad-page",
+        );
+        assert.isTrue(badClaimsAfterFirstApply.every((row) => row.state === "pending"));
         yield* wiki.applyRun(SUITE, retryRun);
         assert.isDefined((yield* pageRows(sql)).find((page) => page.slug === "bad-page"));
       }),

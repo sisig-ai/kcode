@@ -375,6 +375,18 @@ const seedSuiteMemory = (sql: SqlClient.SqlClient, suiteId: SuiteId, key: string
     VALUES (${suiteId}, ${key}, ${text}, 'fact', 'owner', ${iso(BASE_MS - 3_600_000)})
   `;
 
+const seedWikiPage = (sql: SqlClient.SqlClient, suiteId: SuiteId, slug: string) =>
+  sql`
+    INSERT INTO wiki_pages (
+      page_id, suite_id, slug, title, category, summary, body, revision, state,
+      compiled_through, updated_at, updated_by, created_at
+    ) VALUES (
+      ${`page-${slug}`}, ${suiteId}, ${slug}, ${slug}, 'overview', 'A page.',
+      ${"## Notes\n\nOld text."}, 1, 'active', ${iso(BASE_MS - 86_400_000)},
+      ${iso(BASE_MS - 86_400_000)}, 'seed', ${iso(BASE_MS - 86_400_000)}
+    )
+  `;
+
 const seedProject = (
   sql: SqlClient.SqlClient,
   projectId: ProjectId,
@@ -3861,3 +3873,91 @@ it.effect("a daily run reserves calls for a timeout retry and a repair retry", (
     }),
   );
 });
+
+it.effect(
+  "a default daily pass caps at 24 calls and the next day weaves only unfinished pages",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-daily-unfinished");
+    const SUITE_THREAD = ThreadId.make("thread:suite-daily-unfinished");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(SUITE_THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily");
+        for (let index = 1; index <= 26; index += 1) {
+          const number = String(index).padStart(2, "0");
+          yield* seedWikiPage(sql, SUITE, `page-${number}`);
+          yield* seedSuiteMemory(
+            sql,
+            SUITE,
+            `daily-${number}`,
+            `Daily page fact number ${number} is durable and recorded.`,
+          );
+        }
+        let failedExtract = false;
+        harness.respond = ({ prompt }) => {
+          if (prompt.startsWith("# Extract claims")) {
+            if (!failedExtract) {
+              failedExtract = true;
+              return "not json";
+            }
+            return extractReply(
+              [...prompt.matchAll(/<unit id="(u\d+)" kind="[^"]+" ref="daily-(\d+)"[^>]*>/g)].map(
+                (match) => {
+                  const number = match[2]!;
+                  const quote = `Daily page fact number ${number} is durable and recorded.`;
+                  return {
+                    unit: match[1]!,
+                    claims: [claim({ text: quote, quote, target: `page-${number}` })],
+                  };
+                },
+              ),
+            );
+          }
+          return weaveReply({
+            edits: [{ op: "append_to_section", path: "Notes", text: "Daily planned fact. [^c1]" }],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain(1000);
+        const extractCalls = harness.calls.filter((call) =>
+          call.prompt.startsWith("# Extract claims"),
+        );
+        assert.lengthOf(extractCalls, 2);
+        assert.lengthOf(
+          harness.calls.filter((call) => call.prompt.startsWith("# Weave claims")),
+          22,
+        );
+        assert.lengthOf(harness.calls, 24);
+        const firstRun = (yield* suiteRuns(sql, SUITE))[0];
+        assert.equal(firstRun?.state, "planned");
+        assert.include(firstRun?.summary ?? "", "daily cap reached");
+        const firstDetail = yield* suiteWiki.readRun(SUITE, firstRun!.runId);
+        assert.lengthOf(firstDetail.pages, 22);
+        const firstSlugs = new Set(firstDetail.pages.map((page) => page.slug));
+
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        const callsBeforeNextDay = harness.calls.length;
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain(1000);
+        const nextCalls = harness.calls.slice(callsBeforeNextDay);
+        assert.lengthOf(nextCalls, 4);
+        assert.isTrue(nextCalls.every((call) => call.prompt.startsWith("# Weave claims")));
+        const runs = yield* suiteRuns(sql, SUITE);
+        assert.lengthOf(runs, 2);
+        assert.equal(runs[1]?.state, "planned");
+        const secondDetail = yield* suiteWiki.readRun(SUITE, runs[1]!.runId);
+        assert.lengthOf(secondDetail.pages, 4);
+        assert.isTrue(secondDetail.pages.every((page) => !firstSlugs.has(page.slug)));
+        const claims = yield* sql<{ readonly state: string }>`
+          SELECT state FROM wiki_claims WHERE suite_id = ${SUITE}
+        `;
+        assert.lengthOf(claims, 26);
+        assert.isTrue(claims.every((row) => row.state === "pending"));
+      }),
+    );
+  },
+);
