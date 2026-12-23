@@ -195,6 +195,7 @@ export function decideSharedViewStateSnapshot(input: {
         !Object.hasOwn(pending, entry.key) &&
         !sameSharedValue(entry.key, entry.value, localValue)
       ) {
+        pending[entry.key] = localValue;
         writes.push({ key: entry.key, value: localValue });
       }
       continue;
@@ -219,7 +220,7 @@ export function decideSharedViewStateSnapshot(input: {
         } else {
           writes.push({ key, value });
         }
-      } else if (value !== entry.value) {
+      } else if (value !== entry.value && !writes.some((write) => write.key === key)) {
         writes.push({ key, value });
       }
       continue;

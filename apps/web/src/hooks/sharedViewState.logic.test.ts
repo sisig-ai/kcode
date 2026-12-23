@@ -280,6 +280,26 @@ describe("shared view state session", () => {
       );
       await vi.advanceTimersByTimeAsync(0);
       expect(session.state.pending).toEqual({});
+      local[ENTRY_KEY] = "third";
+      session.handleEvent({
+        type: "snapshot",
+        entries: [
+          { key: ENTRY_KEY, value: "second", rev: 5 },
+          { key: THEME_KEY, value: "grove", rev: 4 },
+        ],
+      });
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "third" });
+      replies.shift()!(
+        AsyncResult.success({
+          entry: { key: ENTRY_KEY, value: "third", rev: 6 },
+        }),
+      );
+      await vi.advanceTimersByTimeAsync(0);
+      expect(session.state.pending).toEqual({});
+      expect(
+        writes.filter((write) => write.key === ENTRY_KEY && write.value === "third"),
+      ).toHaveLength(1);
     } finally {
       session.dispose();
     }

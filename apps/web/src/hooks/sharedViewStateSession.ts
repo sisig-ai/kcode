@@ -107,7 +107,6 @@ export function createSharedViewStateSession(
       pendingCleared = true;
     }
     state = { ...state, revs, serverValues, pending };
-    if (acceptRev) deps.onRevs(revs);
     if (pendingCleared) cancelTimer(key);
     if (key === "theme") deps.onThemeChanged();
     if (
@@ -122,6 +121,7 @@ export function createSharedViewStateSession(
         adopting = false;
       }
     }
+    if (acceptRev) deps.onRevs(revs);
     deps.emitChange();
   };
 
@@ -196,13 +196,13 @@ export function createSharedViewStateSession(
         isDesktop: deps.isDesktop,
       });
       state = decision.state;
-      deps.onRevs(decision.state.revs);
       adopting = true;
       try {
         deps.applyAdoptions(decision.adoptions);
       } finally {
         adopting = false;
       }
+      deps.onRevs(decision.state.revs);
       for (const write of decision.writes) {
         if (write.onlyIfMissing === true) void sendSeed(write.key, write.value);
         else scheduleWrite(write.key, WRITE_DEBOUNCE_MS);
@@ -219,7 +219,6 @@ export function createSharedViewStateSession(
     });
     if (decision.state === previous) return;
     state = decision.state;
-    deps.onRevs(decision.state.revs);
     if (event.entry.key === "theme") deps.onThemeChanged();
     if (
       Object.hasOwn(previous.pending, event.entry.key) &&
@@ -235,6 +234,7 @@ export function createSharedViewStateSession(
         adopting = false;
       }
     }
+    deps.onRevs(decision.state.revs);
     deps.emitChange();
   };
 

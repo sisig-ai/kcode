@@ -300,6 +300,7 @@ function retryDeferredTheme(): void {
   if (!isKnownThemePreference(deferredTheme.value)) return;
   const { value } = deferredTheme;
   deferredTheme = null;
+  writeStoredRevs(activeSession.envId, activeSession.state.revs);
   if (sameSharedValue("theme", value, readLocalSharedValue("theme"))) return;
   activeSession.adopt([{ key: "theme", value }]);
   emitSharedViewStateChange();
@@ -366,7 +367,14 @@ export function startSharedViewState(): () => void {
       readLocal: readLocalSharedValue,
       readAllLocal: readLocalValues,
       applyAdoptions: (adoptions) => applyAdoptions(next, adoptions),
-      onRevs: (revs) => writeStoredRevs(next, revs),
+      onRevs: (revs) => {
+        if (deferredTheme !== null && deferredTheme.envId === next) {
+          const { theme: _theme, ...persisted } = revs;
+          writeStoredRevs(next, persisted);
+          return;
+        }
+        writeStoredRevs(next, revs);
+      },
       onThemeChanged: () => {
         deferredTheme = null;
       },
