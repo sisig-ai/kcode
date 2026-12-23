@@ -234,16 +234,22 @@ it("filters artifacts and shows No matches", async () => {
 });
 
 it("keeps the artifact list beside the reader in a wide panel", async () => {
+  const artifacts = [ARTIFACTS[0]!, { ...ARTIFACTS[0]!, name: "notes.md", revision: 2, size: 12 }];
+  const readArtifact = vi.fn(async ({ name }: { readonly name: string }) =>
+    AsyncResult.success({
+      ...ARTIFACTS[0]!,
+      name,
+      content: name === "plan.md" ? "Step one" : "Notes body",
+    }),
+  );
   const source: Omit<KnowledgeArtifactsSource, "selected" | "onSelectedChange"> = {
     environmentId,
     scopeKey: projectId,
-    artifacts: ARTIFACTS,
+    artifacts,
     emptyText: "No artifacts yet.",
     canWrite: true,
     canDelete: true,
-    readArtifact: vi.fn(async ({ name }: { readonly name: string }) =>
-      AsyncResult.success({ ...ARTIFACTS[0]!, name, content: "Step one" }),
-    ),
+    readArtifact,
     writeArtifact: vi.fn(
       async ({ name, content }: { readonly name: string; readonly content: string }) =>
         AsyncResult.success({ ...ARTIFACTS[0]!, name, content }),
@@ -255,9 +261,42 @@ it("keeps the artifact list beside the reader in a wide panel", async () => {
   await using screen = await render(<ArtifactsHarness source={source} />, { container });
 
   await expect.element(screen.getByText("Select an artifact")).toBeVisible();
-  await userEvent.click(screen.getByRole("button", { name: /plan\.md/ }));
+  const planRow = screen.getByRole("button", { name: /plan\.md/ });
+  const planRowElement = planRow.element();
+  await userEvent.click(planRow);
   await expect.element(screen.getByText("Step one")).toBeVisible();
   const row = screen.getByRole("button", { name: /plan\.md/ });
   await expect.element(row).toBeVisible();
   expect(row.element().getAttribute("aria-current")).toBe("true");
+
+  readArtifact.mockClear();
+  await userEvent.click(planRow);
+  expect(readArtifact).not.toHaveBeenCalled();
+  await expect.element(screen.getByText("Step one")).toBeVisible();
+  await expect.element(screen.getByText("Loading")).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Delete artifact" }));
+  await expect.element(screen.getByText("Delete artifact?")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /notes\.md/ }));
+  await expect.element(screen.getByText("Notes body")).toBeVisible();
+  await expect.element(screen.getByText("Delete artifact?")).not.toBeInTheDocument();
+
+  await userEvent.click(screen.getByRole("button", { name: "Delete artifact" }));
+  await expect.element(screen.getByText("Delete artifact?")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: "New artifact" }));
+  await expect.element(screen.getByRole("textbox", { name: "Artifact name" })).toBeVisible();
+  await expect.element(screen.getByText("Delete artifact?")).not.toBeInTheDocument();
+  expect(planRowElement.closest("[inert]")).not.toBeNull();
+  expect(planRowElement.closest("[inert]")?.className).toMatch(/\bopacity-\d+\b/);
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(planRowElement.closest("[inert]")).toBeNull();
+
+  await userEvent.click(screen.getByRole("button", { name: "Edit" }));
+  const editor = screen.getByRole("textbox", { name: "Artifact content" });
+  await userEvent.type(editor, " draft");
+  expect(planRowElement.closest("[inert]")).not.toBeNull();
+  expect(planRowElement.closest("[inert]")?.className).toMatch(/\bopacity-\d+\b/);
+  await userEvent.click(screen.getByRole("button", { name: "Cancel" }));
+  expect(planRowElement.closest("[inert]")).toBeNull();
+  await expect.element(screen.getByText("Notes body")).toBeVisible();
 });

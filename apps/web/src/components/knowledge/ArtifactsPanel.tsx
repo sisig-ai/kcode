@@ -103,9 +103,11 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
   );
 
   const open = (name: string) => {
+    if (name === selected) return;
     setFailure(null);
     setEditing(false);
     setCreating(false);
+    setConfirmingDelete(false);
     source.onSelectedChange(name);
     setLoaded({ status: "loading" });
   };
@@ -114,6 +116,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     setFailure(null);
     setEditing(false);
     setCreating(false);
+    setConfirmingDelete(false);
     source.onSelectedChange(null);
   };
 
@@ -126,6 +129,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     setDraft(EMPTY_DRAFT);
     setFailure(null);
     setEditing(false);
+    setConfirmingDelete(false);
     setCreating(true);
   };
 
@@ -215,15 +219,18 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
           artifact.name.toLowerCase().includes(normalizedFilter),
         );
   const listVisible = selected === null && !creating && !editing;
+  const listLocked = creating || editing;
   const readerVisible = selected !== null || creating || editing;
 
   return (
     <div className="@container/artifacts flex min-h-0 min-w-0 flex-1 flex-col">
       <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 @min-[760px]/artifacts:grid-cols-[17rem_minmax(0,1fr)]">
         <div
+          inert={listLocked}
           className={cn(
             "flex min-h-0 min-w-0 flex-col @min-[760px]/artifacts:border-r @min-[760px]/artifacts:border-border/60",
             !listVisible && "hidden @min-[760px]/artifacts:flex",
+            listLocked && "opacity-50",
           )}
         >
           <SuitePanelHeader
