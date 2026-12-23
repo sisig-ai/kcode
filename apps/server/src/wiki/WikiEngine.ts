@@ -38,7 +38,7 @@ import { categoryCounts, type AgentWikiSnapshot } from "./agentView.ts";
 import { lintWiki, type CurrentSource, type LintAppliedClaim } from "./lint.ts";
 import { wikilinksIn } from "./markdown.ts";
 import { autoHoldReason } from "./plan.ts";
-import { parseExtractReply } from "./prompts.ts";
+import { parseExtractReply, truncateUtf8, utf8ByteLength } from "./prompts.ts";
 import { verifyQuote } from "./quotes.ts";
 import { renderIndex, renderLog, renderStandingOrders } from "./render.ts";
 import {
@@ -77,29 +77,18 @@ const MAX_MODEL_CONCURRENCY = 4;
 const MODEL_CALL_SEMAPHORE = Semaphore.makeUnsafe(MAX_MODEL_CONCURRENCY);
 const RETRY_BACKOFF_MS = 50;
 const PROGRESS_INTERVAL_MS = 1_000;
-const TEXT_ENCODER = new TextEncoder();
+const REPAIR_SUFFIX_BYTES = 512;
+const REPAIR_PREFIX = "\n\nYour previous reply was rejected: ";
+const REPAIR_GUIDANCE =
+  " Reply again with the JSON payload only: one JSON object and no prose. When an outer response schema requires an advice string, put the JSON payload inside the advice string.";
 
-const utf8Bytes = (text: string): number => TEXT_ENCODER.encode(text).length;
-
-const truncateUtf8 = (text: string, maxBytes: number): string => {
-  if (maxBytes <= 0 || text === "") return "";
-  if (utf8Bytes(text) <= maxBytes) return text;
-  let bytes = 0;
-  let end = 0;
-  for (const char of text) {
-    const size = utf8Bytes(char);
-    if (bytes + size > maxBytes) break;
-    bytes += size;
-    end += char.length;
-  }
-  return text.slice(0, end);
-};
-
-const repairSuffix = (problem: string): string =>
-  truncateUtf8(
-    `\n\nYour previous reply was rejected: ${problem} Reply again with exactly one JSON object and nothing else.`,
-    512,
+const repairSuffix = (problem: string): string => {
+  const problemBudget = Math.max(
+    0,
+    REPAIR_SUFFIX_BYTES - utf8ByteLength(REPAIR_PREFIX) - utf8ByteLength(REPAIR_GUIDANCE),
   );
+  return `${REPAIR_PREFIX}${truncateUtf8(problem, problemBudget)}${REPAIR_GUIDANCE}`;
+};
 
 interface WikiRunAbort {
   readonly wikiRunAbort: "moved" | "stopped";
@@ -1667,7 +1656,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     }) {
       const prompt =
         call.repair === undefined ? call.prompt : `${call.prompt}${repairSuffix(call.repair)}`;
-      if (utf8Bytes(prompt) > MAX_PROMPT_BYTES) {
+      if (utf8ByteLength(prompt) > MAX_PROMPT_BYTES) {
         return { kind: "failed" as const, problem: "The prompt is too large." };
       }
       if (capped) return { kind: "capped" as const };
@@ -1739,7 +1728,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           return { kind: "failed" as const, problem: reservation.problem };
         }
         modelReplies += 1;
-        if (utf8Bytes(reservation.text) > MAX_REPLY_BYTES) {
+        if (utf8ByteLength(reservation.text) > MAX_REPLY_BYTES) {
           return { kind: "ok" as const, text: "", rejected: "The reply was too large." };
         }
         return { kind: "ok" as const, text: reservation.text };

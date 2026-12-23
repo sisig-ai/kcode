@@ -197,7 +197,7 @@ function selectOwnerEntries(
   return selected;
 }
 
-export function pageContextForPrompt(
+function pageContextForPrompt(
   body: string,
   maxBytes = MAX_PAGE_CONTEXT_BYTES,
 ): { text: string; omittedPaths: string[] } {
@@ -376,7 +376,7 @@ const ownerStyleGuidanceBlock = (custom: string): string[] => {
   return ["", "## Owner style guidance", OWNER_STYLE_GUIDANCE, custom];
 };
 
-export function extractPromptUnitBlock(unit: ExtractPromptUnit): string {
+function extractPromptUnitBlock(unit: ExtractPromptUnit): string {
   const ref = truncateUtf8(unit.ref, 256);
   const path = unit.path === null ? null : truncateUtf8(unit.path, 256);
   const pathAttribute = path === null ? "" : ` path="${path}"`;
@@ -512,7 +512,7 @@ export interface WeavePromptInput {
   customInstructions?: string;
 }
 
-export interface WeavePromptBuild {
+interface WeavePromptBuild {
   readonly prompt: string;
   readonly omittedPaths: string[];
   readonly claimCount: number;
