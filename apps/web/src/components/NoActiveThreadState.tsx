@@ -9,17 +9,9 @@ export function NoActiveThreadState() {
     <SidebarInset className="h-dvh min-h-0 overflow-hidden overscroll-y-none">
       <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-x-hidden bg-background">
         <WorkspacePageHeader electron={isElectron} className="border-b border-border">
-          {isElectron ? (
-            <span className="text-xs text-muted-foreground/50">
-              <T>No active thread</T>
-            </span>
-          ) : (
-            <div className="flex items-center gap-2">
-              <span className="text-sm font-medium text-foreground md:text-muted-foreground/60">
-                <T>No active thread</T>
-              </span>
-            </div>
-          )}
+          <span className="text-xs text-muted-foreground/50">
+            <T>No active thread</T>
+          </span>
         </WorkspacePageHeader>
 
         <Empty className="flex-1">
