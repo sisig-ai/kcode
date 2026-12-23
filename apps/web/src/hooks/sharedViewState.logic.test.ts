@@ -178,13 +178,16 @@ describe("shared view state session", () => {
     const replies: Array<(result: WriteResult) => void> = [];
     let emitCount = 0;
     let themeChanges = 0;
+    let canWrite = true;
     let writeFailures = 0;
+    let rejectedWrites = 0;
     const session = createSharedViewStateSession({
       envId: EnvironmentId.make("env-1"),
       initialState: initialSharedViewState(),
       isDesktop: true,
       readLocal: (key) => local[key] ?? null,
       readAllLocal: () => ({ ...local }),
+      canWrite: () => canWrite,
       applyAdoptions: (adoptions) => {
         for (const adoption of adoptions) local[adoption.key] = adoption.value;
       },
@@ -208,7 +211,9 @@ describe("shared view state session", () => {
       onWriteFailure: () => {
         writeFailures += 1;
       },
-      onRejectedWrite: () => {},
+      onRejectedWrite: () => {
+        rejectedWrites += 1;
+      },
     });
     try {
       session.handleEvent({
@@ -283,6 +288,7 @@ describe("shared view state session", () => {
       );
       await vi.advanceTimersByTimeAsync(0);
       expect(session.state.pending).toEqual({});
+
       local[ENTRY_KEY] = "third";
       session.handleEvent({
         type: "snapshot",
@@ -303,7 +309,7 @@ describe("shared view state session", () => {
       expect(
         writes.filter((write) => write.key === ENTRY_KEY && write.value === "third"),
       ).toHaveLength(1);
-
+    } finally {
       const seeded = JSON.stringify(["local:suite"]);
       local.suitesExpanded = seeded;
       session.handleEvent({
@@ -365,7 +371,20 @@ describe("shared view state session", () => {
       );
       await vi.advanceTimersByTimeAsync(0);
       expect(session.state.pending).toEqual({});
-    } finally {
+      const writesBeforeDenied = writes.length;
+      const rejectedBeforeDenied = rejectedWrites;
+      canWrite = false;
+      local[ENTRY_KEY] = "local-only";
+      session.recordLocalChange(ENTRY_KEY);
+      await vi.advanceTimersByTimeAsync(400);
+      expect(writes).toHaveLength(writesBeforeDenied);
+      expect(session.state.pending).toEqual({});
+      session.handleEvent({
+        type: "changed",
+        entry: { key: ENTRY_KEY, value: "remote", rev: 7 },
+      });
+      expect(local[ENTRY_KEY]).toBe("remote");
+      expect(rejectedWrites).toBe(rejectedBeforeDenied);
       session.dispose();
     }
   });

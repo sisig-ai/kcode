@@ -360,12 +360,14 @@ export function startSharedViewState(): () => void {
     detach();
     if (next === null) return;
     activeEnv = next;
+    const writePermissionAtom = clientViewStateSetCommand.permissionAtom(next);
     const session = createSharedViewStateSession({
       envId: next,
       initialState: initialSharedViewState(readStoredRevs(next)),
       isDesktop: isElectron,
       readLocal: readLocalSharedValue,
       readAllLocal: readLocalValues,
+      canWrite: () => appAtomRegistry.get(writePermissionAtom),
       applyAdoptions: (adoptions) => applyAdoptions(next, adoptions),
       onRevs: (revs) => {
         if (deferredTheme !== null && deferredTheme.envId === next) {

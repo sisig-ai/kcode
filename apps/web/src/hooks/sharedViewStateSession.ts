@@ -26,6 +26,7 @@ export interface SharedViewStateSessionDeps {
   readonly isDesktop: boolean;
   readonly readLocal: (key: ClientViewStateKey) => string | null;
   readonly readAllLocal: () => SharedViewStateValueMap;
+  readonly canWrite: () => boolean;
   readonly applyAdoptions: (adoptions: ReadonlyArray<SharedViewStateAdoption>) => void;
   readonly onRevs: (revs: SharedViewStateRevs) => void;
   readonly onThemeChanged: () => void;
@@ -154,6 +155,13 @@ export function createSharedViewStateSession(
     if (disposed || !state.snapshotReceived) return;
     if (inFlight.has(key)) return;
     if (!Object.hasOwn(state.pending, key)) return;
+    if (!deps.canWrite()) {
+      cancelTimer(key);
+      const pending = { ...state.pending };
+      delete pending[key];
+      state = { ...state, pending };
+      return;
+    }
     const value = state.pending[key] ?? null;
     if (valueMatchesServer(key, value)) {
       const pending = { ...state.pending };
@@ -183,7 +191,7 @@ export function createSharedViewStateSession(
   };
 
   const sendSeed = async (key: ClientViewStateKey, value: string | null): Promise<void> => {
-    if (disposed || inFlight.has(key)) return;
+    if (disposed || !deps.canWrite() || inFlight.has(key)) return;
     inFlight.set(key, value);
     let result: AtomCommandResult<ClientViewStateSetResult, unknown>;
     try {
@@ -257,6 +265,15 @@ export function createSharedViewStateSession(
     if (disposed) return;
     if (key === "theme") deps.onThemeChanged();
     const value = deps.readLocal(key);
+    if (!deps.canWrite()) {
+      if (Object.hasOwn(state.pending, key)) {
+        cancelTimer(key);
+        const pending = { ...state.pending };
+        delete pending[key];
+        state = { ...state, pending };
+      }
+      return;
+    }
     if (state.snapshotReceived && !inFlight.has(key) && valueMatchesServer(key, value)) {
       if (Object.hasOwn(state.pending, key)) {
         cancelTimer(key);
