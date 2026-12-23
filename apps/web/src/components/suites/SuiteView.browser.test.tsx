@@ -1051,9 +1051,14 @@ it("resizes the details pane by drag and restores the saved width on mount", asy
     expect(aside.getBoundingClientRect().width).toBe(480);
     expect(storedDetailsWidth()).toBe(480);
 
+    const maxWidth = aside.parentElement!.clientWidth - 480;
+    await dragDetailsHandle(detailsHandle(screen), 500, -1000);
+    expect(aside.getBoundingClientRect().width).toBe(maxWidth);
+    expect(storedDetailsWidth()).toBe(maxWidth);
+
     await screen.unmount();
     await using restored = await mountSuite();
-    expect(detailsPane(restored).getBoundingClientRect().width).toBe(480);
+    expect(detailsPane(restored).getBoundingClientRect().width).toBe(maxWidth);
   } finally {
     styles.remove();
   }

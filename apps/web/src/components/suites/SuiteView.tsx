@@ -51,10 +51,11 @@ const SUGGESTIONS = [
 const DETAILS_WIDTH_STORAGE_KEY = "kcode.suiteDetailsWidth";
 const DETAILS_DEFAULT_WIDTH = 380;
 const DETAILS_MIN_WIDTH = 320;
-const DETAILS_MAX_WIDTH = 720;
 /** The chat column needs this much before the details pane may widen. */
 const CHAT_MIN_WIDTH = 480;
-const KEYBOARD_RESIZE_STEP = 16;
+const INLINE_LAYOUT_MIN_CONTAINER_WIDTH = 900;
+const OVERLAY_LAYOUT_MIN_CONTAINER_WIDTH = 560;
+const OVERLAY_LAYOUT_EDGE_GUTTER = 48;
 
 export function SuiteView({
   environmentId,
@@ -114,7 +115,7 @@ function SuiteContent({
   // A deep-linked artifact opens the pane so the link lands on the artifact itself.
   const [detailsOpen, setDetailsOpen] = useState<boolean | null>(artifact !== null ? true : null);
   const detailsRef = useRef<HTMLElement>(null);
-  const [detailsMaxWidth, setDetailsMaxWidth] = useState(DETAILS_MAX_WIDTH);
+  const [detailsMaxWidth, setDetailsMaxWidth] = useState(DETAILS_DEFAULT_WIDTH);
   const {
     width: detailsWidth,
     setWidth: setDetailsWidth,
@@ -182,19 +183,22 @@ function SuiteContent({
             const row = host?.parentElement;
             if (!row) return;
             const measure = () => {
-              setDetailsMaxWidth(
-                Math.max(
-                  DETAILS_MIN_WIDTH,
-                  Math.min(DETAILS_MAX_WIDTH, row.clientWidth - CHAT_MIN_WIDTH),
-                ),
-              );
+              const rowWidth = row.clientWidth;
+              const maxWidth =
+                rowWidth >= INLINE_LAYOUT_MIN_CONTAINER_WIDTH
+                  ? rowWidth - CHAT_MIN_WIDTH
+                  : rowWidth >= OVERLAY_LAYOUT_MIN_CONTAINER_WIDTH
+                    ? rowWidth - OVERLAY_LAYOUT_EDGE_GUTTER
+                    : DETAILS_MIN_WIDTH;
+              setDetailsMaxWidth(Math.max(DETAILS_MIN_WIDTH, maxWidth));
             };
             measure();
             return observeResize(row, measure);
           }}
           className={cn(
-            "min-h-0 shrink-0 flex-col border-l border-border/60 bg-background @min-[900px]/suite:relative @min-[900px]/suite:w-(--resizable-width)",
-            "@max-[899px]/suite:absolute @max-[899px]/suite:top-(--workspace-topbar-height) @max-[899px]/suite:right-0 @max-[899px]/suite:bottom-0 @max-[899px]/suite:z-20 @max-[899px]/suite:w-full @max-[899px]/suite:max-w-96 @max-[899px]/suite:shadow-lg",
+            "min-h-0 w-full shrink-0 flex-col border-l border-border/60 bg-background @min-[560px]/suite:w-(--resizable-width)",
+            "@min-[900px]/suite:relative",
+            "@max-[899px]/suite:absolute @max-[899px]/suite:top-(--workspace-topbar-height) @max-[899px]/suite:right-0 @max-[899px]/suite:bottom-0 @max-[899px]/suite:z-20 @max-[899px]/suite:shadow-lg",
             detailsOpen === null
               ? "hidden @min-[900px]/suite:flex"
               : detailsOpen
@@ -207,34 +211,14 @@ function SuiteContent({
           <RightPanelResizeHandle
             handlers={detailsResizeHandlers}
             label={gt`Resize Suite details`}
-            className="@max-[899px]/suite:hidden"
-            tabIndex={0}
-            aria-valuenow={detailsWidth}
-            aria-valuemin={DETAILS_MIN_WIDTH}
-            aria-valuemax={detailsMaxWidth}
-            onDoubleClick={resetDetailsWidth}
-            onKeyDown={(event) => {
-              if (event.altKey || event.ctrlKey || event.metaKey) return;
-              let nextWidth: number;
-              switch (event.key) {
-                case "ArrowLeft":
-                  nextWidth = detailsWidth + KEYBOARD_RESIZE_STEP;
-                  break;
-                case "ArrowRight":
-                  nextWidth = detailsWidth - KEYBOARD_RESIZE_STEP;
-                  break;
-                case "Home":
-                  nextWidth = DETAILS_MIN_WIDTH;
-                  break;
-                case "End":
-                  nextWidth = detailsMaxWidth;
-                  break;
-                default:
-                  return;
-              }
-              event.preventDefault();
-              event.stopPropagation();
-              setDetailsWidth(nextWidth);
+            grip
+            className="@max-[559px]/suite:hidden"
+            resize={{
+              width: detailsWidth,
+              minWidth: DETAILS_MIN_WIDTH,
+              maxWidth: detailsMaxWidth,
+              onWidthChange: setDetailsWidth,
+              onReset: resetDetailsWidth,
             }}
           />
           <SuiteDetailsTabs suite={suite} tab={tab} onTabChange={setTab} />

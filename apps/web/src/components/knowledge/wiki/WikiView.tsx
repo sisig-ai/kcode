@@ -3,10 +3,12 @@ import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
 import { Link } from "@tanstack/react-router";
 import { part, plural, T, useGT, useMessages } from "gt-react";
 import { MoreHorizontalIcon, Settings2Icon } from "lucide-react";
-import { useLayoutEffect, useRef, useState, type ReactNode } from "react";
+import { type CSSProperties, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 
+import { useResizableWidth, RESIZABLE_WIDTH_PROPERTY } from "~/hooks/useResizableWidth";
 import { useEnvironmentSettings } from "~/hooks/useSettings";
 import { observeResize } from "~/lib/observeResize";
+import { RightPanelResizeHandle } from "~/components/preview/RightPanelResizeHandle";
 import { cn } from "~/lib/utils";
 import { useEnvironmentProviders } from "../../../state/environments";
 import { getTriggerDisplayModelName } from "../../chat/providerIconUtils";
@@ -24,6 +26,12 @@ import { WikiReader } from "./WikiReader";
 import { WikiRunPanel } from "./WikiRunPanel";
 import type { WikiSource } from "./wikiSource";
 import { useWiki, useWikiPage, useWikiRun } from "./useWiki";
+
+const WIKI_CONTEXT_WIDTH_STORAGE_KEY = "kcode.wikiContextWidth";
+const WIKI_CONTEXT_DEFAULT_WIDTH = 336;
+const WIKI_CONTEXT_MIN_WIDTH = 260;
+const WIKI_CATALOG_WIDTH = 272;
+const WIKI_READER_MIN_WIDTH = 480;
 
 export function WikiView({
   source,
@@ -62,6 +70,19 @@ export function WikiView({
   const [changingSchedule, setChangingSchedule] = useState(false);
   const [bannerDismissed, setBannerDismissed] = useState(false);
   const [compactToolbar, setCompactToolbar] = useState(false);
+  const [contextMaxWidth, setContextMaxWidth] = useState(WIKI_CONTEXT_DEFAULT_WIDTH);
+  const {
+    width: contextWidth,
+    setWidth: setContextWidth,
+    reset: resetContextWidth,
+    handlers: contextResizeHandlers,
+  } = useResizableWidth({
+    storageKey: WIKI_CONTEXT_WIDTH_STORAGE_KEY,
+    defaultWidth: WIKI_CONTEXT_DEFAULT_WIDTH,
+    minWidth: WIKI_CONTEXT_MIN_WIDTH,
+    maxWidth: contextMaxWidth,
+    edge: "left",
+  });
   const toolbarRef = useRef<HTMLDivElement>(null);
   const toolbarVisible = index !== null;
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- measures the toolbar container through ResizeObserver, because the actions menu renders in a portal outside the container query
@@ -404,12 +425,27 @@ export function WikiView({
           onBuild={() => void runSynthesize()}
         />
       ) : (
-        <div className="@container/wiki flex min-h-0 flex-1 flex-col">
+        <div
+          ref={(host) => {
+            if (host === null) return;
+            const measure = () => {
+              setContextMaxWidth(
+                Math.max(
+                  WIKI_CONTEXT_MIN_WIDTH,
+                  host.clientWidth - WIKI_CATALOG_WIDTH - WIKI_READER_MIN_WIDTH,
+                ),
+              );
+            };
+            measure();
+            return observeResize(host, measure);
+          }}
+          className="@container/wiki flex min-h-0 flex-1 flex-col"
+        >
           <div
             className={cn(
               "grid min-h-0 flex-1 grid-cols-1 overflow-y-auto @min-[768px]/wiki:overflow-hidden @min-[768px]/wiki:grid-cols-[17rem_minmax(0,1fr)]",
               showContext
-                ? "@min-[768px]/wiki:grid-rows-[minmax(0,1fr)_auto] @min-[1024px]/wiki:grid-cols-[17rem_minmax(0,1fr)_21rem] @min-[1024px]/wiki:grid-rows-[minmax(0,1fr)]"
+                ? "@min-[768px]/wiki:grid-rows-[minmax(0,1fr)_auto] @min-[1024px]/wiki:grid-cols-[17rem_minmax(0,1fr)_auto] @min-[1024px]/wiki:grid-rows-[minmax(0,1fr)]"
                 : "@min-[768px]/wiki:grid-rows-[minmax(0,1fr)]",
             )}
           >
@@ -448,13 +484,31 @@ export function WikiView({
               )}
             </div>
             {showContext ? (
-              <aside className="border-t border-border/60 @min-[768px]/wiki:col-span-2 @min-[768px]/wiki:min-h-0 @min-[1024px]/wiki:col-span-1 @min-[1024px]/wiki:flex @min-[1024px]/wiki:flex-col @min-[1024px]/wiki:overflow-hidden @min-[1024px]/wiki:border-t-0 @min-[1024px]/wiki:border-l">
-                <WikiContextPanel
-                  source={source}
-                  page={page.state.page}
-                  pages={ready.index.pages}
-                  onOpenSlug={openSlug}
+              <aside
+                className="relative border-t border-border/60 @min-[768px]/wiki:col-span-2 @min-[768px]/wiki:min-h-0 @min-[1024px]/wiki:col-span-1 @min-[1024px]/wiki:w-(--resizable-width) @min-[1024px]/wiki:min-w-0 @min-[1024px]/wiki:flex @min-[1024px]/wiki:flex-col @min-[1024px]/wiki:border-t-0 @min-[1024px]/wiki:border-l"
+                style={{ [RESIZABLE_WIDTH_PROPERTY]: `${contextWidth}px` } as CSSProperties}
+              >
+                <RightPanelResizeHandle
+                  handlers={contextResizeHandlers}
+                  label={gt`Resize wiki context`}
+                  grip
+                  className="@max-[1023px]/wiki:hidden"
+                  resize={{
+                    width: contextWidth,
+                    minWidth: WIKI_CONTEXT_MIN_WIDTH,
+                    maxWidth: contextMaxWidth,
+                    onWidthChange: setContextWidth,
+                    onReset: resetContextWidth,
+                  }}
                 />
+                <div className="flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden">
+                  <WikiContextPanel
+                    source={source}
+                    page={page.state.page}
+                    pages={ready.index.pages}
+                    onOpenSlug={openSlug}
+                  />
+                </div>
               </aside>
             ) : null}
           </div>
