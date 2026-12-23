@@ -452,7 +452,7 @@ function CommitmentRow({
 
   return (
     <Knowledge.Card data-suite-commitment="">
-      <Knowledge.CardHeader className="min-h-0 items-start">
+      <Knowledge.CardHeader className="items-start">
         <Badge size="sm" variant={COMMITMENT_STATE_VARIANTS[commitment.state]}>
           {m(COMMITMENT_STATE_LABELS[commitment.state])}
         </Badge>
@@ -479,7 +479,7 @@ function CommitmentRow({
             <SharedTooltipTrigger
               render={
                 <Button
-                  size="icon-tiny"
+                  size="icon-xs"
                   variant="outline"
                   disabled={!canUpdate}
                   onClick={() => onSetState("open")}
@@ -497,7 +497,7 @@ function CommitmentRow({
               <SharedTooltipTrigger
                 render={
                   <Button
-                    size="icon-tiny"
+                    size="icon-xs"
                     variant="outline"
                     disabled={!canUpdate}
                     onClick={() => onSetState("done")}
@@ -513,7 +513,7 @@ function CommitmentRow({
               <SharedTooltipTrigger
                 render={
                   <Button
-                    size="icon-tiny"
+                    size="icon-xs"
                     variant="ghost"
                     disabled={!canUpdate}
                     onClick={() => onSetState("dropped")}
@@ -596,11 +596,11 @@ function CommitmentRow({
                       <span
                         key={key}
                         className={cn(
-                          "group/key relative flex max-w-full min-w-0 items-center rounded-sm border border-border/60 py-0.5 pr-1.5 pl-1.5",
+                          "group/key relative flex max-w-full min-w-0 items-center rounded-sm border border-border/60 py-px pr-1.5 pl-1.5",
                           hasActions && "pointer-coarse:pr-10",
                         )}
                       >
-                        <Knowledge.Key value={key} className="leading-none" />
+                        <Knowledge.Key value={key} className="leading-4" />
                         {hasActions ? (
                           <span
                             className={cn(
