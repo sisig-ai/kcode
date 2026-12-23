@@ -1,4 +1,5 @@
 import type { KeybindingCommand, ResolvedKeybindingsConfig } from "@kcode/contracts";
+import { matchesKeybindingShortcut, parseKeybindingShortcut } from "@kcode/shared/keybindings";
 
 import { resolveShortcutCommand, type ShortcutMatchContext } from "../keybindings";
 import { isEditableFocused } from "../lib/editableFocus";
@@ -190,9 +191,20 @@ export function dispatchMenuAction(action: string): void {
 function ensureMenuActionListener() {
   if (menuActionInstalled || typeof window === "undefined") return;
   const bridge = window.desktopBridge;
-  if (typeof bridge?.onMenuAction !== "function") return;
+  if (typeof bridge?.onMenuAction === "function") {
+    menuActionInstalled = true;
+    bridge.onMenuAction(dispatchMenuAction);
+    return;
+  }
+  if (bridge !== undefined) return;
   menuActionInstalled = true;
-  bridge.onMenuAction(dispatchMenuAction);
+  window.addEventListener("keydown", (event) => {
+    if (event.defaultPrevented || event.isComposing || event.repeat) return;
+    if (!matchesKeybindingShortcut(event, parseKeybindingShortcut("mod+,")!, navigator.platform))
+      return;
+    event.preventDefault();
+    dispatchMenuAction("open-settings");
+  });
 }
 
 /** Desktop menu actions; the newest handler for an action wins. */

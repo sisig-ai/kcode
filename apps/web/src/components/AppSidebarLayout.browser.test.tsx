@@ -21,6 +21,35 @@ vi.mock(import("./Sidebar"), () => ({ default: (() => null) as never }));
 
 import { AppSidebarLayout } from "./AppSidebarLayout";
 
+describe("settings shortcut", () => {
+  it("opens Settings once on mod+, in a browser", async () => {
+    using _platform = vi.spyOn(navigator, "platform", "get").mockReturnValue("Linux x86_64");
+    await using screen = await render(
+      <AppSidebarLayout>
+        <div />
+      </AppSidebarLayout>,
+    );
+    const navigate = vi.spyOn(screen.router!, "navigate");
+    const press = () => {
+      const event = new KeyboardEvent("keydown", {
+        key: ",",
+        code: "Comma",
+        ctrlKey: true,
+        bubbles: true,
+        cancelable: true,
+      });
+      window.dispatchEvent(event);
+      return event;
+    };
+    const first = press();
+    expect(first.defaultPrevented).toBe(true);
+    await vi.waitFor(() => expect(navigate).toHaveBeenCalledTimes(1));
+    expect(navigate.mock.calls[0]?.[0]).toMatchObject({ to: "/settings" });
+    press();
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("sidebar toggle shortcut", () => {
   it("leaves the key to a focused terminal when its rule excludes terminalFocus", async () => {
     await page.viewport(1280, 800);

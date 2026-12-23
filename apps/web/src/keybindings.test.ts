@@ -273,22 +273,31 @@ describe("split/new/close terminal shortcuts", () => {
     assert.strictEqual(label("terminal.previous", "MacIntel"), "\u21e7\u2318[");
     assert.strictEqual(label("usage.period.month", "MacIntel"), "\u2325\u23183");
     assert.strictEqual(label("composer.sendAlternate", "Linux", true), "Ctrl+Shift+Enter");
-    // Platform identifiers keep their real values: web never gets the desktop-only jumps.
-    assert.isNull(label("thread.jump.1", "Linux"));
+    // Platform identifiers keep their real values: web gets the browser-safe jumps.
+    assert.strictEqual(label("thread.jump.1", "Linux"), "Ctrl+Alt+1");
   });
 });
 
 describe("thread navigation helpers", () => {
-  it("keeps default thread jumps off the web so the browser can switch tabs", () => {
-    const input = event({ key: "1", metaKey: true });
+  it("keeps default thread jumps on a browser-safe chord on the web", () => {
+    const macOS = { platform: "MacIntel", context: { isDesktop: false } };
     assert.isNull(
-      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
-        platform: "MacIntel",
-        context: { isDesktop: false },
-      }),
+      resolveShortcutCommand(
+        event({ key: "1", metaKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        macOS,
+      ),
     );
     assert.strictEqual(
-      resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
+      resolveShortcutCommand(
+        event({ key: "1", ctrlKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        macOS,
+      ),
+      "thread.jump.1",
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(event({ key: "1", metaKey: true }), DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "MacIntel",
         context: { isDesktop: true },
       }),
@@ -298,10 +307,14 @@ describe("thread navigation helpers", () => {
       shouldShowThreadJumpHintsForModifiers(
         event({ metaKey: true }),
         DEFAULT_RESOLVED_KEYBINDINGS,
-        {
-          platform: "MacIntel",
-          context: { isDesktop: false },
-        },
+        macOS,
+      ),
+    );
+    assert.isTrue(
+      shouldShowThreadJumpHintsForModifiers(
+        event({ ctrlKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        macOS,
       ),
     );
     assert.isTrue(
@@ -310,7 +323,7 @@ describe("thread navigation helpers", () => {
         DEFAULT_RESOLVED_KEYBINDINGS,
         {
           platform: "MacIntel",
-          context: { isDesktop: true },
+          context: { isDesktop: true, isWeb: false },
         },
       ),
     );
@@ -341,13 +354,24 @@ describe("bracket shortcuts on Japanese (JIS) keyboards", () => {
 });
 
 describe("model picker navigation helpers", () => {
-  it("keeps default model jumps off the web even while the picker is open", () => {
+  it("keeps default model jumps on a browser-safe chord on the web even while the picker is open", () => {
     const input = event({ key: "3", metaKey: true });
     assert.isNull(
       resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
         platform: "MacIntel",
         context: { isDesktop: false, modelPickerOpen: true },
       }),
+    );
+    assert.strictEqual(
+      resolveShortcutCommand(
+        event({ key: "3", ctrlKey: true, altKey: true }),
+        DEFAULT_RESOLVED_KEYBINDINGS,
+        {
+          platform: "MacIntel",
+          context: { isDesktop: false, modelPickerOpen: true },
+        },
+      ),
+      "modelPicker.jump.3",
     );
     assert.strictEqual(
       resolveShortcutCommand(input, DEFAULT_RESOLVED_KEYBINDINGS, {
