@@ -13,7 +13,6 @@ import {
   EnvironmentHttpForbiddenError,
   EnvironmentInternalError,
   type EnvironmentInternalErrorReason,
-  EnvironmentOperationForbiddenError,
   EnvironmentRequestInvalidError,
   type EnvironmentRequestInvalidReason,
   EnvironmentResourceNotFoundError,
@@ -135,20 +134,6 @@ function failEnvironmentScopeRequired(requiredScope: AuthEnvironmentScope) {
         new EnvironmentScopeRequiredError({
           code: "insufficient_scope",
           ...authScopeRequiredResponse(requiredScope),
-          traceId,
-        }),
-      ),
-    ),
-  );
-}
-
-function failEnvironmentOperationForbidden(reason: "current_session_revoke_not_allowed") {
-  return currentEnvironmentTraceId.pipe(
-    Effect.flatMap((traceId) =>
-      Effect.fail(
-        new EnvironmentOperationForbiddenError({
-          code: "operation_forbidden",
-          reason,
           traceId,
         }),
       ),
@@ -650,10 +635,6 @@ export const layer = HttpApiBuilder.group(
             );
             return { revoked };
           },
-          Effect.catchTags({
-            ServerAuthForbiddenOperationError: () =>
-              failEnvironmentOperationForbidden("current_session_revoke_not_allowed"),
-          }),
           Effect.catchIf(EnvironmentAuth.isServerAuthInternalError, (error) =>
             failEnvironmentInternal("client_session_revoke_failed", error),
           ),

@@ -445,6 +445,9 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodePlatformCrypto.layer))(
         );
         expect((yield* sessions.verify(renewed.access_token)).sessionId).toBe(sessionId);
 
+        const self = yield* serverAuth.issueSession({ label: "Self" });
+        expect(yield* serverAuth.revokeClientSession(self.sessionId, self.sessionId)).toBe(true);
+
         expect(yield* serverAuth.revokeClientSession(admin.sessionId, sessionId)).toBe(true);
         const refused = yield* serverAuth
           .renewAccessToken(renewed.access_token, key.thumbprint, Effect.void)
