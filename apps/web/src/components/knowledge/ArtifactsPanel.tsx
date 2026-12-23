@@ -14,13 +14,16 @@ import { msg, T, useGT, useMessages } from "gt-react";
 import { ArrowLeftIcon, PencilIcon, PlusIcon, Trash2Icon } from "lucide-react";
 import { useEffect, useState, type ReactNode } from "react";
 
-import { formatRelativeTimeLabel } from "~/timestampFormat";
+import { cn } from "~/lib/utils";
+import { formatBytes } from "../../lib/formatBytes";
 import ChatMarkdown from "../ChatMarkdown";
-import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
 import { Input } from "../ui/input";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 import { Spinner } from "../ui/spinner";
+import { SuiteListFilter } from "../suites/SuiteListMore";
 import { SuitePanelHeader } from "../suites/SuitePanelHeader";
+import { Knowledge } from "./KnowledgeSlots";
 
 type ArtifactLoad =
   | { readonly status: "loading" }
@@ -67,6 +70,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
   const [failure, setFailure] = useState<string | null>(null);
   const [confirmingDelete, setConfirmingDelete] = useState(false);
   const [reloadNonce, setReloadNonce] = useState(0);
+  const [filter, setFilter] = useState("");
   const selected = source.selected;
   const { readArtifact, scopeKey } = source;
   const summary = selected === null ? undefined : source.artifacts.find((a) => a.name === selected);
@@ -111,6 +115,18 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     setEditing(false);
     setCreating(false);
     source.onSelectedChange(null);
+  };
+
+  const cancelCreating = () => {
+    setFailure(null);
+    setCreating(false);
+  };
+
+  const startCreating = () => {
+    setDraft(EMPTY_DRAFT);
+    setFailure(null);
+    setEditing(false);
+    setCreating(true);
   };
 
   const startEditing = () => {
@@ -188,180 +204,229 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
     backToList();
   };
 
-  if (creating) {
-    return (
-      <ArtifactEditor
-        heading={<T>New artifact</T>}
-        name={draft.name}
-        content={draft.content}
-        failure={failure}
-        saveDisabled={!source.canWrite}
-        onNameChange={(name) => setDraft((current) => ({ ...current, name }))}
-        onContentChange={(content) => setDraft((current) => ({ ...current, content }))}
-        onSave={() => void saveNew()}
-        onCancel={backToList}
-      />
-    );
-  }
-
-  if (selected === null) {
-    return (
-      <div className="flex min-h-0 flex-1 flex-col">
-        <SuitePanelHeader
-          title={<T>Artifacts</T>}
-          action={
-            <Button
-              size="xs"
-              variant="ghost"
-              disabled={!source.canWrite}
-              onClick={() => {
-                setDraft(EMPTY_DRAFT);
-                setFailure(null);
-                setCreating(true);
-              }}
-            >
-              <PlusIcon />
-              <T>New artifact</T>
-            </Button>
-          }
-        />
-        {source.artifacts.length === 0 ? (
-          <p className="px-3 py-4 text-muted-foreground text-xs">{source.emptyText}</p>
-        ) : (
-          <ul className="flex min-h-0 flex-1 flex-col overflow-y-auto py-1">
-            {[...source.artifacts]
-              .sort((left, right) => (left.updatedAt < right.updatedAt ? 1 : -1))
-              .map((artifact) => (
-                <li key={artifact.name}>
-                  <button
-                    type="button"
-                    className="flex w-full cursor-pointer items-baseline gap-2 rounded-md px-3 py-2 text-left hover:bg-accent/60 focus-visible:outline-2 focus-visible:outline-ring"
-                    onClick={() => open(artifact.name)}
-                  >
-                    <span className="min-w-0 flex-1 truncate text-foreground text-xs">
-                      {artifact.name}
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap text-muted-foreground text-xs">
-                      {gt`rev ${{ revision: artifact.revision }}`}
-                    </span>
-                    <span className="shrink-0 whitespace-nowrap text-muted-foreground text-xs">
-                      {formatRelativeTimeLabel(artifact.updatedAt, undefined, m)}
-                    </span>
-                  </button>
-                </li>
-              ))}
-          </ul>
-        )}
-      </div>
-    );
-  }
-
-  if (editing) {
-    return (
-      <ArtifactEditor
-        heading={<T>Edit artifact</T>}
-        name={draft.name}
-        content={draft.content}
-        failure={failure}
-        saveDisabled={!source.canWrite}
-        onContentChange={(content) => setDraft((current) => ({ ...current, content }))}
-        onSave={() => void saveEdit()}
-        onCancel={cancelEditing}
-        onReload={reload}
-        note={
-          loaded.status === "ready" &&
-          summaryRevision !== null &&
-          summaryRevision > loaded.artifact.revision
-            ? gt`This artifact changed. Reload to see the new version.`
-            : null
-        }
-      />
-    );
-  }
+  const sortedArtifacts = [...source.artifacts].sort((left, right) =>
+    left.updatedAt < right.updatedAt ? 1 : -1,
+  );
+  const normalizedFilter = filter.trim().toLowerCase();
+  const visibleArtifacts =
+    normalizedFilter.length === 0
+      ? sortedArtifacts
+      : sortedArtifacts.filter((artifact) =>
+          artifact.name.toLowerCase().includes(normalizedFilter),
+        );
+  const listVisible = selected === null && !creating && !editing;
+  const readerVisible = selected !== null || creating || editing;
 
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-13 items-center gap-1 border-b border-border/60 py-1.5 pr-14 pl-1">
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-label={gt`Back to artifact list`}
-          onClick={backToList}
+    <div className="@container/artifacts flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="grid min-h-0 min-w-0 flex-1 grid-cols-1 @min-[760px]/artifacts:grid-cols-[17rem_minmax(0,1fr)]">
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-col @min-[760px]/artifacts:border-r @min-[760px]/artifacts:border-border/60",
+            !listVisible && "hidden @min-[760px]/artifacts:flex",
+          )}
         >
-          <ArrowLeftIcon />
-        </Button>
-        <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs">
-          {selected}
-        </span>
-        {loaded.status === "ready" ? (
-          <Badge size="sm" variant="outline">
-            {gt`rev ${{ revision: loaded.artifact.revision }}`}
-          </Badge>
-        ) : null}
-        <Button
-          size="xs"
-          variant="ghost"
-          disabled={!source.canWrite || loaded.status !== "ready"}
-          onClick={startEditing}
+          <SuitePanelHeader
+            title={<T>Artifacts</T>}
+            count={source.artifacts.length}
+            action={
+              <Button size="xs" variant="ghost" disabled={!source.canWrite} onClick={startCreating}>
+                <PlusIcon />
+                <T>New artifact</T>
+              </Button>
+            }
+          />
+          {source.artifacts.length === 0 ? (
+            <p className="px-3 py-4 text-muted-foreground text-xs">{source.emptyText}</p>
+          ) : (
+            <>
+              {source.artifacts.length > 5 ? (
+                <SuiteListFilter
+                  value={filter}
+                  onValueChange={setFilter}
+                  placeholder={gt`Filter artifacts`}
+                />
+              ) : null}
+              {visibleArtifacts.length === 0 ? (
+                <p className="px-3 py-4 text-muted-foreground text-xs">
+                  <T>No matches</T>
+                </p>
+              ) : (
+                <ul className="flex min-h-0 flex-1 flex-col gap-0.5 overflow-y-auto p-1">
+                  {visibleArtifacts.map((artifact) => (
+                    <li
+                      key={artifact.name}
+                      className="[content-visibility:auto] [contain-intrinsic-size:auto_3rem]"
+                    >
+                      <SharedTooltipTrigger
+                        render={
+                          <Knowledge.Row
+                            aria-current={selected === artifact.name ? "true" : undefined}
+                            onClick={() => open(artifact.name)}
+                          />
+                        }
+                        label={artifact.name}
+                      >
+                        <Knowledge.RowTitle>{artifact.name}</Knowledge.RowTitle>
+                        <Knowledge.Meta>
+                          <span>{gt`rev ${{ revision: artifact.revision }}`}</span>
+                          <span>{formatBytes(artifact.size)}</span>
+                          <Knowledge.Time timestamp={artifact.updatedAt} />
+                        </Knowledge.Meta>
+                      </SharedTooltipTrigger>
+                    </li>
+                  ))}
+                </ul>
+              )}
+            </>
+          )}
+        </div>
+        <div
+          className={cn(
+            "flex min-h-0 min-w-0 flex-col",
+            !readerVisible && "hidden @min-[760px]/artifacts:flex",
+          )}
         >
-          <PencilIcon />
-          <T>Edit</T>
-        </Button>
-        <Button
-          size="xs"
-          variant="ghost"
-          aria-label={gt`Delete artifact`}
-          disabled={!source.canDelete}
-          onClick={() => setConfirmingDelete(true)}
-        >
-          <Trash2Icon />
-        </Button>
-      </div>
-      {confirmingDelete ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
-          <p className="min-w-0 flex-1 text-foreground text-xs">
-            <T>Delete artifact?</T>
-          </p>
-          <Button size="xs" variant="ghost" onClick={() => setConfirmingDelete(false)}>
-            <T>Cancel</T>
-          </Button>
-          <Button size="xs" variant="destructive" onClick={() => void confirmDelete()}>
-            <T>Delete</T>
-          </Button>
-        </div>
-      ) : null}
-      {failure !== null ? (
-        <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
-          <p className="min-w-0 flex-1 text-destructive text-xs">{failure}</p>
-          <Button size="xs" variant="outline" onClick={reload}>
-            <T>Reload</T>
-          </Button>
-        </div>
-      ) : null}
-      {loaded.status === "loading" ? (
-        <div className="flex items-center gap-2 px-3 py-4 text-muted-foreground text-xs">
-          <Spinner size="sm" />
-          <T>Loading</T>
-        </div>
-      ) : loaded.status === "error" ? (
-        <div className="flex flex-wrap items-center gap-2 px-3 py-4">
-          <p className="min-w-0 flex-1 text-destructive text-xs">{loaded.message}</p>
-          <Button size="xs" variant="outline" onClick={reload}>
-            <T>Reload</T>
-          </Button>
-        </div>
-      ) : (
-        <div className="flex min-h-0 flex-1 flex-col">
-          {source.renderArtifactExtras?.(loaded.artifact)}
-          <div className="min-h-0 flex-1 overflow-y-auto px-3 py-3">
-            <ChatMarkdown
-              key={`${loaded.artifact.name}:${loaded.artifact.revision}`}
-              text={loaded.artifact.content}
-              cwd={undefined}
+          {creating ? (
+            <ArtifactEditor
+              heading={<T>New artifact</T>}
+              name={draft.name}
+              content={draft.content}
+              failure={failure}
+              saveDisabled={!source.canWrite}
+              onNameChange={(name) => setDraft((current) => ({ ...current, name }))}
+              onContentChange={(content) => setDraft((current) => ({ ...current, content }))}
+              onSave={() => void saveNew()}
+              onCancel={cancelCreating}
             />
-          </div>
+          ) : editing ? (
+            <ArtifactEditor
+              heading={<T>Edit artifact</T>}
+              name={draft.name}
+              content={draft.content}
+              failure={failure}
+              saveDisabled={!source.canWrite}
+              onContentChange={(content) => setDraft((current) => ({ ...current, content }))}
+              onSave={() => void saveEdit()}
+              onCancel={cancelEditing}
+              onReload={reload}
+              note={
+                loaded.status === "ready" &&
+                summaryRevision !== null &&
+                summaryRevision > loaded.artifact.revision
+                  ? gt`This artifact changed. Reload to see the new version.`
+                  : null
+              }
+            />
+          ) : selected === null ? (
+            <Knowledge.Note className="flex-1 justify-center">
+              <T>Select an artifact</T>
+            </Knowledge.Note>
+          ) : (
+            <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+              <div className="flex min-h-13 shrink-0 items-center gap-1 border-b border-border/60 py-1.5 pr-14 pl-1">
+                <Button
+                  size="xs"
+                  variant="ghost"
+                  aria-label={gt`Back to artifact list`}
+                  className="@min-[760px]/artifacts:hidden"
+                  onClick={backToList}
+                >
+                  <ArrowLeftIcon />
+                </Button>
+                <div className="flex min-w-0 flex-1 flex-col gap-0.5">
+                  <SharedTooltipTrigger render={<Knowledge.RowTitle />} label={selected}>
+                    {selected}
+                  </SharedTooltipTrigger>
+                  {loaded.status === "ready" ? (
+                    <Knowledge.Meta>
+                      <span>{gt`rev ${{ revision: loaded.artifact.revision }}`}</span>
+                      <span>{formatBytes(loaded.artifact.size)}</span>
+                      <Knowledge.Time timestamp={loaded.artifact.updatedAt} />
+                    </Knowledge.Meta>
+                  ) : null}
+                </div>
+                <div className="flex shrink-0 items-center gap-0.5">
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={gt`Edit`}
+                        disabled={!source.canWrite || loaded.status !== "ready"}
+                        onClick={startEditing}
+                      />
+                    }
+                    label={gt`Edit`}
+                  >
+                    <PencilIcon />
+                  </SharedTooltipTrigger>
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-xs"
+                        variant="ghost"
+                        aria-label={gt`Delete artifact`}
+                        disabled={!source.canDelete}
+                        onClick={() => setConfirmingDelete(true)}
+                      />
+                    }
+                    label={gt`Delete artifact`}
+                  >
+                    <Trash2Icon />
+                  </SharedTooltipTrigger>
+                </div>
+              </div>
+              {confirmingDelete ? (
+                <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
+                  <p className="min-w-0 flex-1 text-foreground text-xs">
+                    <T>Delete artifact?</T>
+                  </p>
+                  <Button size="xs" variant="ghost" onClick={() => setConfirmingDelete(false)}>
+                    <T>Cancel</T>
+                  </Button>
+                  <Button size="xs" variant="destructive" onClick={() => void confirmDelete()}>
+                    <T>Delete</T>
+                  </Button>
+                </div>
+              ) : null}
+              {failure !== null ? (
+                <div className="flex flex-wrap items-center gap-2 border-b border-border/60 px-3 py-2">
+                  <p className="min-w-0 flex-1 text-destructive text-xs">{failure}</p>
+                  <Button size="xs" variant="outline" onClick={reload}>
+                    <T>Reload</T>
+                  </Button>
+                </div>
+              ) : null}
+              {loaded.status === "loading" ? (
+                <div className="flex items-center gap-2 px-3 py-4 text-muted-foreground text-xs">
+                  <Spinner size="sm" />
+                  <T>Loading</T>
+                </div>
+              ) : loaded.status === "error" ? (
+                <div className="flex flex-wrap items-center gap-2 px-3 py-4">
+                  <p className="min-w-0 flex-1 text-destructive text-xs">{loaded.message}</p>
+                  <Button size="xs" variant="outline" onClick={reload}>
+                    <T>Reload</T>
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex min-h-0 flex-1 flex-col">
+                  {source.renderArtifactExtras?.(loaded.artifact)}
+                  <div className="min-h-0 flex-1 overflow-y-auto scrollbar-gutter-both px-4 py-4">
+                    <ChatMarkdown
+                      key={`${loaded.artifact.name}:${loaded.artifact.revision}`}
+                      text={loaded.artifact.content}
+                      cwd={undefined}
+                      className="knowledge-prose mx-auto max-w-[72ch]"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </div>
-      )}
+      </div>
     </div>
   );
 }
@@ -393,8 +458,8 @@ function ArtifactEditor({
 }) {
   const gt = useGT();
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="flex min-h-13 items-center gap-2 border-b border-border/60 py-2 pr-14 pl-3">
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="flex min-h-13 shrink-0 items-center gap-2 border-b border-border/60 py-2 pr-14 pl-3">
         <span className="min-w-0 flex-1 truncate font-medium text-foreground text-xs">
           {heading}
         </span>

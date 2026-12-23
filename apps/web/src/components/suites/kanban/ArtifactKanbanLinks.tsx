@@ -13,6 +13,7 @@ import { useAtomCommand } from "../../../state/use-atom-command";
 import { Badge } from "../../ui/badge";
 import { Button } from "../../ui/button";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../../ui/menu";
+import { SharedTooltipTrigger } from "../../ui/shared-tooltip";
 import { Spinner } from "../../ui/spinner";
 
 type LinkedCards = {
@@ -132,17 +133,17 @@ export function ArtifactKanbanLinks({
   };
 
   return (
-    <section className="flex flex-col gap-1.5 border-b border-border/60 px-3 py-2">
-      <h4 className="font-medium text-foreground text-xs">
+    <section className="flex min-w-0 flex-wrap items-center gap-1.5 border-b border-border/60 px-3 py-2">
+      <h4 className="shrink-0 font-medium text-foreground text-xs">
         <T>Linked Kanban cards</T>
       </h4>
       {lists.status === "loading" ? (
-        <span className="flex items-center gap-2 text-muted-foreground text-xs">
+        <span className="flex items-center gap-1.5 text-muted-foreground text-xs">
           <Spinner size="sm" />
           <T>Loading</T>
         </span>
       ) : lists.status === "error" ? (
-        <p className="text-muted-foreground text-xs">
+        <p className="min-w-0 text-muted-foreground text-xs">
           <T>I couldn't load this artifact's Kanban cards.</T>
         </p>
       ) : (
@@ -152,63 +153,77 @@ export function ArtifactKanbanLinks({
               <T>No linked Kanban cards.</T>
             </p>
           ) : (
-            <ul className="flex flex-wrap gap-1">
+            <ul className="flex min-w-0 flex-wrap items-center gap-1">
               {lists.linked.map((card) => (
-                <li key={card.id} className="flex items-center gap-0.5">
+                <li key={card.id} className="inline-flex min-w-0 items-center gap-0.5">
                   <button
                     type="button"
-                    className="flex max-w-56 cursor-pointer items-center gap-1.5 rounded-md px-1 py-0.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                    className="flex min-w-0 max-w-56 cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
                     onClick={() => openCard(card.cardKey)}
                   >
                     <Badge size="sm" variant="outline">
                       {card.cardKey}
                     </Badge>
-                    <span className="min-w-0 flex-1 truncate text-foreground text-xs">
-                      {card.title}
-                    </span>
+                    <span className="min-w-0 truncate text-foreground text-xs">{card.title}</span>
                   </button>
-                  <Button
-                    size="icon-xs"
-                    variant="ghost"
-                    disabled={!canLink}
-                    aria-label={gt`Unlink ${{ cardKey: card.cardKey }}`}
-                    onClick={() => void setLinked(card.id, false)}
+                  <SharedTooltipTrigger
+                    render={
+                      <Button
+                        size="icon-micro"
+                        variant="ghost"
+                        disabled={!canLink}
+                        aria-label={gt`Unlink ${{ cardKey: card.cardKey }}`}
+                        onClick={() => void setLinked(card.id, false)}
+                      />
+                    }
+                    label={gt`Unlink ${{ cardKey: card.cardKey }}`}
                   >
                     <XIcon />
-                  </Button>
+                  </SharedTooltipTrigger>
                 </li>
               ))}
             </ul>
           )}
-          <div>
-            <Menu open={menuOpen} onOpenChange={setMenuOpen}>
-              <MenuTrigger render={<Button size="xs" variant="outline" disabled={!canLink} />}>
-                <LinkIcon />
-                <T>Link card</T>
-              </MenuTrigger>
-              <MenuPopup align="start">
-                {availableLoading ? (
-                  <span className="flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs">
-                    <Spinner size="sm" />
-                    <T>Loading</T>
-                  </span>
-                ) : (
-                  candidates.map((card) => (
-                    <MenuItem
-                      key={card.id}
+          <Menu open={menuOpen} onOpenChange={setMenuOpen}>
+            <SharedTooltipTrigger
+              render={
+                <MenuTrigger
+                  render={
+                    <Button
+                      size="icon-micro"
+                      variant="ghost"
                       disabled={!canLink}
-                      onClick={() => void setLinked(card.id, true)}
-                    >
-                      {card.cardKey} · {card.title}
-                    </MenuItem>
-                  ))
-                )}
-              </MenuPopup>
-            </Menu>
-          </div>
+                      aria-label={gt`Link card`}
+                    />
+                  }
+                />
+              }
+              label={gt`Link card`}
+            >
+              <LinkIcon />
+            </SharedTooltipTrigger>
+            <MenuPopup align="start">
+              {availableLoading ? (
+                <span className="flex items-center gap-2 px-2 py-1 text-muted-foreground text-xs">
+                  <Spinner size="sm" />
+                  <T>Loading</T>
+                </span>
+              ) : (
+                candidates.map((card) => (
+                  <MenuItem
+                    key={card.id}
+                    disabled={!canLink}
+                    onClick={() => void setLinked(card.id, true)}
+                  >
+                    {card.cardKey} · {card.title}
+                  </MenuItem>
+                ))
+              )}
+            </MenuPopup>
+          </Menu>
         </>
       )}
-      {failure !== null ? <p className="text-destructive text-xs">{failure}</p> : null}
+      {failure !== null ? <p className="w-full text-destructive text-xs">{failure}</p> : null}
     </section>
   );
 }

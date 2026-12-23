@@ -18,7 +18,7 @@ export function SuitePanelHeader({
       <div className="flex min-w-0 items-baseline gap-1.5">
         <h2 className="min-w-0 truncate font-medium text-foreground text-sm">{title}</h2>
         {count === undefined ? null : (
-          <span className="font-normal text-muted-foreground tabular-nums">{count}</span>
+          <span className="font-normal text-muted-foreground text-xs tabular-nums">{count}</span>
         )}
       </div>
       {action}

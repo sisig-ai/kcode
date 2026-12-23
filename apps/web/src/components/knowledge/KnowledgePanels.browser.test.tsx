@@ -193,3 +193,71 @@ it("renders inline code and bold and keeps other markers literal", async () => {
   expect(screen.container.textContent).toContain("*cards*");
   expect(screen.container.textContent).toContain("2 ** 3");
 });
+
+it("filters artifacts and shows No matches", async () => {
+  const artifacts = Array.from({ length: 6 }, (_, index) => ({
+    ...ARTIFACTS[0]!,
+    name: `artifact-${index + 1}.md`,
+    revision: index + 1,
+    size: 18 * (index + 1),
+  }));
+  const source: Omit<KnowledgeArtifactsSource, "selected" | "onSelectedChange"> = {
+    environmentId,
+    scopeKey: projectId,
+    artifacts,
+    emptyText: "No artifacts yet.",
+    canWrite: true,
+    canDelete: true,
+    readArtifact: vi.fn(async ({ name }: { readonly name: string }) =>
+      AsyncResult.success({ ...artifacts[0]!, name, content: "Body" }),
+    ),
+    writeArtifact: vi.fn(
+      async ({ name, content }: { readonly name: string; readonly content: string }) =>
+        AsyncResult.success({ ...artifacts[0]!, name, content }),
+    ),
+    deleteArtifact: vi.fn(async () => AsyncResult.success({ removed: true })),
+  };
+  const container = document.createElement("div");
+  container.style.cssText = "display: flex; flex-direction: column; width: 400px; height: 600px;";
+  await using screen = await render(<ArtifactsHarness source={source} />, { container });
+
+  const filter = screen.getByRole("textbox", { name: "Filter artifacts" });
+  await userEvent.type(filter, "artifact-2");
+  await expect.element(screen.getByRole("button", { name: /artifact-2\.md/ })).toBeVisible();
+  await expect
+    .element(screen.getByRole("button", { name: /artifact-1\.md/ }))
+    .not.toBeInTheDocument();
+
+  await userEvent.clear(filter);
+  await userEvent.type(filter, "no such artifact");
+  await expect.element(screen.getByText("No matches")).toBeVisible();
+});
+
+it("keeps the artifact list beside the reader in a wide panel", async () => {
+  const source: Omit<KnowledgeArtifactsSource, "selected" | "onSelectedChange"> = {
+    environmentId,
+    scopeKey: projectId,
+    artifacts: ARTIFACTS,
+    emptyText: "No artifacts yet.",
+    canWrite: true,
+    canDelete: true,
+    readArtifact: vi.fn(async ({ name }: { readonly name: string }) =>
+      AsyncResult.success({ ...ARTIFACTS[0]!, name, content: "Step one" }),
+    ),
+    writeArtifact: vi.fn(
+      async ({ name, content }: { readonly name: string; readonly content: string }) =>
+        AsyncResult.success({ ...ARTIFACTS[0]!, name, content }),
+    ),
+    deleteArtifact: vi.fn(async () => AsyncResult.success({ removed: true })),
+  };
+  const container = document.createElement("div");
+  container.style.cssText = "display: flex; flex-direction: column; width: 900px; height: 600px;";
+  await using screen = await render(<ArtifactsHarness source={source} />, { container });
+
+  await expect.element(screen.getByText("Select an artifact")).toBeVisible();
+  await userEvent.click(screen.getByRole("button", { name: /plan\.md/ }));
+  await expect.element(screen.getByText("Step one")).toBeVisible();
+  const row = screen.getByRole("button", { name: /plan\.md/ });
+  await expect.element(row).toBeVisible();
+  expect(row.element().getAttribute("aria-current")).toBe("true");
+});
