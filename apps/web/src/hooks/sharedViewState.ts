@@ -9,7 +9,9 @@ import {
 import { EnvironmentRpcUnavailableError } from "@kcode/client-runtime/rpc";
 import { thrownErrorMessage } from "@kcode/client-runtime/errors";
 import {
+  AuthSettingsWriteScope,
   CLIENT_VIEW_STATE_KEYS,
+  EnvironmentAuthorizationError,
   EnvironmentId,
   WS_METHODS,
   type ClientViewStateEntry,
@@ -27,6 +29,7 @@ import { isHostedStaticApp } from "../hostedPairing";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { primaryEnvironmentIdAtom } from "../state/primaryEnvironment";
 import { primaryServerConfigAtom } from "../state/server";
+import { environmentSession, readEnvironmentScopeDenied } from "../state/session";
 import {
   applySharedCustomThemes,
   CUSTOM_THEMES_STORAGE_KEY,
@@ -109,6 +112,7 @@ const clientViewStateSetCommand = createEnvironmentRpcCommand(connectionAtomRunt
 });
 
 const isEnvironmentRpcUnavailable = Schema.is(EnvironmentRpcUnavailableError);
+const isEnvironmentAuthorizationError = Schema.is(EnvironmentAuthorizationError);
 
 interface AdoptionFlags {
   readonly customThemes: boolean;
@@ -320,10 +324,16 @@ function reportRejectedWrite(result: Parameters<typeof squashAtomCommandFailure>
 }
 
 function isConnectionWriteFailure(
+  envId: EnvironmentId,
   result: Extract<AtomCommandResult<unknown, unknown>, { readonly _tag: "Failure" }>,
 ): boolean {
   if (isAtomCommandOutcomeUnknown(result)) return true;
-  return isEnvironmentRpcUnavailable(squashAtomCommandFailure(result));
+  const error = squashAtomCommandFailure(result);
+  if (isEnvironmentRpcUnavailable(error)) return true;
+  return (
+    isEnvironmentAuthorizationError(error) &&
+    !readEnvironmentScopeDenied(envId, AuthSettingsWriteScope)
+  );
 }
 
 export function startSharedViewState(): () => void {
@@ -334,6 +344,7 @@ export function startSharedViewState(): () => void {
   if (typeof window === "undefined" || isHostedStaticApp()) return () => {};
   let stopped = false;
   let activeEnv: EnvironmentId | null = null;
+  let releaseSessionState: (() => void) | null = null;
   let releaseSubscription: (() => void) | null = null;
   let unsubscribeEvents: (() => void) | null = null;
 
@@ -344,6 +355,8 @@ export function startSharedViewState(): () => void {
     unsubscribeEvents = null;
     releaseSubscription?.();
     releaseSubscription = null;
+    releaseSessionState?.();
+    releaseSessionState = null;
     activeEnv = null;
     deferredTheme = null;
     emitSharedViewStateChange();
@@ -360,14 +373,14 @@ export function startSharedViewState(): () => void {
     detach();
     if (next === null) return;
     activeEnv = next;
-    const writePermissionAtom = clientViewStateSetCommand.permissionAtom(next);
+    releaseSessionState = appAtomRegistry.mount(environmentSession.sessionStateAtom(next));
     const session = createSharedViewStateSession({
       envId: next,
       initialState: initialSharedViewState(readStoredRevs(next)),
       isDesktop: isElectron,
       readLocal: readLocalSharedValue,
       readAllLocal: readLocalValues,
-      canWrite: () => appAtomRegistry.get(writePermissionAtom),
+      canWrite: () => !readEnvironmentScopeDenied(next, AuthSettingsWriteScope),
       applyAdoptions: (adoptions) => applyAdoptions(next, adoptions),
       onRevs: (revs) => {
         if (deferredTheme !== null && deferredTheme.envId === next) {
@@ -397,7 +410,7 @@ export function startSharedViewState(): () => void {
         ),
       scheduleTimer: (callback, delayMs) => window.setTimeout(callback, delayMs),
       clearTimer: (handle) => window.clearTimeout(handle),
-      isConnectionFailure: isConnectionWriteFailure,
+      isConnectionFailure: (result) => isConnectionWriteFailure(next, result),
       onWriteFailure: (key, phase) => {
         console.debug(
           phase === "seed" ? "[CLIENT_VIEW_STATE] seed failed" : "[CLIENT_VIEW_STATE] write failed",

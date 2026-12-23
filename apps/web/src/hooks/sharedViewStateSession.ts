@@ -81,6 +81,14 @@ export function createSharedViewStateSession(
     timers.delete(key);
   };
 
+  const dropPending = (key: ClientViewStateKey): void => {
+    if (!Object.hasOwn(state.pending, key)) return;
+    cancelTimer(key);
+    const pending = { ...state.pending };
+    delete pending[key];
+    state = { ...state, pending };
+  };
+
   const scheduleWrite = (key: ClientViewStateKey, delayMs: number): void => {
     cancelTimer(key);
     const timer = deps.scheduleTimer(() => {
@@ -156,17 +164,12 @@ export function createSharedViewStateSession(
     if (inFlight.has(key)) return;
     if (!Object.hasOwn(state.pending, key)) return;
     if (!deps.canWrite()) {
-      cancelTimer(key);
-      const pending = { ...state.pending };
-      delete pending[key];
-      state = { ...state, pending };
+      dropPending(key);
       return;
     }
     const value = state.pending[key] ?? null;
     if (valueMatchesServer(key, value)) {
-      const pending = { ...state.pending };
-      delete pending[key];
-      state = { ...state, pending };
+      dropPending(key);
       return;
     }
     inFlight.set(key, value);
@@ -180,6 +183,10 @@ export function createSharedViewStateSession(
     if (result._tag === "Success") {
       applyOwnWriteResult(key, value, result.value.entry);
       settlePendingAfterWrite(key, result.value.entry.value);
+      return;
+    }
+    if (!deps.canWrite()) {
+      dropPending(key);
       return;
     }
     if (deps.isConnectionFailure(result)) {
@@ -266,21 +273,11 @@ export function createSharedViewStateSession(
     if (key === "theme") deps.onThemeChanged();
     const value = deps.readLocal(key);
     if (!deps.canWrite()) {
-      if (Object.hasOwn(state.pending, key)) {
-        cancelTimer(key);
-        const pending = { ...state.pending };
-        delete pending[key];
-        state = { ...state, pending };
-      }
+      dropPending(key);
       return;
     }
     if (state.snapshotReceived && !inFlight.has(key) && valueMatchesServer(key, value)) {
-      if (Object.hasOwn(state.pending, key)) {
-        cancelTimer(key);
-        const pending = { ...state.pending };
-        delete pending[key];
-        state = { ...state, pending };
-      }
+      dropPending(key);
       return;
     }
     state = { ...state, pending: { ...state.pending, [key]: value } };

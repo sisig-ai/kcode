@@ -8,7 +8,7 @@ import { EnvironmentId } from "@kcode/contracts";
 import type { AtomCommandResult } from "@kcode/client-runtime/state/runtime";
 import { AsyncResult } from "effect/reactivity";
 import * as Cause from "effect/Cause";
-import { afterEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, describe, expect, it, onTestFinished, vi } from "vite-plus/test";
 
 import {
   decideSharedViewStateSnapshot,
@@ -171,32 +171,29 @@ describe("shared view state session", () => {
     vi.useRealTimers();
   });
 
-  it("keeps the last local value through an in-flight write and emits accepted writes", async () => {
+  const setupSession = () => {
     vi.useFakeTimers();
     const local: Partial<Record<ClientViewStateKey, string | null>> = {};
     const writes: Array<ClientViewStateSetInput> = [];
     const replies: Array<(result: WriteResult) => void> = [];
-    let emitCount = 0;
-    let themeChanges = 0;
-    let canWrite = true;
-    let writeFailures = 0;
-    let rejectedWrites = 0;
+    const counts = { emits: 0, themeChanges: 0, writeFailures: 0, rejectedWrites: 0 };
+    const flags = { canWrite: true, connectionFailure: false };
     const session = createSharedViewStateSession({
       envId: EnvironmentId.make("env-1"),
       initialState: initialSharedViewState(),
       isDesktop: true,
       readLocal: (key) => local[key] ?? null,
       readAllLocal: () => ({ ...local }),
-      canWrite: () => canWrite,
+      canWrite: () => flags.canWrite,
       applyAdoptions: (adoptions) => {
         for (const adoption of adoptions) local[adoption.key] = adoption.value;
       },
       onRevs: () => {},
       onThemeChanged: () => {
-        themeChanges += 1;
+        counts.themeChanges += 1;
       },
       emitChange: () => {
-        emitCount += 1;
+        counts.emits += 1;
       },
       write: (input) => {
         const { onlyIfMissing, ...setInput } = input;
@@ -207,185 +204,277 @@ describe("shared view state session", () => {
       },
       scheduleTimer: (callback, delayMs) => setTimeout(callback, delayMs) as unknown as number,
       clearTimer: (handle) => clearTimeout(handle),
-      isConnectionFailure: () => false,
+      isConnectionFailure: () => flags.connectionFailure,
       onWriteFailure: () => {
-        writeFailures += 1;
+        counts.writeFailures += 1;
       },
       onRejectedWrite: () => {
-        rejectedWrites += 1;
+        counts.rejectedWrites += 1;
       },
     });
-    try {
-      session.handleEvent({
-        type: "snapshot",
-        entries: [{ key: ENTRY_KEY, value: "false", rev: 1 }],
-      });
+    onTestFinished(() => session.dispose());
+    return { session, local, writes, replies, counts, flags };
+  };
 
-      local[ENTRY_KEY] = "true";
-      session.recordLocalChange(ENTRY_KEY);
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes).toEqual([{ key: ENTRY_KEY, value: "true" }]);
+  it("keeps the last local value through an in-flight write and emits accepted writes", async () => {
+    const { session, local, writes, replies, counts } = setupSession();
+    session.handleEvent({
+      type: "snapshot",
+      entries: [{ key: ENTRY_KEY, value: "false", rev: 1 }],
+    });
 
-      local[ENTRY_KEY] = "false";
-      session.recordLocalChange(ENTRY_KEY);
-      const emittedBeforeReply = emitCount;
-      replies.shift()!(
-        AsyncResult.success({
-          entry: { key: ENTRY_KEY, value: "true", rev: 2 },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      expect(local[ENTRY_KEY]).toBe("false");
-      expect(emitCount).toBeGreaterThan(emittedBeforeReply);
+    local[ENTRY_KEY] = "true";
+    session.recordLocalChange(ENTRY_KEY);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toEqual([{ key: ENTRY_KEY, value: "true" }]);
 
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes).toEqual([
-        { key: ENTRY_KEY, value: "true" },
-        { key: ENTRY_KEY, value: "false" },
-      ]);
-      replies.shift()!(
-        AsyncResult.success({
-          entry: { key: ENTRY_KEY, value: "false", rev: 3 },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes).toHaveLength(2);
+    local[ENTRY_KEY] = "false";
+    session.recordLocalChange(ENTRY_KEY);
+    const emittedBeforeReply = counts.emits;
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: ENTRY_KEY, value: "true", rev: 2 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(local[ENTRY_KEY]).toBe("false");
+    expect(counts.emits).toBeGreaterThan(emittedBeforeReply);
 
-      local[THEME_KEY] = "grove";
-      session.recordLocalChange(THEME_KEY);
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes.at(-1)).toEqual({ key: THEME_KEY, value: "grove" });
-      const emittedBeforeThemeReply = emitCount;
-      replies.shift()!(
-        AsyncResult.success({
-          entry: { key: THEME_KEY, value: "grove", rev: 4 },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      expect(emitCount).toBeGreaterThan(emittedBeforeThemeReply);
-      expect(themeChanges).toBeGreaterThan(0);
-      expect(session.state.pending).toEqual({});
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toEqual([
+      { key: ENTRY_KEY, value: "true" },
+      { key: ENTRY_KEY, value: "false" },
+    ]);
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: ENTRY_KEY, value: "false", rev: 3 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toHaveLength(2);
 
-      local[ENTRY_KEY] = "first";
-      session.recordLocalChange(ENTRY_KEY);
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "first" });
+    local[THEME_KEY] = "grove";
+    session.recordLocalChange(THEME_KEY);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes.at(-1)).toEqual({ key: THEME_KEY, value: "grove" });
+    const emittedBeforeThemeReply = counts.emits;
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: THEME_KEY, value: "grove", rev: 4 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(counts.emits).toBeGreaterThan(emittedBeforeThemeReply);
+    expect(counts.themeChanges).toBeGreaterThan(0);
+    expect(session.state.pending).toEqual({});
+  });
 
-      local[ENTRY_KEY] = "second";
-      session.recordLocalChange(ENTRY_KEY);
-      await vi.advanceTimersByTimeAsync(400);
-      expect(session.state.pending).toEqual({ [ENTRY_KEY]: "second" });
-      replies.shift()!(AsyncResult.failure(Cause.fail(new Error("rejected"))));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(session.state.pending).toEqual({ [ENTRY_KEY]: "second" });
+  it("retries a rejected write with the latest local value", async () => {
+    const { session, local, writes, replies, counts } = setupSession();
+    session.handleEvent({
+      type: "snapshot",
+      entries: [{ key: ENTRY_KEY, value: "false", rev: 1 }],
+    });
 
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "second" });
-      replies.shift()!(
-        AsyncResult.success({
-          entry: { key: ENTRY_KEY, value: "second", rev: 5 },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      expect(session.state.pending).toEqual({});
+    local[ENTRY_KEY] = "first";
+    session.recordLocalChange(ENTRY_KEY);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "first" });
 
-      local[ENTRY_KEY] = "third";
-      session.handleEvent({
-        type: "snapshot",
-        entries: [
-          { key: ENTRY_KEY, value: "second", rev: 5 },
-          { key: THEME_KEY, value: "grove", rev: 4 },
-        ],
-      });
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "third" });
-      replies.shift()!(
-        AsyncResult.success({
-          entry: { key: ENTRY_KEY, value: "third", rev: 6 },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      expect(session.state.pending).toEqual({});
-      expect(
-        writes.filter((write) => write.key === ENTRY_KEY && write.value === "third"),
-      ).toHaveLength(1);
-    } finally {
-      const seeded = JSON.stringify(["local:suite"]);
-      local.suitesExpanded = seeded;
-      session.handleEvent({
-        type: "snapshot",
-        entries: [
-          { key: ENTRY_KEY, value: "third", rev: 6 },
-          { key: THEME_KEY, value: "grove", rev: 4 },
-        ],
-      });
-      expect(writes.at(-1)).toEqual({
-        key: "suitesExpanded",
-        value: seeded,
-        onlyIfMissing: true,
-      });
-      local.suitesExpanded = null;
-      session.recordLocalChange("suitesExpanded");
-      replies.shift()!(
-        AsyncResult.success({
-          entry: { key: "suitesExpanded", value: seeded, rev: 7 },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      expect(local.suitesExpanded).toBeNull();
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes.at(-1)).toEqual({ key: "suitesExpanded", value: null });
-      replies.shift()!(
-        AsyncResult.success({
-          entry: { key: "suitesExpanded", value: null, rev: 8 },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      expect(session.state.pending).toEqual({});
+    local[ENTRY_KEY] = "second";
+    session.recordLocalChange(ENTRY_KEY);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(session.state.pending).toEqual({ [ENTRY_KEY]: "second" });
+    replies.shift()!(AsyncResult.failure(Cause.fail(new Error("rejected"))));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({ [ENTRY_KEY]: "second" });
+    expect(counts.rejectedWrites).toBe(1);
 
-      local.projectOrder = '["p"]';
-      session.handleEvent({
-        type: "snapshot",
-        entries: [
-          { key: ENTRY_KEY, value: "third", rev: 6 },
-          { key: THEME_KEY, value: "grove", rev: 4 },
-          { key: "suitesExpanded", value: null, rev: 8 },
-        ],
-      });
-      expect(writes.at(-1)).toEqual({
-        key: "projectOrder",
-        value: '["p"]',
-        onlyIfMissing: true,
-      });
-      replies.shift()!(AsyncResult.failure(Cause.fail(new Error("seed failed"))));
-      await vi.advanceTimersByTimeAsync(0);
-      expect(writeFailures).toBe(1);
-      local.projectOrder = '["q"]';
-      session.recordLocalChange("projectOrder");
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes.at(-1)).toEqual({ key: "projectOrder", value: '["q"]' });
-      replies.shift()!(
-        AsyncResult.success({
-          entry: { key: "projectOrder", value: '["q"]', rev: 9 },
-        }),
-      );
-      await vi.advanceTimersByTimeAsync(0);
-      expect(session.state.pending).toEqual({});
-      const writesBeforeDenied = writes.length;
-      const rejectedBeforeDenied = rejectedWrites;
-      canWrite = false;
-      local[ENTRY_KEY] = "local-only";
-      session.recordLocalChange(ENTRY_KEY);
-      await vi.advanceTimersByTimeAsync(400);
-      expect(writes).toHaveLength(writesBeforeDenied);
-      expect(session.state.pending).toEqual({});
-      session.handleEvent({
-        type: "changed",
-        entry: { key: ENTRY_KEY, value: "remote", rev: 7 },
-      });
-      expect(local[ENTRY_KEY]).toBe("remote");
-      expect(rejectedWrites).toBe(rejectedBeforeDenied);
-      session.dispose();
-    }
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "second" });
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: ENTRY_KEY, value: "second", rev: 5 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({});
+  });
+
+  it("writes a desktop catch-up change after a snapshot", async () => {
+    const { session, local, writes, replies } = setupSession();
+    const entries = [
+      { key: ENTRY_KEY, value: "second", rev: 5 },
+      { key: THEME_KEY, value: "grove", rev: 4 },
+    ];
+    session.handleEvent({ type: "snapshot", entries });
+    local[ENTRY_KEY] = "third";
+    session.handleEvent({ type: "snapshot", entries });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "third" });
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: ENTRY_KEY, value: "third", rev: 6 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({});
+    expect(
+      writes.filter((write) => write.key === ENTRY_KEY && write.value === "third"),
+    ).toHaveLength(1);
+  });
+
+  it("seeds missing desktop keys and keeps a local change during a seed", async () => {
+    const { session, local, writes, replies, counts } = setupSession();
+    const seeded = JSON.stringify(["local:suite"]);
+    local.suitesExpanded = seeded;
+    session.handleEvent({
+      type: "snapshot",
+      entries: [
+        { key: ENTRY_KEY, value: "third", rev: 6 },
+        { key: THEME_KEY, value: "grove", rev: 4 },
+      ],
+    });
+    expect(writes.at(-1)).toEqual({
+      key: "suitesExpanded",
+      value: seeded,
+      onlyIfMissing: true,
+    });
+
+    local.suitesExpanded = null;
+    session.recordLocalChange("suitesExpanded");
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: "suitesExpanded", value: seeded, rev: 7 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(local.suitesExpanded).toBeNull();
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes.at(-1)).toEqual({ key: "suitesExpanded", value: null });
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: "suitesExpanded", value: null, rev: 8 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({});
+
+    local.projectOrder = '["p"]';
+    session.handleEvent({
+      type: "snapshot",
+      entries: [
+        { key: ENTRY_KEY, value: "third", rev: 6 },
+        { key: THEME_KEY, value: "grove", rev: 4 },
+        { key: "suitesExpanded", value: null, rev: 8 },
+      ],
+    });
+    expect(writes.at(-1)).toEqual({
+      key: "projectOrder",
+      value: '["p"]',
+      onlyIfMissing: true,
+    });
+    replies.shift()!(AsyncResult.failure(Cause.fail(new Error("seed failed"))));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(counts.writeFailures).toBe(1);
+
+    local.projectOrder = '["q"]';
+    session.recordLocalChange("projectOrder");
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes.at(-1)).toEqual({ key: "projectOrder", value: '["q"]' });
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: "projectOrder", value: '["q"]', rev: 9 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({});
+  });
+
+  it("sends nothing when the scope is denied", async () => {
+    const { session, local, writes, counts, flags } = setupSession();
+    session.handleEvent({
+      type: "snapshot",
+      entries: [{ key: ENTRY_KEY, value: "false", rev: 1 }],
+    });
+    flags.canWrite = false;
+    local[ENTRY_KEY] = "local-only";
+    session.recordLocalChange(ENTRY_KEY);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toEqual([]);
+    expect(session.state.pending).toEqual({});
+    session.handleEvent({
+      type: "changed",
+      entry: { key: ENTRY_KEY, value: "remote", rev: 2 },
+    });
+    expect(local[ENTRY_KEY]).toBe("remote");
+    expect(counts.rejectedWrites).toBe(0);
+  });
+
+  it("drops a failed write without a toast when the scope is denied", async () => {
+    const { session, local, writes, replies, counts, flags } = setupSession();
+    session.handleEvent({
+      type: "snapshot",
+      entries: [{ key: ENTRY_KEY, value: "false", rev: 1 }],
+    });
+    local[ENTRY_KEY] = "true";
+    session.recordLocalChange(ENTRY_KEY);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toHaveLength(1);
+    flags.canWrite = false;
+    replies.shift()!(AsyncResult.failure(Cause.fail(new Error("denied"))));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({});
+    expect(counts.rejectedWrites).toBe(0);
+  });
+
+  it("keeps a pending change through a connection failure and writes it after the next snapshot", async () => {
+    const { session, local, writes, replies, counts, flags } = setupSession();
+    const entries = [{ key: ENTRY_KEY, value: "false", rev: 1 }];
+    session.handleEvent({ type: "snapshot", entries });
+    local[ENTRY_KEY] = "true";
+    session.recordLocalChange(ENTRY_KEY);
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toHaveLength(1);
+    flags.connectionFailure = true;
+    replies.shift()!(AsyncResult.failure(Cause.fail(new Error("offline"))));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({ [ENTRY_KEY]: "true" });
+    expect(counts.rejectedWrites).toBe(0);
+
+    flags.connectionFailure = false;
+    session.handleEvent({ type: "snapshot", entries });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toHaveLength(2);
+    expect(writes.at(-1)).toEqual({ key: ENTRY_KEY, value: "true" });
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: ENTRY_KEY, value: "true", rev: 2 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({});
+  });
+
+  it("keeps a change recorded before the first snapshot and writes it after the snapshot", async () => {
+    const { session, local, writes, replies } = setupSession();
+    local[ENTRY_KEY] = "true";
+    session.recordLocalChange(ENTRY_KEY);
+    expect(session.state.pending).toEqual({ [ENTRY_KEY]: "true" });
+    expect(writes).toEqual([]);
+
+    session.handleEvent({
+      type: "snapshot",
+      entries: [{ key: ENTRY_KEY, value: "false", rev: 1 }],
+    });
+    await vi.advanceTimersByTimeAsync(400);
+    expect(writes).toEqual([{ key: ENTRY_KEY, value: "true" }]);
+    replies.shift()!(
+      AsyncResult.success({
+        entry: { key: ENTRY_KEY, value: "true", rev: 2 },
+      }),
+    );
+    await vi.advanceTimersByTimeAsync(0);
+    expect(session.state.pending).toEqual({});
   });
 });
