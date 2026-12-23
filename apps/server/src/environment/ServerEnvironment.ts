@@ -312,6 +312,7 @@ export const make = Effect.gen(function* () {
       ...(desktopAppUpdate ? { desktopAppUpdate: true, desktopAppChannelSwitch: true } : {}),
       serverBrowser: true,
       peerLinks: true,
+      clientViewState: true,
       // KCode keeps thread groups dormant; clients expose no way to enable them.
       threadHandoffBlocked: true,
       mcpModeLimitHeader: true,

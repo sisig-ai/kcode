@@ -159,6 +159,7 @@ import {
 } from "./desktopClientSettings.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
+import * as ClientViewState from "./clientViewState.ts";
 import * as Keybindings from "./keybindings.ts";
 import * as ExternalLauncher from "./process/externalLauncher.ts";
 import * as ThreadManagementService from "./orchestration-v2/ThreadManagementService.ts";
@@ -3376,6 +3377,7 @@ export const layerWsRpc = (
         const scheduledTasks = yield* ScheduledTasks.ScheduledTaskService;
         const globalSkills = yield* GlobalSkills.GlobalSkillService;
         const homeWidgets = yield* HomeWidgets.HomeWidgetService;
+        const clientViewState = yield* ClientViewState.ClientViewState;
         const workflows = yield* Workflows.Workflows;
         const workflowDefinitions = yield* WorkflowRuntime.WorkflowDefinitions;
         // The service's messages are built from its own attributes, so they are safe to send.
@@ -5431,6 +5433,9 @@ export const layerWsRpc = (
                 );
               }),
             ),
+          [WS_METHODS.clientViewStateSet]: (input) => clientViewState.set(input),
+          [WS_METHODS.subscribeClientViewState]: (_input) =>
+            Stream.unwrap(clientViewState.subscribe()),
         });
         const splitHandlers: Pick<typeof handlers, SplitWsRpc["_tag"]> = handlers;
         const otherHandlers: Pick<typeof handlers, Exclude<RemainingWsRpc, SplitWsRpc>["_tag"]> =
