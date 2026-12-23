@@ -112,6 +112,7 @@ import { type ComposerSubmissionIntent } from "../composer-logic";
 import type { ReviewCommentContext } from "../reviewCommentContext";
 import { derivePhase, type TimelineEntry } from "../session-logic";
 import type { PreviewMiniPlayerSource } from "../previewMiniPlayerStore";
+import type { PreviewSessionSnapshot } from "@kcode/contracts";
 import type { DesktopPreviewOverlay } from "../previewStateStore";
 import type { RightPanelSurface } from "../rightPanelStore";
 import {
@@ -132,12 +133,16 @@ export function agentControlledBrowserCloseConfirmation(
   surfaces: readonly RightPanelSurface[],
   desktopByTabId: Readonly<Record<string, Pick<DesktopPreviewOverlay, "controller"> | undefined>>,
   resolve: MessageResolver = mSource,
+  sessions: Readonly<
+    Record<string, Pick<PreviewSessionSnapshot, "automationOwner"> | undefined>
+  > = {},
 ): string | null {
   const activeBrowserCount = surfaces.filter(
     (surface) =>
       surface.kind === "preview" &&
       surface.resourceId !== null &&
-      desktopByTabId[surface.resourceId]?.controller === "agent",
+      (desktopByTabId[surface.resourceId]?.controller === "agent" ||
+        sessions[surface.resourceId]?.automationOwner !== undefined),
   ).length;
   if (activeBrowserCount === 0) return null;
   if (activeBrowserCount === 1) {

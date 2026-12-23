@@ -98,10 +98,12 @@ export function useRightPanelSurfaceClose(input: {
     closeSurfaces: () => void,
   ) => {
     if (!threadRef) return;
+    const previewState = readThreadPreviewState(threadRef);
     const message = agentControlledBrowserCloseConfirmation(
       toClose,
-      readThreadPreviewState(threadRef).desktopByTabId,
+      previewState.desktopByTabId,
       m,
+      previewState.sessions,
     );
     if (!message) {
       closeSurfaces();

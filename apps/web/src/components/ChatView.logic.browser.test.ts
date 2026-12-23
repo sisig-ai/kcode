@@ -1,6 +1,10 @@
 import { expect, it } from "vite-plus/test";
 import { userEvent } from "vite-plus/test/browser";
-import { shouldRefocusComposerOnWindowFocus } from "./ChatView.logic";
+import { mSource } from "gt-react";
+import {
+  agentControlledBrowserCloseConfirmation,
+  shouldRefocusComposerOnWindowFocus,
+} from "./ChatView.logic";
 
 it("keeps keyboard focus on a sidebar row on window return, but not a clicked row", async () => {
   const list = document.createElement("ul");
@@ -29,4 +33,16 @@ it("keeps keyboard focus on a sidebar row on window return, but not a clicked ro
   expect(shouldRefocusComposerOnWindowFocus(document.activeElement, document.getSelection())).toBe(
     false,
   );
+});
+
+it("confirms closing a server browser tab owned by an agent", () => {
+  const surfaces = [{ id: "browser:tab-1", kind: "preview", resourceId: "tab-1" } as const];
+  expect(
+    agentControlledBrowserCloseConfirmation(surfaces, {}, mSource, {
+      "tab-1": { automationOwner: "agent-session" },
+    }),
+  ).toContain("Close browser while the agent is using it?");
+  expect(
+    agentControlledBrowserCloseConfirmation(surfaces, {}, mSource, { "tab-1": {} }),
+  ).toBeNull();
 });
