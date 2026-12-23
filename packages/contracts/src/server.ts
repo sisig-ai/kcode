@@ -1089,6 +1089,8 @@ export const ServerConfig = Schema.Struct({
   directEndpoints: Schema.optionalKey(ForwardCompatibleArray(ServerDirectEndpoint)),
   observability: ServerObservability,
   settings: ServerSettingsFullWire,
+  /** Allowlisted non-default view settings from a desktop app's client settings file. */
+  desktopViewSettings: Schema.optionalKey(Schema.Record(Schema.String, Schema.Unknown)),
   /** Present when an administrator's policy file manages this environment. */
   managedPolicy: Schema.optionalKey(ManagedPolicySummary),
   shellResumeCompletionMarker: Schema.optionalKey(Schema.Boolean),

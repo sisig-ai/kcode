@@ -85,12 +85,14 @@ import {
   KEYBINDINGS_DEFAULTS_DIGEST,
   mergeWithDefaultKeybindings,
 } from "@kcode/shared/keybindings";
+import { CLIENT_SETTINGS_FILE_NAME } from "@kcode/shared/clientSettingsFile";
 import * as Deferred from "effect/Deferred";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as Cause from "effect/Cause";
 import * as Fiber from "effect/Fiber";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as PubSub from "effect/PubSub";
@@ -2236,6 +2238,77 @@ it.effect(
 
       yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
     }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
+it.effect.each([
+  {
+    mode: "desktop" as const,
+    expected: {
+      chatWidth: "wide",
+      glassOpacity: 55,
+      showArchivedSuites: true,
+      sidebarRowLayout: { top: ["agents"] },
+      sidebarRowLayoutSetAt: "2026-12-23T00:00:00.000Z",
+    },
+  },
+  { mode: "web" as const, expected: undefined },
+])("server config sends desktop view settings only in desktop mode ($mode)", ({ mode, expected }) =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfigModule.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    yield* fs.writeFileString(
+      `${config.stateDir}/${CLIENT_SETTINGS_FILE_NAME}`,
+      JSON.stringify({
+        settings: {
+          chatWidth: "wide",
+          glassOpacity: 55,
+          showArchivedSuites: true,
+          sidebarRowLayout: { top: ["agents"] },
+          sidebarRowLayoutSetAt: "2026-12-23T00:00:00.000Z",
+          fontSizeInterface: 16,
+          showSettledSuiteThreads: false,
+          notificationMode: "sound",
+          snapShotEnabled: true,
+          browserLinkTarget: "app",
+          confirmQuit: "direct",
+          threadPopoutWindowsEnabled: true,
+        },
+      }),
+    );
+    const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    const configRpcServices = Layer.mergeAll(
+      layerServerConfigRpcServices("desktop-view-test"),
+      overrideService(ServerConfigModule.ServerConfig, { mode }),
+    );
+    const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(WsSubscribeServerConfigRpc), {
+      ...WS_RPC_SERVER_OPTIONS,
+      onFromServer: (response) =>
+        response._tag === "Chunk"
+          ? Effect.forEach(
+              response.values,
+              (event) => Queue.offer(responses, event as ServerConfigStreamEvent),
+              { discard: true },
+            )
+          : Effect.void,
+    }).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("desktop-view-test").pipe(Layer.provide(configRpcServices)),
+      ),
+    );
+    const requestId = RpcMessage.RequestId("config");
+    yield* server.write(0, {
+      _tag: "Request",
+      id: requestId,
+      tag: WS_METHODS.subscribeServerConfig,
+      payload: {},
+      headers: Headers.empty,
+    });
+    const snapshot = yield* Queue.take(responses);
+    assert.equal(snapshot.type, "snapshot");
+    if (snapshot.type !== "snapshot") return yield* Effect.die("Missing initial snapshot");
+    assert.deepEqual(snapshot.config.desktopViewSettings, expected);
+    yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
 it.effect("access changes made while the snapshot loads reach the client after it", () =>

@@ -4,10 +4,6 @@ import {
   type PreviewError,
   type ThreadId,
 } from "@kcode/contracts";
-import {
-  CLIENT_SETTINGS_FILE_NAME,
-  decodeClientSettingsJson,
-} from "@kcode/shared/clientSettingsFile";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
@@ -15,6 +11,7 @@ import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 
 import * as ServerConfig from "../config.ts";
+import { readDesktopClientSettings } from "../desktopClientSettings.ts";
 import * as PreviewManager from "./Manager.ts";
 
 export class ThreadBrowser extends Context.Service<
@@ -42,10 +39,10 @@ const make = Effect.gen(function* () {
   // Other servers have no "Open links in" setting, and their users may be on any device.
   const linkTarget =
     config.mode === "desktop"
-      ? fs.readFileString(path.join(config.stateDir, CLIENT_SETTINGS_FILE_NAME)).pipe(
-          Effect.flatMap(decodeClientSettingsJson),
-          Effect.map((settings) => settings.browserLinkTarget),
-          Effect.orElseSucceed(() => DEFAULT_BROWSER_LINK_TARGET),
+      ? readDesktopClientSettings(config).pipe(
+          Effect.provideService(FileSystem.FileSystem, fs),
+          Effect.provideService(Path.Path, path),
+          Effect.map((settings) => settings?.browserLinkTarget ?? DEFAULT_BROWSER_LINK_TARGET),
         )
       : Effect.succeed<BrowserLinkTarget>("app");
 

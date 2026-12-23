@@ -153,6 +153,10 @@ import * as CheckpointDiffQuery from "./checkpointing/CheckpointDiffQuery.ts";
 import * as CheckpointStore from "./checkpointing/CheckpointStore.ts";
 import * as NativeChildWorkQuery from "./orchestration-v2/NativeChildWorkQuery.ts";
 import * as ServerConfig from "./config.ts";
+import {
+  desktopViewSettingsFromClientSettings,
+  readDesktopClientSettings,
+} from "./desktopClientSettings.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as Keybindings from "./keybindings.ts";
@@ -2342,6 +2346,7 @@ export const layerServerConfigWsRpc = (options: {
           auth,
           scratchWorkspaceRoot,
           lastEventLoopStall,
+          desktopClientSettings,
         } = yield* Effect.all(
           {
             keybindingsConfig: loadOptions.omitKeybindings
@@ -2359,6 +2364,7 @@ export const layerServerConfigWsRpc = (options: {
             auth: serverAuth.getDescriptor(),
             scratchWorkspaceRoot: managedFolders.scratchRoot,
             lastEventLoopStall: eventLoopMonitor.latestNoticeableStall,
+            desktopClientSettings: readDesktopClientSettings(config),
           },
           { concurrency: "unbounded" },
         );
@@ -2416,6 +2422,11 @@ export const layerServerConfigWsRpc = (options: {
             localTracingEnabled: true,
           },
           settings,
+          ...(desktopClientSettings === undefined
+            ? {}
+            : {
+                desktopViewSettings: desktopViewSettingsFromClientSettings(desktopClientSettings),
+              }),
           ...(serverSettings.managedPolicy === undefined
             ? {}
             : { managedPolicy: serverSettings.managedPolicy }),

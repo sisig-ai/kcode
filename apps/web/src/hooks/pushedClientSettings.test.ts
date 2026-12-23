@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from "vite-plus/test";
 
 import {
+  desktopViewSettingsToApply,
   pushedClientSettingsToApply,
   readAppliedPushedClientSettings,
   writeAppliedPushedClientSettings,
@@ -56,6 +57,57 @@ describe("pushed client settings", () => {
       patch: {},
       applied: { diffIgnoreWhitespace: SET_AT },
       invalidKeys: ["diffIgnoreWhitespace"],
+    });
+  });
+});
+
+describe("desktop view settings", () => {
+  it.each([
+    {
+      label: "applies a desktop value on first adoption",
+      desktop: { chatWidth: "wide" },
+      applied: {},
+      patch: { chatWidth: "wide" },
+      appliedAfter: { chatWidth: '"wide"' },
+      invalidKeys: [],
+    },
+    {
+      label: "keeps a local change while the desktop value is unchanged",
+      desktop: { chatWidth: "wide" },
+      applied: { chatWidth: '"wide"' },
+      patch: {},
+      appliedAfter: { chatWidth: '"wide"' },
+      invalidKeys: [],
+    },
+    {
+      label: "applies a desktop change again",
+      desktop: { chatWidth: "full" },
+      applied: { chatWidth: '"wide"' },
+      patch: { chatWidth: "full" },
+      appliedAfter: { chatWidth: '"full"' },
+      invalidKeys: [],
+    },
+    {
+      label: "returns an applied key to its default when the desktop removes it",
+      desktop: {},
+      applied: { chatWidth: '"wide"' },
+      patch: { chatWidth: "comfortable" },
+      appliedAfter: { chatWidth: '"comfortable"' },
+      invalidKeys: [],
+    },
+    {
+      label: "ignores an invalid desktop value",
+      desktop: { chatWidth: "enormous" },
+      applied: {},
+      patch: {},
+      appliedAfter: { chatWidth: '"enormous"' },
+      invalidKeys: ["chatWidth"],
+    },
+  ])("$label", ({ desktop, applied, patch, appliedAfter, invalidKeys }) => {
+    expect(desktopViewSettingsToApply({ desktop, applied })).toEqual({
+      patch,
+      applied: appliedAfter,
+      invalidKeys,
     });
   });
 });
