@@ -10,6 +10,8 @@
 - `social-card.svg` (1280x672 social preview)
 - `box-stable.svg`, `box-nightly.svg` (960x1200 marketing box art)
 
+`brand-sheet.webp` is a preview of the whole identity. The generator does not write it.
+
 Do not edit the generated PNG, ICNS, ICO, WebP, or static SVG outputs by hand.
 
 ## Generating
