@@ -1,13 +1,15 @@
 import type { EnvironmentServerConfig } from "@kcode/client-runtime/connection";
 import { scopeProjectRef, scopeThreadRef } from "@kcode/client-runtime/environment";
 import type { ScopedSuite } from "@kcode/client-runtime/state/suites";
-import type { ScopedThreadRef, SuiteColor } from "@kcode/contracts";
+import type { ScopedThreadRef, ServerProvider, SuiteColor } from "@kcode/contracts";
 import {
   DEFAULT_CLIENT_SETTINGS,
+  DEFAULT_SERVER_SETTINGS,
   DEFAULT_SUITE_ATTENTION,
   DEFAULT_SUITE_AUTONOMY,
   EnvironmentId,
   ProjectId,
+  ProviderDriverKind,
   ProviderInstanceId,
   SuiteId,
   ThreadId,
@@ -17,7 +19,7 @@ import { page, userEvent } from "vite-plus/test/browser";
 import { AsyncResult } from "effect/reactivity";
 
 import { act, render, stubGlobal, type Screen } from "../../test/render";
-import { AppAtomRegistryProvider } from "../rpc/atomRegistry";
+import { AppAtomRegistryProvider, appAtomRegistry } from "../rpc/atomRegistry";
 import { makeThreadFixture } from "../test-fixtures";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
@@ -108,8 +110,54 @@ vi.mock("../commandPaletteBus", () => ({
   isCommandPaletteOpen: () => false,
 }));
 
+const presentationTestState = vi.hoisted(() => ({
+  providersByEnvironmentAtom: null as unknown,
+  serverConfigsAtom: null as unknown,
+}));
+vi.mock(import("../state/presentation"), async (original) => {
+  const actual = await original();
+  const { Atom } = await import("effect/reactivity");
+  const providersByEnvironmentAtom = Atom.make(new Map());
+  const serverConfigsAtom = Atom.make(new Map());
+  presentationTestState.providersByEnvironmentAtom = providersByEnvironmentAtom;
+  presentationTestState.serverConfigsAtom = serverConfigsAtom;
+  return {
+    ...actual,
+    environmentPresentations: {
+      ...actual.environmentPresentations,
+      providersByEnvironmentAtom,
+      serverConfigsAtom,
+    },
+  };
+});
+
 const localEnvironmentId = EnvironmentId.make("local");
 const linkedEnvironmentId = EnvironmentId.make("environment-linked");
+
+function codexProvider(): ServerProvider {
+  return {
+    instanceId: ProviderInstanceId.make("codex"),
+    driver: ProviderDriverKind.make("codex"),
+    displayName: "Codex",
+    accentColor: "#10a37f",
+    enabled: true,
+    installed: true,
+    version: null,
+    status: "ready",
+    auth: { status: "authenticated" },
+    checkedAt: "2026-01-01T00:00:00.000Z",
+    models: [
+      {
+        slug: "gpt-5.4",
+        name: "GPT-5.4",
+        isCustom: false,
+        capabilities: {},
+      },
+    ],
+    slashCommands: [],
+    skills: [],
+  };
+}
 
 const WORKING_RUNTIME = {
   status: "running" as const,
@@ -417,6 +465,32 @@ async function withSidebar(
       { environmentId: linkedEnvironmentId, label: "Studio" },
     ]);
     stack.defer(() => vi.mocked(useEnvironmentIdentities).mockRestore());
+    const providersAtom = presentationTestState.providersByEnvironmentAtom as never;
+    const configsAtom = presentationTestState.serverConfigsAtom as never;
+    const previousProviders = appAtomRegistry.get(providersAtom);
+    const previousConfigs = appAtomRegistry.get(configsAtom);
+    stack.defer(() => {
+      appAtomRegistry.set(providersAtom, previousProviders);
+      appAtomRegistry.set(configsAtom, previousConfigs);
+    });
+    appAtomRegistry.set(
+      providersAtom,
+      new Map([
+        [localEnvironmentId, [codexProvider()]],
+        [linkedEnvironmentId, [codexProvider()]],
+      ]) as never,
+    );
+    const config = {
+      environment: { capabilities: {} },
+      settings: DEFAULT_SERVER_SETTINGS,
+    } as unknown as EnvironmentServerConfig;
+    appAtomRegistry.set(
+      configsAtom,
+      new Map([
+        [localEnvironmentId, config],
+        [linkedEnvironmentId, config],
+      ]) as never,
+    );
   }
   vi.mocked(useProjects).mockReturnValue(linkedProject === null ? [web] : [web, linkedProject]);
   vi.mocked(useQuietThreadShells).mockImplementation(() =>
@@ -1137,7 +1211,7 @@ describe("sidebar Suites section", () => {
     });
   });
 
-  it("shows Suites and threads from primary and linked environments and gives every row an icon", async () => {
+  it("shows the real provider icon for primary and linked environment threads in a browser", async () => {
     expect(window.desktopBridge).toBeUndefined();
     await withSidebar(
       async (screen) => {
@@ -1145,18 +1219,23 @@ describe("sidebar Suites section", () => {
         await expect.element(screen.getByText("Linked suite", { exact: true })).toBeVisible();
         await expect.element(screen.getByText("Ordinary thread", { exact: true })).toBeVisible();
         await expect.element(screen.getByText("Linked thread", { exact: true })).toBeVisible();
+        for (const id of ["thread-ordinary", "thread-linked"]) {
+          const icon = threadItem(screen, id)?.querySelector(
+            '[data-provider-accent-color="#10a37f"]',
+          );
+          expect(icon).not.toBeNull();
+          expect(icon?.querySelector("svg")).not.toBeNull();
+        }
 
         await userEvent.click(screen.getByRole("button", { name: "Toggle Ship billing" }));
-        const rows = [...screen.container.querySelectorAll<HTMLElement>("[data-thread-item]")];
-        expect(rows.length).toBeGreaterThan(0);
-        for (const row of rows) {
-          expect(row.querySelector('[data-testid="sidebar-provider-icon"]')).not.toBeNull();
-        }
-        for (const id of ["thread-member-linked", "thread-member-settled-unloaded"]) {
-          expect(
-            threadItem(screen, id)?.querySelector('[data-testid="sidebar-provider-icon"]'),
-          ).not.toBeNull();
-        }
+        await expect.element(screen.getByText("Member thread-member-linked")).toBeVisible();
+        expect(
+          screen
+            .getByText("Member thread-member-linked", { exact: true })
+            .element()
+            .closest("button")
+            ?.querySelector("svg"),
+        ).toBeNull();
 
         await userEvent.click(screen.getByText("Member thread-member-linked", { exact: true }));
         await vi.waitFor(() =>
@@ -1164,14 +1243,9 @@ describe("sidebar Suites section", () => {
             "/linked/local/environment-linked/thread-member-linked",
           ),
         );
-        await userEvent.click(
-          screen.getByText("Member thread-member-settled-unloaded", { exact: true }),
-        );
-        await vi.waitFor(() =>
-          expect(screen.router!.state.location.pathname).toBe(
-            "/local/thread-member-settled-unloaded",
-          ),
-        );
+        await expect
+          .element(screen.getByText("Member thread-member-settled-unloaded", { exact: true }))
+          .toBeVisible();
       },
       "/",
       { linkedEnvironment: true, showSettledSuiteThreads: true },

@@ -30,7 +30,6 @@ import { cn } from "../../lib/utils";
 import { suiteCommands } from "../../state/suites";
 import { useAtomCommand } from "../../state/use-atom-command";
 import { isSuiteRoutePathname, openSuite } from "../../suiteRoutes";
-import { buildThreadRouteParams } from "../../threadRoutes";
 import {
   sidebarSuiteKey as suiteKey,
   sidebarSuiteMemberKey as memberRowKey,
@@ -52,7 +51,6 @@ import {
 } from "../ui/menu";
 import { toastManager } from "../ui/toast";
 import { SidebarHeaderIconButton } from "./SidebarThreadHeader";
-import { SidebarProviderFallbackIcon } from "./SidebarThreadRow";
 import { SUITE_COLOR_OPTIONS } from "./suiteColors";
 
 export const SIDEBAR_SUITES_EXPANDED_KEY = "kcode:sidebar:suites-expanded";
@@ -541,7 +539,7 @@ function SuiteMemberFallbackRow({
     suiteCommands.removeSuiteThread.permissionAtom(suiteEnvironmentId),
   );
   const className = cn(
-    "flex h-7 w-full cursor-pointer items-center gap-1.5 truncate rounded-sm px-2 text-start text-sm text-secondary-label hover:bg-sidebar-row-hover hover:text-foreground",
+    "flex h-7 w-full items-center truncate rounded-sm px-2.5 text-start text-sm text-secondary-label",
     member.settled === true && "opacity-70",
   );
 
@@ -583,37 +581,32 @@ function SuiteMemberFallbackRow({
   };
 
   return (
-    <li
-      className="list-none py-0.5 ps-5.5"
-      data-thread-item={memberRowKey(member)}
-      onContextMenu={handleContextMenu}
-    >
-      <button
-        type="button"
-        className={className}
-        onClick={() => {
-          if (member.environmentId === suiteEnvironmentId) {
-            void navigate({
-              to: "/$environmentId/$threadId",
-              params: buildThreadRouteParams(member),
-            });
-            return;
-          }
-          void navigate({
-            to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
-            params: linkedThreadRouteParams({
-              viaEnvironmentId: suiteEnvironmentId,
-              environmentId: member.environmentId,
-              threadId: member.threadId,
-            }),
-          });
-        }}
-      >
-        <span aria-hidden className="pointer-events-none inline-flex shrink-0 items-center">
-          <SidebarProviderFallbackIcon />
+    <li className="list-none py-0.5 ps-5.5" onContextMenu={handleContextMenu}>
+      {member.environmentId === suiteEnvironmentId ? (
+        <span className={className}>
+          <span className="min-w-0 truncate">{member.title}</span>
         </span>
-        <span className="min-w-0 truncate">{member.title}</span>
-      </button>
+      ) : (
+        <button
+          type="button"
+          className={cn(
+            className,
+            "cursor-pointer hover:bg-sidebar-row-hover hover:text-foreground",
+          )}
+          onClick={() =>
+            void navigate({
+              to: "/linked/$viaEnvironmentId/$linkedEnvironmentId/$linkedThreadId",
+              params: linkedThreadRouteParams({
+                viaEnvironmentId: suiteEnvironmentId,
+                environmentId: member.environmentId,
+                threadId: member.threadId,
+              }),
+            })
+          }
+        >
+          <span className="min-w-0 truncate">{member.title}</span>
+        </button>
+      )}
     </li>
   );
 }
