@@ -261,9 +261,9 @@ function SuiteContent({
 }
 
 /**
- * The pane's own tab bar, level with the Suite header. Icons keep all five tabs inside the pane
- * width; the panel title under it names the open one. Where the pane is a sheet, the floating
- * Maestro button sits over this strip's right end.
+ * The pane's own tab bar, level with the Suite header. Narrow panes keep icons, counts and only
+ * the open tab's label so all five tabs fit; wider panes show every label. Where the pane is a
+ * sheet, the floating Maestro button sits over this strip's right end.
  */
 function SuiteDetailsTabs({
   suite,
@@ -292,6 +292,7 @@ function SuiteDetailsTabs({
         <ToggleGroup
           aria-label={gt`Suite details`}
           variant="segmented"
+          size="compact"
           value={[tab]}
           onValueChange={(next) => {
             const value = next[0];
@@ -312,30 +313,35 @@ function SuiteDetailsTabs({
             label={<T>Needs you</T>}
             count={suite.needsYou.length}
             attention
+            active={tab === "needs-you"}
           />
           <SuiteDetailsTab
             value="artifacts"
             icon={FileTextIcon}
             label={<T>Artifacts</T>}
             count={suite.artifacts.length}
+            active={tab === "artifacts"}
           />
           <SuiteDetailsTab
             value="commitments"
             icon={ListChecksIcon}
             label={<T>Commitments</T>}
             count={openCommitmentCount}
+            active={tab === "commitments"}
           />
           <SuiteDetailsTab
             value="memories"
             icon={BrainIcon}
             label={<T>Memories</T>}
             count={suite.memoryCount}
+            active={tab === "memories"}
           />
           <SuiteDetailsTab
             value="threads"
             icon={MessagesSquareIcon}
             label={<T>Threads</T>}
             count={visibleMemberCount}
+            active={tab === "threads"}
           />
         </ToggleGroup>
       </div>
@@ -349,18 +355,22 @@ function SuiteDetailsTab({
   label,
   count,
   attention = false,
+  active,
 }: {
   readonly value: SuiteTab;
   readonly icon: LucideIcon;
   readonly label: ReactNode;
   readonly count: number;
   readonly attention?: boolean;
+  readonly active: boolean;
 }) {
   return (
     <SharedTooltipTrigger render={<Toggle value={value} />} label={label} side="bottom">
-      <Icon className="@max-[520px]/suite-details-tabs:hidden" />
+      <Icon />
       <span className="flex items-center gap-1 whitespace-nowrap">
-        {label}
+        <span className={active ? undefined : "@max-[560px]/suite-details-tabs:sr-only"}>
+          {label}
+        </span>
         {count === 0 ? null : attention ? (
           <Badge size="sm" variant="warning">
             <span className="tabular-nums">{count}</span>

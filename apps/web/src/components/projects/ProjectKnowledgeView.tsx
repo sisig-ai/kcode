@@ -338,7 +338,7 @@ function ProjectKnowledgeContent({
             <WorkspaceBreadcrumbSeparator className="@max-[560px]/project-knowledge:hidden">
               <WorkspaceBreadcrumbText>/</WorkspaceBreadcrumbText>
             </WorkspaceBreadcrumbSeparator>
-            <WorkspaceBreadcrumbItem className="min-w-0 shrink flex-1">
+            <WorkspaceBreadcrumbItem className="min-w-0 shrink">
               <ProjectKnowledgeProjectPicker
                 environmentId={environmentId}
                 projectId={projectId}
