@@ -11,10 +11,15 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
   try {
     const url = new URL(rawUrl);
     const baseUrl = new URL(httpBaseUrl);
+    const basePath = baseUrl.pathname.replace(/\/+$/, "");
+    const pathname =
+      basePath !== "" && (url.pathname === basePath || url.pathname.startsWith(`${basePath}/`))
+        ? url.pathname.slice(basePath.length) || "/"
+        : url.pathname;
     if (
       (url.protocol !== "http:" && url.protocol !== "https:") ||
-      !url.pathname.startsWith("/api/assets/") ||
-      !/\.pdf$/i.test(url.pathname)
+      !pathname.startsWith("/api/assets/") ||
+      !/\.pdf$/i.test(pathname)
     ) {
       return null;
     }
@@ -29,7 +34,9 @@ export function previewPdfAssetUrl(rawUrl: string, httpBaseUrl: string | null): 
     }
     // The browser may run on the host's loopback address. Fetch signed bytes
     // through this client's environment connection, including remote routes.
-    return new URL(`${url.pathname}${url.search}${url.hash}`, baseUrl).href;
+    const resolved = new URL(`${pathname}${url.search}${url.hash}`, `${baseUrl.origin}/`);
+    resolved.pathname = `${basePath}${pathname}`;
+    return resolved.href;
   } catch {
     return null;
   }

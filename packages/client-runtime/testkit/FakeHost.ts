@@ -4,11 +4,16 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   ORCHESTRATION_PROTOCOL_VERSION,
+  PEER_LINK_PROXY_ROUTE_PREFIX,
+  PeerLinkError,
+  PeerLinkClientPairingInput,
+  PeerLinkClientPairingResult,
   ServerConfig,
   ServerConfigStreamEvent,
   WS_METHODS,
   type AuthEnvironmentScope,
   type ExecutionEnvironmentDescriptor,
+  type PeerLinkName,
   type ServerConfig as ServerConfigType,
   type ServerConfigStreamEvent as ServerConfigStreamEventType,
 } from "@kcode/contracts";
@@ -70,6 +75,8 @@ const encodeDefect = Schema.encodeSync(Schema.Defect());
 const decodeActivityReport = Schema.decodeUnknownSync(
   Schema.toCodecJson(ClientActivityReportInput),
 );
+const decodePeerPairingInput = Schema.decodeUnknownSync(PeerLinkClientPairingInput);
+const encodePeerPairingResult = Schema.encodeSync(PeerLinkClientPairingResult);
 const isRpcRequest = Schema.is(RpcRequest);
 const isRpcAck = Schema.is(RpcAck);
 const isRpcInterrupt = Schema.is(RpcInterrupt);
@@ -282,6 +289,12 @@ const defaultEndpointBehavior = (): HostEndpointBehavior => ({
   abortedHttpCount: 0,
 });
 
+export type FakePairClientHandler = (input: {
+  readonly environmentId: EnvironmentId;
+  readonly label: string;
+  readonly urls: ReadonlyArray<string>;
+}) => Effect.Effect<PeerLinkClientPairingResult, PeerLinkError> | PeerLinkClientPairingResult;
+
 export interface FakeHostOptions {
   readonly environmentId: EnvironmentId;
   readonly label?: string;
@@ -294,6 +307,11 @@ export interface FakeHostOptions {
   readonly alwaysOn?: boolean;
   readonly capabilities?: ExecutionEnvironmentDescriptor["capabilities"];
   readonly serverConfig?: Partial<ServerConfigType>;
+  /** Links this environment offers its browser clients. */
+  readonly peerLinks?: ReadonlyArray<PeerLinkName>;
+  readonly pairClient?: FakePairClientHandler;
+  /** Finds the host an environment forwards proxy requests to. */
+  readonly resolveProxyHost?: (environmentId: EnvironmentId) => FakeHost | undefined;
   /** Accepted bearer / pairing tokens. When undefined, any non-empty bearer token is accepted. */
   readonly acceptedBearerTokens?: ReadonlyArray<string>;
   /** Accepted pairing tokens -> issued scopes & credential mode. */
@@ -321,6 +339,10 @@ export interface FakeHost {
   readonly sockets: Array<FakeWebSocket>;
   readonly activityReports: Array<ClientActivityReportInput>;
   readonly revokedPairingLinks: Array<string>;
+  readonly pairClientCalls: Array<EnvironmentId>;
+  readonly setPeerLinks: (links: ReadonlyArray<PeerLinkName>) => void;
+  readonly setPairClient: (handler: FakePairClientHandler | null) => void;
+  readonly awaitPairClientCalls: (count?: number) => Effect.Effect<void>;
   descriptor: ExecutionEnvironmentDescriptor;
   serverConfig: ServerConfigType;
   readonly endpointBehavior: (origin?: string) => HostEndpointBehavior;
@@ -571,6 +593,50 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
   let tokenCounter = 0;
   let ticketCounter = 0;
   let pairingLinkCounter = 0;
+  let pairClientCounter = 0;
+  let peerLinkNames: ReadonlyArray<PeerLinkName> = options.peerLinks ?? [];
+  let pairClientHandler: FakePairClientHandler | null = options.pairClient ?? null;
+  const pairClientCalls: Array<EnvironmentId> = [];
+  const pairClientChanges = yield* Queue.unbounded<void>();
+
+  const proxyRouteFor = (pathname: string) => {
+    const prefix = `${PEER_LINK_PROXY_ROUTE_PREFIX}/`;
+    if (!pathname.startsWith(prefix) || options.resolveProxyHost === undefined) return undefined;
+    const rest = pathname.slice(prefix.length);
+    const slash = rest.indexOf("/");
+    const encodedId = slash === -1 ? rest : rest.slice(0, slash);
+    if (encodedId.length === 0) return undefined;
+    let environmentId: EnvironmentId;
+    try {
+      environmentId = EnvironmentId.make(decodeURIComponent(encodedId));
+    } catch {
+      return undefined;
+    }
+    const target = options.resolveProxyHost(environmentId);
+    if (target === undefined || target.environmentId === options.environmentId) return undefined;
+    return { target, suffix: slash === -1 ? "/" : rest.slice(slash) };
+  };
+
+  const defaultPairClient = Effect.fn("FakeHost.pairClient")(function* (
+    environmentId: EnvironmentId,
+  ) {
+    const link = peerLinkNames.find((candidate) => candidate.environmentId === environmentId);
+    if (link === undefined) {
+      return yield* new PeerLinkError({
+        reason: "unknown_link",
+        message: `This environment is not linked to ${environmentId}.`,
+      });
+    }
+    const now = yield* Clock.currentTimeMillis;
+    return {
+      type: "credential" as const,
+      environmentId,
+      label: link.label,
+      urls: [],
+      credential: `peer-client-credential-${++pairClientCounter}`,
+      expiresAt: DateTime.makeUnsafe(now + 180_000),
+    } satisfies PeerLinkClientPairingResult;
+  });
   const issuedAccessTokens = new Map<
     string,
     { readonly scopes: ReadonlyArray<AuthEnvironmentScope>; readonly tokenType: "DPoP" | "Bearer" }
@@ -638,6 +704,23 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
         if (entry.match(url.pathname)) {
           return yield* entry.handler({ url, method, headers, body, signal: undefined });
         }
+      }
+
+      const proxied = proxyRouteFor(url.pathname);
+      if (proxied !== undefined) {
+        const targetUrl = new URL(`${proxied.suffix}${url.search}`, proxied.target.httpBaseUrl);
+        return yield* Effect.tryPromise({
+          try: () =>
+            proxied.target.handleFetch(targetUrl, {
+              method,
+              headers,
+              ...(body === null ? {} : { body }),
+            }),
+          catch: (cause) =>
+            new FakeHostNetworkError({
+              message: cause instanceof Error ? cause.message : "Failed to fetch",
+            }),
+        });
       }
 
       if (url.pathname === "/.well-known/kcode/environment") {
@@ -963,9 +1046,62 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
       socket.sendExitSuccess(frame.id, null);
       return;
     }
+
+    if (frame.tag === WS_METHODS.peerLinksNames) {
+      socket.sendExitSuccess(frame.id, { links: peerLinkNames });
+      return;
+    }
+
+    if (frame.tag === WS_METHODS.peerLinksPairClient) {
+      const input = decodePeerPairingInput(frame.payload);
+      const link = peerLinkNames.find(
+        (candidate) => candidate.environmentId === input.environmentId,
+      );
+      const handler = pairClientHandler;
+      Effect.runForkWith(services)(
+        Effect.gen(function* () {
+          pairClientCalls.push(input.environmentId);
+          Queue.offerUnsafe(pairClientChanges, undefined);
+          const handled =
+            handler === null
+              ? defaultPairClient(input.environmentId)
+              : handler({
+                  environmentId: input.environmentId,
+                  label: link?.label ?? input.environmentId,
+                  urls: [],
+                });
+          const result = yield* Effect.isEffect(handled) ? handled : Effect.succeed(handled);
+          socket.sendExitSuccess(frame.id, encodePeerPairingResult(result));
+        }).pipe(
+          Effect.catch((error) =>
+            Effect.sync(() => {
+              socket.sendExitFail(frame.id, {
+                _tag: "PeerLinkError",
+                reason: error.reason,
+                message: error.message,
+                ...(error.answeredAs === undefined ? {} : { answeredAs: error.answeredAs }),
+              });
+            }),
+          ),
+          Effect.catchDefect((defect) =>
+            Effect.sync(() => {
+              socket.sendExitDie(frame.id, defect);
+            }),
+          ),
+          Effect.forkIn(scope),
+        ),
+      );
+      return;
+    }
   };
 
   const openSocket = (url: string, headers?: Readonly<Record<string, string>>): FakeWebSocket => {
+    const parsed = new URL(url);
+    const proxied = proxyRouteFor(parsed.pathname);
+    if (proxied !== undefined) {
+      const targetUrl = new URL(`${proxied.suffix}${parsed.search}`, proxied.target.wsBaseUrl);
+      return proxied.target.openSocket(targetUrl.toString(), headers);
+    }
     const behavior = getBehavior(url);
     const sentChanges = Effect.runSyncWith(services)(Queue.unbounded<void>());
     const socket = new FakeWebSocket({
@@ -1019,6 +1155,18 @@ export const makeFakeHost = Effect.fn("ClientTestkit.makeFakeHost")(function* (
     sockets,
     activityReports,
     revokedPairingLinks,
+    pairClientCalls,
+    setPeerLinks: (links) => {
+      peerLinkNames = links;
+    },
+    setPairClient: (handler) => {
+      pairClientHandler = handler;
+    },
+    awaitPairClientCalls: Effect.fn("FakeHost.awaitPairClientCalls")(function* (count = 1) {
+      while (pairClientCalls.length < count) {
+        yield* Queue.take(pairClientChanges);
+      }
+    }),
     get descriptor() {
       return descriptor;
     },

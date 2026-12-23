@@ -1,8 +1,332 @@
-import { describe, it } from "@effect/vitest";
+import {
+  ORCHESTRATION_V2_WS_METHODS,
+  WS_METHODS,
+  OrchestrationV2ShellStreamItem,
+  SuitesSnapshot,
+} from "@kcode/contracts";
+import { describe, expect, it } from "@effect/vitest";
+import * as Effect from "effect/Effect";
+import * as Schema from "effect/Schema";
+import * as Stream from "effect/Stream";
 
+import { subscribe } from "../src/rpc/client.ts";
+import type { HostRef, StoryStep } from "../testkit/story/Runner.ts";
 import * as Story from "../testkit/story/Story.ts";
 
-const { Auth } = Story;
+const { Auth, Connection, Shell } = Story;
+
+const encodeShellStreamItem = Schema.encodeSync(Schema.toCodecJson(OrchestrationV2ShellStreamItem));
+const encodeSuitesSnapshot = Schema.encodeSync(Schema.toCodecJson(SuitesSnapshot));
+
+const linkedHosts = () => {
+  const primary = Story.Host.define("env-linked-primary", {
+    label: "Primary Browser Server",
+    httpBaseUrl: "http://127.0.0.1:3773",
+    capabilities: { repositoryIdentity: true, connectionProbe: true, peerLinks: true },
+  });
+  const linked = Story.Host.define("env-linked-peer", {
+    label: "Linked Workstation",
+    httpBaseUrl: "http://127.0.0.1:3774",
+    capabilities: { repositoryIdentity: true, connectionProbe: true, peerLinks: true },
+  });
+  return { primary, linked };
+};
+
+const browserConnection = { adoptLinkedEnvironments: { origin: "http://127.0.0.1:3773" } };
+
+const setPeerLinks = (primary: HostRef, links: ReadonlyArray<HostRef>): StoryStep =>
+  Story.Host.configure(primary, "set linked environments", (host) => {
+    host.setPeerLinks(
+      links.map((link) => ({
+        environmentId: link.environmentId,
+        label: link.options.label ?? link.environmentId,
+      })),
+    );
+  });
+
+const expectPairClientCalls = (primary: HostRef, expected: ReadonlyArray<HostRef>): StoryStep =>
+  Story.do(`verify pairClient calls on ${primary.environmentId}`, (state) =>
+    Effect.sync(() => {
+      expect(state.host(primary).pairClientCalls).toEqual(expected.map((ref) => ref.environmentId));
+    }),
+  );
+
+describe("Spec: Linked Environment Adoption", () => {
+  it.effect(
+    "adopts a linked environment, connects through the proxy, and reads its suites and threads",
+    () => {
+      const { primary, linked } = linkedHosts();
+      return Story.make({
+        name: "linked-environment-adoption-and-readable-data",
+        connection: browserConnection,
+        hosts: [primary, linked],
+      })(
+        setPeerLinks(primary, [linked]),
+        Story.do("serve suites and shell on the linked environment", (state) =>
+          Effect.sync(() => {
+            const host = state.host(linked);
+            host.setRpcHandler(WS_METHODS.suitesSubscribe, ({ socket, request }) => {
+              socket.sendChunk(request.id, [encodeSuitesSnapshot({ suites: [] })]);
+              return Effect.never;
+            });
+            host.setRpcHandler(
+              ORCHESTRATION_V2_WS_METHODS.subscribeShell,
+              ({ socket, request }) => {
+                socket.sendChunk(request.id, [encodeShellStreamItem(Shell.snapshot(3))]);
+                return Effect.never;
+              },
+            );
+          }),
+        ),
+        Story.Client.setPlatformPrimary(primary),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+        Connection.expectEntry(linked, {
+          targetTag: "BearerConnectionTarget",
+          profileHttpBaseUrl: `http://127.0.0.1:3773/api/links/proxy/${linked.environmentId}/`,
+        }),
+        expectPairClientCalls(primary, [linked]),
+        Story.do("read suites and shell through the adopted connection", (state) =>
+          Effect.gen(function* () {
+            const registry = state.registry();
+            const suites = yield* registry.run(
+              linked.environmentId,
+              subscribe(WS_METHODS.suitesSubscribe, {}).pipe(Stream.take(1), Stream.runCollect),
+            );
+            expect(Array.from(suites)).toEqual([{ suites: [] }]);
+            const shellItems = yield* registry.run(
+              linked.environmentId,
+              subscribe(ORCHESTRATION_V2_WS_METHODS.subscribeShell, {}).pipe(
+                Stream.take(1),
+                Stream.runCollect,
+              ),
+            );
+            expect(Array.from(shellItems)).toHaveLength(1);
+            expect(Array.from(shellItems)[0]).toMatchObject({ kind: "snapshot" });
+          }),
+        ),
+      );
+    },
+  );
+
+  it.effect(
+    "uses a learned direct route when it answers and keeps the proxy route as fallback",
+    () => {
+      const primary = Story.Host.define("env-linked-primary", {
+        label: "Primary Browser Server",
+        httpBaseUrl: "http://127.0.0.1:3773",
+        capabilities: { repositoryIdentity: true, connectionProbe: true, peerLinks: true },
+      });
+      const linked = Story.Host.define("env-linked-peer", {
+        label: "Linked Workstation",
+        httpBaseUrl: "http://127.0.0.1:3774",
+        aliasOrigins: ["http://192.168.1.50:3773"],
+        capabilities: { repositoryIdentity: true, connectionProbe: true, peerLinks: true },
+        serverConfig: {
+          directEndpoints: [{ kind: "lan", httpBaseUrl: "http://192.168.1.50:3773/" }],
+        },
+      });
+      return Story.make({
+        name: "linked-environment-learned-direct-route",
+        connection: browserConnection,
+        hosts: [primary, linked],
+      })(
+        setPeerLinks(primary, [linked]),
+        Story.Client.setPlatformPrimary(primary),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+        Story.settle(20),
+        Connection.stepUntil(linked, {
+          step: "1 second",
+          maxSteps: 10,
+          preparedUrl: "http://192.168.1.50:3773/",
+        }),
+        Connection.expectEntry(linked, {
+          profileHttpBaseUrl: "http://192.168.1.50:3773/",
+          hasLearnedBearerRoute: true,
+          alternateRouteCount: 1,
+        }),
+        Connection.expectState(linked, {
+          phase: "connected",
+          prepared: { httpBaseUrl: "http://192.168.1.50:3773/" },
+        }),
+      );
+    },
+  );
+
+  it.effect("keeps a linked environment the user removed removed", () => {
+    const { primary, linked } = linkedHosts();
+    return Story.make({
+      name: "linked-environment-removed-stays-removed",
+      connection: browserConnection,
+      hosts: [primary, linked],
+    })(
+      setPeerLinks(primary, [linked]),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+      Story.Client.remove(linked),
+      Story.Network.wakeup("application-active"),
+      Story.settle(12),
+      Connection.expectEntry(linked, { present: false }),
+      Auth.expectRegistryState({ absent: [linked], removedTombstones: [linked] }),
+      expectPairClientCalls(primary, [linked]),
+    );
+  });
+
+  it.effect("leaves a linked environment that is already saved untouched", () => {
+    const { primary, linked } = linkedHosts();
+    return Story.make({
+      name: "linked-environment-already-saved-untouched",
+      connection: browserConnection,
+      hosts: [primary, linked],
+    })(
+      setPeerLinks(primary, [linked]),
+      Story.Client.registerBearer(linked, {
+        bearerToken: "manual-token",
+        httpBaseUrl: linked.options.httpBaseUrl,
+      }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+      Connection.expectEntry(linked, { profileHttpBaseUrl: linked.options.httpBaseUrl }),
+      expectPairClientCalls(primary, []),
+    );
+  });
+
+  it.effect("retries an unreachable linked environment on the next wakeup", () => {
+    const { primary, linked } = linkedHosts();
+    return Story.make({
+      name: "linked-environment-unreachable-retried-on-wakeup",
+      connection: browserConnection,
+      hosts: [primary, linked],
+    })(
+      setPeerLinks(primary, [linked]),
+      Story.Host.configure(linked, "unreachable", (host) => {
+        host.endpointBehavior(host.httpBaseUrl).httpNetworkError = true;
+      }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.do("await first pairing attempt", (state) =>
+        state.host(primary).awaitPairClientCalls(1),
+      ),
+      Story.settle(20),
+      Connection.expectEntry(linked, { present: false }),
+      Story.Host.configure(linked, "reachable", (host) => {
+        host.endpointBehavior(host.httpBaseUrl).httpNetworkError = false;
+      }),
+      Story.Network.wakeup("application-active"),
+      Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+      expectPairClientCalls(primary, [linked, linked]),
+    );
+  });
+
+  it.effect(
+    "removes a link's entry without a tombstone and adopts it again when the link returns",
+    () => {
+      const { primary, linked } = linkedHosts();
+      return Story.make({
+        name: "linked-environment-link-removal-and-return",
+        connection: browserConnection,
+        hosts: [primary, linked],
+      })(
+        setPeerLinks(primary, [linked]),
+        Story.Client.setPlatformPrimary(primary),
+        Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+        Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+        setPeerLinks(primary, []),
+        Story.Network.wakeup("application-active"),
+        Connection.awaitAbsent(linked),
+        Auth.expectRegistryState({ absent: [linked], removedTombstonesEmpty: true }),
+        setPeerLinks(primary, [linked]),
+        Story.Network.wakeup("application-active"),
+        Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+        Connection.expectEntry(linked, {
+          profileHttpBaseUrl: `http://127.0.0.1:3773/api/links/proxy/${linked.environmentId}/`,
+        }),
+        expectPairClientCalls(primary, [linked, linked]),
+      );
+    },
+  );
+
+  it.effect("renews an expired linked session once per page load", () => {
+    const { primary, linked } = linkedHosts();
+    return Story.make({
+      name: "linked-environment-expired-session-renewed-once",
+      connection: browserConnection,
+      hosts: [primary, linked],
+    })(
+      setPeerLinks(primary, [linked]),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+      expectPairClientCalls(primary, [linked]),
+      Story.Host.configure(linked, "expire session", (host) => {
+        host.setWebSocketTicketFault({
+          status: 401,
+          credentialFailureReason: "session_expired",
+          once: true,
+        });
+      }),
+      Story.Host.dropSockets(linked),
+      Story.Client.awaitPhase(linked, "backoff"),
+      Story.Client.retryNow(linked),
+      Story.Client.awaitPhase(linked, "blocked"),
+      Story.Client.awaitConnected(linked, { minGeneration: 1 }),
+      expectPairClientCalls(primary, [linked, linked]),
+      Story.Host.configure(linked, "expire session again", (host) => {
+        host.setWebSocketTicketFault({
+          status: 401,
+          credentialFailureReason: "session_expired",
+          once: true,
+        });
+      }),
+      Story.Host.dropSockets(linked),
+      Story.Client.awaitPhase(linked, "backoff"),
+      Story.Client.retryNow(linked),
+      Story.Client.awaitPhase(linked, "blocked"),
+      Story.settle(12),
+      expectPairClientCalls(primary, [linked, linked]),
+      Story.Client.expectPhase(linked, "blocked"),
+    );
+  });
+
+  it.effect("does not pair when the primary session lacks the access scope", () => {
+    const { primary, linked } = linkedHosts();
+    return Story.make({
+      name: "linked-environment-missing-pair-scope",
+      connection: browserConnection,
+      hosts: [primary, linked],
+    })(
+      setPeerLinks(primary, [linked]),
+      Story.Host.configure(primary, "read-only session", (host) => {
+        host.setGrantedScopes(["orchestration:read"]);
+      }),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.settle(20),
+      Connection.expectEntry(linked, { present: false }),
+      expectPairClientCalls(primary, []),
+    );
+  });
+
+  it.effect("registers nothing when linked environment adoption is off", () => {
+    const { primary, linked } = linkedHosts();
+    return Story.make({
+      name: "linked-environment-adoption-off",
+      hosts: [primary, linked],
+    })(
+      setPeerLinks(primary, [linked]),
+      Story.Client.setPlatformPrimary(primary),
+      Story.Client.awaitConnected(primary, { minGeneration: 1 }),
+      Story.Network.wakeup("application-active"),
+      Story.settle(12),
+      Connection.expectEntry(linked, { present: false }),
+      Connection.expectStorage(linked, { hasTargets: false }),
+      expectPairClientCalls(primary, []),
+    );
+  });
+});
 
 describe("Spec: Authorization, DPoP Renewal, and Relay Auth", () => {
   it.effect("enforces address-class authorization timeouts (3s LAN vs 10s tailnet and SSH)", () => {

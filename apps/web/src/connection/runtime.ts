@@ -13,6 +13,8 @@ import * as Layer from "effect/Layer";
 import { Atom } from "effect/reactivity";
 
 import { isGuestPage } from "../guestPage";
+import { isElectron } from "../env";
+import { isHostedStaticApp } from "../hostedPairing";
 import { isLocalEnvironmentDisabled } from "../localEnvironment";
 
 import * as Runtime from "../lib/runtime";
@@ -49,6 +51,11 @@ const layerSnapshotLoader = Layer.mergeAll(
 
 const layerClientState = ClientState.layer();
 
+const linkedEnvironmentAdoption =
+  !isElectron && !isHostedStaticApp() && typeof window !== "undefined"
+    ? { adoptLinkedEnvironments: { origin: window.location.origin } }
+    : {};
+
 type ConnectionLayerSource =
   | typeof layerClientState
   | typeof Connection.layer
@@ -64,6 +71,7 @@ const layerProvidedClientConnection = layerClientState.pipe(
     Connection.layerWithOptions({
       ...WEB_SERVER_CONFIG_SUBSCRIPTION_OPTIONS,
       pingInterval: "10 seconds",
+      ...linkedEnvironmentAdoption,
     }),
   ),
   Layer.provideMerge(

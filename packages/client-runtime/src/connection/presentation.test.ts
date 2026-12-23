@@ -13,6 +13,7 @@ import {
   type SupervisorConnectionState,
 } from "./model.ts";
 import {
+  connectionCatalogDisplayUrl,
   connectionStatusText,
   connectionStatusTitle,
   environmentMcpUrl,
@@ -92,6 +93,47 @@ describe("connection presentation", () => {
         relayHttpBaseUrl: "https://tunnel.example.test",
       }),
     ).toBe("https://tunnel.example.test/mcp");
+  });
+
+  it("skips a peer link proxy address for MCP and display", () => {
+    const route = (connectionId: string, httpBaseUrl: string): ConnectionRoute => {
+      const target = new BearerConnectionTarget({ ...TARGET, connectionId });
+      return {
+        target,
+        profile: Option.some(
+          new BearerConnectionProfile({
+            connectionId,
+            environmentId: TARGET.environmentId,
+            label: TARGET.label,
+            httpBaseUrl,
+            wsBaseUrl: httpBaseUrl.replace(/^http/, "ws"),
+          }),
+        ),
+      };
+    };
+    const proxy = route(
+      "bearer:environment-1:http://localhost:3773",
+      "http://localhost:3773/api/links/proxy/environment-1/",
+    );
+    const directRoute = route("direct", "https://direct.example.test/");
+    expect(
+      environmentMcpUrl({
+        entry: { ...ENTRY, target: proxy.target, profile: proxy.profile },
+      }),
+    ).toBeNull();
+    expect(
+      environmentMcpUrl({
+        entry: {
+          ...ENTRY,
+          target: proxy.target,
+          profile: proxy.profile,
+          alternateRoutes: [directRoute],
+        },
+      }),
+    ).toBe("https://direct.example.test/mcp");
+    expect(
+      connectionCatalogDisplayUrl({ ...ENTRY, target: proxy.target, profile: proxy.profile }),
+    ).toBeNull();
   });
 
   it("distinguishes initial connection, reconnect, and retry errors", () => {

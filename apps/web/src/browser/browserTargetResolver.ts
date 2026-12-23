@@ -10,7 +10,7 @@ import {
   isWildcardHost,
 } from "@kcode/shared/hostClassification";
 
-import type { ConnectionTarget } from "@kcode/client-runtime/connection";
+import { isPeerLinkProxyUrl, type ConnectionTarget } from "@kcode/client-runtime/connection";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
@@ -31,7 +31,7 @@ const resolveEnvironmentPortTarget = (
   requestedUrl?: string,
   sourceUrl?: URL,
 ): PreviewUrlResolution => {
-  if (!isPrivateNetworkHost(environmentUrl.hostname)) {
+  if (isPeerLinkProxyUrl(environmentUrl.href) || !isPrivateNetworkHost(environmentUrl.hostname)) {
     throw new Error(
       "This environment port needs the planned authenticated preview gateway; its server address is not directly private-network reachable.",
     );

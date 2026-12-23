@@ -3,6 +3,9 @@ import { isLocalLoopbackHost } from "@kcode/shared/hostClassification";
 import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
+import { isPeerLinkProxyUrl } from "./connection/routes.ts";
+import { resolveEnvironmentUrl } from "./environment/endpoint.ts";
+
 export interface WebhookAddress {
   readonly address: string;
   readonly copyable: boolean;
@@ -24,18 +27,19 @@ export function webhookAddress(
       note: resolve(msg("Link this environment to KCode Connect for a public URL.")),
     };
   }
-  const url = new URL(endpoint.path, httpBaseUrl);
+  const url = new URL(resolveEnvironmentUrl(httpBaseUrl, endpoint.path));
   return {
     address: url.href,
     copyable: true,
-    note: isLocalLoopbackHost(url.hostname)
-      ? resolve(
-          msg("Only this computer can call this address. Link KCode Connect for a public URL."),
-        )
-      : resolve(
-          msg(
-            "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link KCode Connect for a public URL.",
+    note:
+      !isPeerLinkProxyUrl(httpBaseUrl) && isLocalLoopbackHost(url.hostname)
+        ? resolve(
+            msg("Only this computer can call this address. Link KCode Connect for a public URL."),
+          )
+        : resolve(
+            msg(
+              "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link KCode Connect for a public URL.",
+            ),
           ),
-        ),
   };
 }

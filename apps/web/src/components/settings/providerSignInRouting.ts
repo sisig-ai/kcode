@@ -1,4 +1,4 @@
-import type { PreparedConnection } from "@kcode/client-runtime/connection";
+import { isPeerLinkProxyUrl, type PreparedConnection } from "@kcode/client-runtime/connection";
 import type { EnvironmentId } from "@kcode/contracts";
 import { isLoopbackHost } from "@kcode/shared/preview";
 
@@ -14,6 +14,7 @@ import { readPreparedConnection } from "../../state/session";
 export const isLocalConnection = (connection: PreparedConnection | null) =>
   connection !== null &&
   connection.target._tag !== "SshConnectionTarget" &&
+  !isPeerLinkProxyUrl(connection.httpBaseUrl) &&
   isLoopbackHost(new URL(connection.httpBaseUrl).hostname);
 
 const isLocalEnvironment = (environmentId: EnvironmentId) =>

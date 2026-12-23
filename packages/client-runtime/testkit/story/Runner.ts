@@ -236,7 +236,10 @@ const runStory = Effect.fn("ClientStory.run")(function* (
   const registerHost = Effect.fn("ClientStory.registerHost")(function* (ref: HostRef) {
     const existing = hosts.get(ref.environmentId);
     if (existing !== undefined) return existing;
-    const created = yield* makeFakeHost(ref.options).pipe(Scope.provide(outerScope));
+    const created = yield* makeFakeHost({
+      ...ref.options,
+      resolveProxyHost: (environmentId) => hosts.get(environmentId),
+    }).pipe(Scope.provide(outerScope));
     hosts.set(ref.environmentId, created);
     for (const origin of created.origins) {
       hostByOrigin.set(origin, created);

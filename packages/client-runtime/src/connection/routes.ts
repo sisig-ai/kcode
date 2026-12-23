@@ -5,7 +5,7 @@ import {
   isTailnetHost,
   normalizeHostname,
 } from "@kcode/shared/hostClassification";
-import type { DesktopSshEnvironmentTarget } from "@kcode/contracts";
+import { PEER_LINK_PROXY_ROUTE_PREFIX, type DesktopSshEnvironmentTarget } from "@kcode/contracts";
 import * as Option from "effect/Option";
 
 import {
@@ -111,9 +111,22 @@ export function routeHttpBaseUrl(route: ConnectionRoute): string | null {
   return profile?._tag === "BearerConnectionProfile" ? profile.httpBaseUrl : null;
 }
 
+export function isPeerLinkProxyUrl(httpBaseUrl: string): boolean {
+  try {
+    return new URL(httpBaseUrl).pathname.startsWith(PEER_LINK_PROXY_ROUTE_PREFIX);
+  } catch {
+    return false;
+  }
+}
+
+const isPeerLinkProxyRoute = (route: ConnectionRoute): boolean => {
+  const httpBaseUrl = routeHttpBaseUrl(route);
+  return httpBaseUrl !== null && isPeerLinkProxyUrl(httpBaseUrl);
+};
+
 function routeHostname(route: ConnectionRoute): string | null {
   const httpBaseUrl = routeHttpBaseUrl(route);
-  if (httpBaseUrl === null) return null;
+  if (httpBaseUrl === null || isPeerLinkProxyUrl(httpBaseUrl)) return null;
   try {
     return new URL(httpBaseUrl).hostname;
   } catch {
@@ -174,6 +187,7 @@ export function isDirectUploadConnection(
 ): boolean {
   const tag = connection?.target._tag;
   if (tag !== "PrimaryConnectionTarget" && tag !== "BearerConnectionTarget") return false;
+  if (isPeerLinkProxyUrl(connection!.httpBaseUrl)) return false;
   try {
     const kind = directAddressKind(new URL(connection!.httpBaseUrl).hostname, tailscalePeer);
     return kind === "loopback" || kind === "tailnet" || kind === "vpn";
@@ -184,6 +198,7 @@ export function isDirectUploadConnection(
 
 /** A loopback or LAN host answers within a few seconds or is not there. */
 export function isNearbyAddress(httpBaseUrl: string): boolean {
+  if (isPeerLinkProxyUrl(httpBaseUrl)) return false;
   try {
     const kind = directAddressKind(new URL(httpBaseUrl).hostname);
     return kind === "loopback" || kind === "lan";
@@ -201,17 +216,21 @@ const ROUTE_KIND_RANK: Record<ConnectionRouteKind, number> = {
   ssh: 4,
   relay: 5,
 };
+const PEER_LINK_PROXY_RANK = 4;
 
 export function insertRoute(
   routes: ReadonlyArray<ConnectionRoute>,
   route: ConnectionRoute,
   { aheadOfSameKind = false }: { readonly aheadOfSameKind?: boolean } = {},
 ): ReadonlyArray<ConnectionRoute> {
-  const kind = connectionRouteKind(route);
-  const rank = ROUTE_KIND_RANK[kind];
+  const routeRank = (candidate: ConnectionRoute) =>
+    isPeerLinkProxyRoute(candidate)
+      ? PEER_LINK_PROXY_RANK
+      : ROUTE_KIND_RANK[connectionRouteKind(candidate)];
+  const rank = routeRank(route);
   const index = routes.findIndex((existing) => {
-    const existingKind = connectionRouteKind(existing);
-    return ROUTE_KIND_RANK[existingKind] > rank || (aheadOfSameKind && existingKind === kind);
+    const existingRank = routeRank(existing);
+    return existingRank > rank || (aheadOfSameKind && routeRank(existing) === rank);
   });
   return index === -1
     ? [...routes, route]
@@ -254,6 +273,7 @@ const KCODE_CONNECT_NAME = "KCode Connect";
 
 /** @public */
 export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mSource): string {
+  if (isPeerLinkProxyRoute(route)) return resolve(msg("Remote link"));
   switch (connectionRouteKind(route)) {
     case "relay":
       return KCODE_CONNECT_NAME;
@@ -281,6 +301,7 @@ export function connectionRouteLabelText(route: ConnectionRoute, resolve: M = mS
 }
 
 export function connectionRouteAddress(route: ConnectionRoute): string | null {
+  if (isPeerLinkProxyRoute(route)) return null;
   if (route.target._tag === "SshConnectionTarget") {
     const profile = Option.getOrNull(route.profile);
     return profile?._tag === "SshConnectionProfile" ? profile.target.alias : null;

@@ -1,4 +1,4 @@
-import type { PreparedConnection } from "@kcode/client-runtime/connection";
+import { isPeerLinkProxyUrl, type PreparedConnection } from "@kcode/client-runtime/connection";
 import {
   PRIMARY_LOCAL_ENVIRONMENT_ID,
   type EnvironmentId,
@@ -55,6 +55,7 @@ function isSavedLoopbackConnection({
     return false;
   }
   try {
+    if (isPeerLinkProxyUrl(httpBaseUrl)) return false;
     return isLoopbackHostname(new URL(httpBaseUrl).hostname);
   } catch {
     return false;

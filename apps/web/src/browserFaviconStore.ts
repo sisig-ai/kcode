@@ -1,3 +1,4 @@
+import { isPeerLinkProxyUrl } from "@kcode/client-runtime/connection";
 import {
   parseScopedProjectKey,
   scopedProjectKey,
@@ -233,7 +234,10 @@ export function recordFaviconForThread(
     return false;
   const projectRef = readThreadProjectRef(threadRef);
   const connection = readPreparedConnection(threadRef.environmentId);
-  const environmentHostname = connection ? new URL(connection.httpBaseUrl).hostname : undefined;
+  const environmentHostname =
+    connection && !isPeerLinkProxyUrl(connection.httpBaseUrl)
+      ? new URL(connection.httpBaseUrl).hostname
+      : undefined;
   if (projectRef) flushPendingFaviconsForThread(threadRef, projectRef, environmentHostname);
   const hostname =
     environmentHostname !== undefined
@@ -288,9 +292,10 @@ function flushPendingFaviconsForThread(
 export function useFaviconForThreadUrl(threadRef: ScopedThreadRef, url: string): string | null {
   const projectRef = useFaviconProjectRefForThread(threadRef);
   const preparedConnection = usePreparedConnection(threadRef.environmentId);
-  const environmentHostname = Option.isSome(preparedConnection)
-    ? new URL(preparedConnection.value.httpBaseUrl).hostname
-    : null;
+  const environmentHostname =
+    Option.isSome(preparedConnection) && !isPeerLinkProxyUrl(preparedConnection.value.httpBaseUrl)
+      ? new URL(preparedConnection.value.httpBaseUrl).hostname
+      : null;
   const threadKey = scopedThreadKey(threadRef);
   return useBrowserFaviconStore((state) =>
     lookupFaviconForThread(state, threadKey, projectRef, url, environmentHostname),

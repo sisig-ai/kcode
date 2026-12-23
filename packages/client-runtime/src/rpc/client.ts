@@ -268,6 +268,18 @@ export const requestGuarded = Effect.fnUntraced(function* <TTag extends Environm
   return yield* requestInSession(yield* currentSession(), tag, input);
 });
 
+/**
+ * For a caller that already checked the scope against the environment's session itself, such as
+ * background adoption that reads the scope from `/api/auth/session` before pairing a client.
+ */
+export const requestAuthorizedElsewhere = Effect.fnUntraced(function* <
+  TTag extends EnvironmentUnaryRpcTag,
+>(tag: TTag, input: EnvironmentRpcInput<TTag>) {
+  return yield* requestInSession(yield* currentSession(), tag, input).pipe(
+    Effect.provideService(RpcPermissionGuard, { authorize: () => Effect.void }),
+  );
+});
+
 export function runStreamGuarded<TTag extends EnvironmentStreamCommandRpcTag>(
   tag: TTag,
   input: EnvironmentRpcInput<TTag>,

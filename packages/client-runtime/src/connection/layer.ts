@@ -1,23 +1,47 @@
+import * as KeyedLock from "@kcode/shared/KeyedLock";
+import {
+  AuthAccessWriteScope,
+  type EnvironmentId,
+  WS_METHODS,
+  peerLinkProxyPath,
+  sessionGrantsScope,
+} from "@kcode/contracts";
 import type { RelayEnvironmentStatusResponse } from "@kcode/contracts/relay";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Layer from "effect/Layer";
 import * as Stream from "effect/Stream";
 import * as Option from "effect/Option";
+import * as Ref from "effect/Ref";
+import * as Result from "effect/Result";
+import * as Semaphore from "effect/Semaphore";
 import * as SubscriptionRef from "effect/SubscriptionRef";
-import { RelayConnectionRegistration } from "./catalog.ts";
+import { type ConnectionCatalogEntry, RelayConnectionRegistration } from "./catalog.ts";
 import { orchestrationProtocolCompatibilityError } from "./compatibility.ts";
 import { RelayConnectionTarget } from "./model.ts";
 
+import { offersLinkedEnvironments } from "../linkRequest.ts";
+import * as Persistence from "../platform/persistence.ts";
 import * as ConnectionResolver from "./resolver.ts";
 import * as ConnectionDriver from "./driver.ts";
 import * as EnvironmentRegistry from "./registry.ts";
+import * as EnvironmentSupervisor from "./supervisor.ts";
 import * as ConnectionOnboarding from "./onboarding.ts";
-import { connectionRoutes, hasRelayRoute, isRelayLearnedRoute } from "./routes.ts";
+import {
+  connectionRoutes,
+  hasRelayRoute,
+  isLearned,
+  isPeerLinkProxyUrl,
+  isRelayLearnedRoute,
+  routeHttpBaseUrl,
+} from "./routes.ts";
+import * as ConnectionWakeups from "./wakeups.ts";
 import * as PlatformConnectionSource from "../platform/source.ts";
 import * as RelayEnvironmentDiscovery from "../relay/discovery.ts";
 import * as RemoteEnvironmentAuthorization from "../authorization/service.ts";
+import { request, requestAuthorizedElsewhere } from "../rpc/client.ts";
 import * as RpcSession from "../rpc/session.ts";
+import { executeConnectedEnvironmentHttpRequest } from "../state/environmentHttpAuth.ts";
 
 const watchDiscoveredCompatibility = Effect.fn("connection.watchDiscoveredCompatibility")(
   function* () {
@@ -189,9 +213,320 @@ const adoptDiscoveredEnvironments = Effect.fn("connection.adoptDiscoveredEnviron
   },
 );
 
+const LINKED_ADOPTION_CONCURRENCY = 4;
+const LINKED_SESSION_CHECK_TIMEOUT_MS = 6_000;
+
+const proxyUrlsFor = (origin: string, environmentId: EnvironmentId) => {
+  const path = peerLinkProxyPath(environmentId);
+  const http = new URL(`${path}/`, origin);
+  const ws = new URL(`${path}/ws`, origin);
+  ws.protocol = ws.protocol === "https:" ? "wss:" : "ws:";
+  return { proxyHttpBaseUrl: http.toString(), proxyWsUrl: ws.toString() };
+};
+
+const isLinkedProxyEntry = (entry: ConnectionCatalogEntry): boolean => {
+  const routes = connectionRoutes(entry).filter((route) => !isLearned(route));
+  return (
+    routes.length > 0 &&
+    routes.every((route) => {
+      const httpBaseUrl = routeHttpBaseUrl(route);
+      return httpBaseUrl !== null && isPeerLinkProxyUrl(httpBaseUrl);
+    })
+  );
+};
+
+const sameEnvironmentIds = (
+  left: ReadonlyArray<EnvironmentId>,
+  right: ReadonlyArray<EnvironmentId>,
+): boolean =>
+  left.length === right.length &&
+  left.every((environmentId, index) => right[index] === environmentId);
+
+/**
+ * Saves and connects every environment the primary environment links to, through the primary's
+ * proxy paths, so a browser reaches the same machines as a client with saved connections.
+ */
+export const adoptLinkedEnvironments = Effect.fn("connection.adoptLinkedEnvironments")(
+  function* (options: { readonly origin: string }) {
+    const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+    const onboarding = yield* ConnectionOnboarding.ConnectionOnboarding;
+    const wakeups = yield* ConnectionWakeups.ConnectionWakeups;
+    const storage = yield* Persistence.ConnectionTargetStore;
+    const environmentLocks = yield* KeyedLock.make<EnvironmentId>();
+    const concurrency = yield* Semaphore.make(LINKED_ADOPTION_CONCURRENCY);
+    const renewed = yield* Ref.make<ReadonlySet<EnvironmentId>>(new Set());
+
+    const findPrimaryId = Effect.fn("connection.adoptLinkedEnvironments.findPrimaryId")(
+      function* () {
+        const entries = yield* SubscriptionRef.get(registry.entries);
+        for (const entry of entries.values()) {
+          if (entry.target._tag === "PrimaryConnectionTarget") {
+            return entry.target.environmentId;
+          }
+        }
+        return undefined;
+      },
+    );
+
+    const connectedPrimary = Effect.gen(function* () {
+      const primaryId = yield* findPrimaryId();
+      if (primaryId === undefined) return undefined;
+      const state = yield* registry.state(primaryId).pipe(
+        Effect.catchTags({
+          EnvironmentNotRegisteredError: () => Effect.undefined,
+        }),
+      );
+      if (state?.phase !== "connected") return undefined;
+      const config = yield* registry
+        .run(
+          primaryId,
+          Effect.gen(function* () {
+            const supervisor = yield* EnvironmentSupervisor.EnvironmentSupervisor;
+            const session = yield* SubscriptionRef.get(supervisor.session);
+            if (Option.isNone(session)) return null;
+            return yield* session.value.initialConfig.pipe(Effect.orElseSucceed(() => null));
+          }),
+        )
+        .pipe(Effect.orElseSucceed(() => null));
+      return offersLinkedEnvironments(config) ? primaryId : undefined;
+    });
+
+    const hasPairScope = (primaryId: EnvironmentId) =>
+      registry
+        .run(
+          primaryId,
+          executeConnectedEnvironmentHttpRequest({
+            group: "auth",
+            method: "GET",
+            url: (urls) => urls.session(),
+            timeoutMs: LINKED_SESSION_CHECK_TIMEOUT_MS,
+            request: ({ client, headers }) => client.session({ headers }),
+          }),
+        )
+        .pipe(
+          Effect.map((state) => sessionGrantsScope(state, AuthAccessWriteScope)),
+          Effect.orElseSucceed(() => false),
+        );
+
+    const pairClient = (primaryId: EnvironmentId, environmentId: EnvironmentId) =>
+      registry.run(
+        primaryId,
+        requestAuthorizedElsewhere(WS_METHODS.peerLinksPairClient, { environmentId }),
+      );
+
+    const pairAndRegister = (
+      primaryId: EnvironmentId,
+      environmentId: EnvironmentId,
+      replace: boolean,
+    ) =>
+      pairClient(primaryId, environmentId).pipe(
+        Effect.flatMap((result) => {
+          if (result.type === "unsupported") {
+            return Effect.logDebug("A linked environment does not pair clients.", {
+              environmentId,
+              reason: result.reason,
+            });
+          }
+          if (result.environmentId !== environmentId) return Effect.void;
+          return onboarding.registerLinked({
+            environmentId,
+            ...proxyUrlsFor(options.origin, environmentId),
+            credential: result.credential,
+            ...(replace ? { replace: true } : {}),
+          });
+        }),
+        Effect.asVoid,
+        Effect.catch((error) =>
+          Effect.logDebug("Could not connect to a linked environment.", { environmentId, error }),
+        ),
+      );
+
+    const adoptOne = (primaryId: EnvironmentId, environmentId: EnvironmentId) =>
+      environmentLocks.withLock(
+        environmentId,
+        concurrency.withPermits(1)(
+          Effect.gen(function* () {
+            if ((yield* findPrimaryId()) === environmentId) return;
+            if ((yield* SubscriptionRef.get(registry.entries)).has(environmentId)) return;
+            const removed = yield* storage.listRemoved.pipe(
+              Effect.orElseSucceed(() => [] as ReadonlyArray<EnvironmentId>),
+            );
+            if (removed.includes(environmentId)) return;
+            yield* pairAndRegister(primaryId, environmentId, false);
+          }),
+        ),
+      );
+
+    const removeMissingLinks = Effect.fn("connection.adoptLinkedEnvironments.removeMissingLinks")(
+      function* (primaryId: EnvironmentId, linkedIds: ReadonlySet<EnvironmentId>) {
+        const entries = [...(yield* SubscriptionRef.get(registry.entries)).values()];
+        for (const entry of entries) {
+          const environmentId = entry.target.environmentId;
+          if (
+            environmentId === primaryId ||
+            linkedIds.has(environmentId) ||
+            !isLinkedProxyEntry(entry)
+          ) {
+            continue;
+          }
+          yield* registry.remove(environmentId, { recordRemoval: false }).pipe(
+            Effect.catch((error) =>
+              Effect.logDebug("Could not remove a stale linked environment.", {
+                environmentId,
+                error,
+              }),
+            ),
+          );
+        }
+      },
+    );
+
+    const renewEnvironment = (environmentId: EnvironmentId) =>
+      environmentLocks.withLock(
+        environmentId,
+        Effect.gen(function* () {
+          const entry = (yield* SubscriptionRef.get(registry.entries)).get(environmentId);
+          if (entry === undefined || !isLinkedProxyEntry(entry)) return;
+          const state = yield* registry.state(environmentId).pipe(
+            Effect.catchTags({
+              EnvironmentNotRegisteredError: () => Effect.undefined,
+            }),
+          );
+          if (
+            state?.phase !== "blocked" ||
+            state.lastFailure?._tag !== "ConnectionBlockedError" ||
+            state.lastFailure.reason !== "authentication"
+          ) {
+            return;
+          }
+          if ((yield* Ref.get(renewed)).has(environmentId)) return;
+          const primaryId = yield* connectedPrimary;
+          if (primaryId === undefined || primaryId === environmentId) return;
+          if (!(yield* hasPairScope(primaryId))) return;
+          if (
+            yield* Ref.modify(renewed, (current) => {
+              if (current.has(environmentId)) return [true, current] as const;
+              const next = new Set(current);
+              next.add(environmentId);
+              return [false, next] as const;
+            })
+          ) {
+            return;
+          }
+          yield* pairAndRegister(primaryId, environmentId, true);
+        }),
+      );
+
+    const refresh = Effect.gen(function* () {
+      const primaryId = yield* connectedPrimary;
+      if (primaryId === undefined) return;
+      const namesResult = yield* registry
+        .run(primaryId, request(WS_METHODS.peerLinksNames, {}))
+        .pipe(Effect.result);
+      if (Result.isFailure(namesResult)) {
+        yield* Effect.logDebug("Could not read linked environments.", {
+          cause: namesResult.failure,
+        });
+        return;
+      }
+      const names = namesResult.success.links;
+      const linkedIds = new Set(names.map((link) => link.environmentId));
+      yield* removeMissingLinks(primaryId, linkedIds);
+      const entries = yield* SubscriptionRef.get(registry.entries);
+      for (const entry of entries.values()) {
+        if (isLinkedProxyEntry(entry)) {
+          yield* renewEnvironment(entry.target.environmentId);
+        }
+      }
+      const removed = new Set(
+        yield* storage.listRemoved.pipe(
+          Effect.orElseSucceed(() => [] as ReadonlyArray<EnvironmentId>),
+        ),
+      );
+      const candidates = [...linkedIds].filter(
+        (environmentId) =>
+          environmentId !== primaryId && !entries.has(environmentId) && !removed.has(environmentId),
+      );
+      if (candidates.length === 0) return;
+      if (!(yield* hasPairScope(primaryId))) return;
+      yield* Effect.forEach(candidates, (environmentId) => adoptOne(primaryId, environmentId), {
+        concurrency: "unbounded",
+        discard: true,
+      });
+    });
+
+    const connectedTriggers = Stream.fromEffect(SubscriptionRef.get(registry.entries)).pipe(
+      Stream.concat(SubscriptionRef.changes(registry.entries)),
+      Stream.map((entries) => {
+        for (const entry of entries.values()) {
+          if (entry.target._tag === "PrimaryConnectionTarget") return entry.target.environmentId;
+        }
+        return undefined;
+      }),
+      Stream.changesWith((left, right) => left === right),
+      Stream.switchMap((primaryId) =>
+        primaryId === undefined
+          ? Stream.empty
+          : registry.stateChanges(primaryId).pipe(
+              Stream.filter((state) => state.phase === "connected"),
+              Stream.map((state) => state.generation),
+              Stream.changesWith((left, right) => left === right),
+              Stream.map(() => "connected" as const),
+            ),
+      ),
+    );
+
+    const triggerStream = Stream.merge(
+      connectedTriggers,
+      wakeups.changes.pipe(
+        Stream.filter(ConnectionWakeups.shouldRelistAccountAfterWakeup),
+        Stream.map(() => "wakeup" as const),
+      ),
+    );
+
+    const proxyEntryIds = Stream.fromEffect(SubscriptionRef.get(registry.entries)).pipe(
+      Stream.concat(SubscriptionRef.changes(registry.entries)),
+      Stream.map((entries) =>
+        [...entries.values()].filter(isLinkedProxyEntry).map((entry) => entry.target.environmentId),
+      ),
+      Stream.changesWith(sameEnvironmentIds),
+    );
+
+    const authBlocked = proxyEntryIds.pipe(
+      Stream.switchMap((environmentIds) =>
+        environmentIds.length === 0
+          ? Stream.empty
+          : Stream.mergeAll(
+              environmentIds.map((environmentId) =>
+                registry.stateChanges(environmentId).pipe(
+                  Stream.filter(
+                    (state) =>
+                      state.phase === "blocked" &&
+                      state.lastFailure?._tag === "ConnectionBlockedError" &&
+                      state.lastFailure.reason === "authentication",
+                  ),
+                  Stream.map(() => environmentId),
+                ),
+              ),
+              { concurrency: environmentIds.length },
+            ),
+      ),
+    );
+
+    yield* Effect.all(
+      [
+        triggerStream.pipe(Stream.runForEach(() => refresh)),
+        authBlocked.pipe(Stream.runForEach((environmentId) => renewEnvironment(environmentId))),
+      ],
+      { concurrency: "unbounded", discard: true },
+    );
+  },
+);
+
 export type ConnectionLayerOptions = RpcSession.RpcSessionOptions &
   RemoteEnvironmentAuthorization.RemoteEnvironmentAuthorizationOptions & {
     readonly routeOrder?: ConnectionDriver.RouteOrder;
+    readonly adoptLinkedEnvironments?: { readonly origin: string };
   };
 
 export function layerWithOptions(options: ConnectionLayerOptions) {
@@ -238,6 +573,14 @@ export function layerWithOptions(options: ConnectionLayerOptions) {
         Effect.andThen(adoptDiscoveredEnvironments()),
         Effect.forkScoped,
       );
+      if (options.adoptLinkedEnvironments !== undefined) {
+        const linkedOptions = options.adoptLinkedEnvironments;
+        yield* Deferred.await(platformApplied).pipe(
+          Effect.timeoutOption("10 seconds"),
+          Effect.andThen(adoptLinkedEnvironments(linkedOptions)),
+          Effect.forkScoped,
+        );
+      }
     }).pipe(Effect.withSpan("clientRuntime.connection.application.start")),
   );
   const layerServerConfigSubscription = Layer.succeed(RpcSession.ServerConfigSubscription, options);

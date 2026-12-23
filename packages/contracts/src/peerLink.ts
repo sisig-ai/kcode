@@ -115,6 +115,11 @@ export const PEER_LINK_THREAD_STREAM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/s
 export const PEER_LINK_THREAD_HISTORY_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/history`;
 export const PEER_LINK_THREAD_ITEM_ROUTE = `${PEER_LINK_THREAD_ROUTE_PREFIX}/item`;
 
+/** Where an environment forwards its own browser clients' requests to an environment it links to. */
+export const PEER_LINK_PROXY_ROUTE_PREFIX = "/api/links/proxy";
+export const peerLinkProxyPath = (environmentId: EnvironmentId): string =>
+  `${PEER_LINK_PROXY_ROUTE_PREFIX}/${encodeURIComponent(environmentId)}`;
+
 /** A thread on a linked environment, as a client of this environment names it. */
 export const PeerLinkThreadInput = Schema.Struct({
   /** The linked environment the thread lives in. */

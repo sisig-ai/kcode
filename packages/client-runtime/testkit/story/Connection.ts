@@ -546,6 +546,21 @@ export const Connection = {
     );
   },
 
+  awaitAbsent(box: HostRef): StoryStep {
+    return doStep(`await ${box.environmentId} removed`, (state) =>
+      Effect.gen(function* () {
+        const registry = state.registry();
+        const current = yield* SubscriptionRef.get(registry.entries);
+        if (!current.has(box.environmentId)) return;
+        yield* SubscriptionRef.changes(registry.entries).pipe(
+          Stream.filter((entries) => !entries.has(box.environmentId)),
+          Stream.runHead,
+          Effect.asVoid,
+        );
+      }),
+    );
+  },
+
   expectEntry(
     box: HostRef,
     expected: {

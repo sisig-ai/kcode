@@ -5,9 +5,15 @@ import { mSource, msg } from "gt-i18n";
 import type { M } from "gt-i18n";
 
 import { type MarkedText, resolveMarkedText } from "../errors/translatable.ts";
+import { environmentEndpointUrl } from "../environment/endpoint.ts";
 import type { ConnectionCatalogEntry } from "./catalog.ts";
 import type { ConnectionTarget, SupervisorConnectionState } from "./model.ts";
-import { connectionRouteId, connectionRoutes, routeHttpBaseUrl } from "./routes.ts";
+import {
+  connectionRouteId,
+  connectionRoutes,
+  isPeerLinkProxyUrl,
+  routeHttpBaseUrl,
+} from "./routes.ts";
 
 export type EnvironmentConnectionPhase =
   | "available"
@@ -190,26 +196,24 @@ function isAgentSignInMcpUrl(mcpUrl: string): boolean {
 }
 
 function mcpUrlFromBase(httpBaseUrl: string): string | null {
-  let url: URL;
+  if (isPeerLinkProxyUrl(httpBaseUrl)) return null;
   try {
-    url = new URL(httpBaseUrl);
+    return environmentEndpointUrl(httpBaseUrl, "/mcp");
   } catch {
     return null;
   }
-  url.pathname = "/mcp";
-  url.search = "";
-  url.hash = "";
-  return url.toString();
 }
 
 export function connectionCatalogDisplayUrl(entry: ConnectionCatalogEntry): string | null {
   switch (entry.target._tag) {
     case "PrimaryConnectionTarget":
-      return entry.target.httpBaseUrl;
+      return isPeerLinkProxyUrl(entry.target.httpBaseUrl) ? null : entry.target.httpBaseUrl;
     case "RelayConnectionTarget":
       return null;
     case "BearerConnectionTarget":
-      return Option.isSome(entry.profile) && entry.profile.value._tag === "BearerConnectionProfile"
+      return Option.isSome(entry.profile) &&
+        entry.profile.value._tag === "BearerConnectionProfile" &&
+        !isPeerLinkProxyUrl(entry.profile.value.httpBaseUrl)
         ? entry.profile.value.httpBaseUrl
         : null;
     case "SshConnectionTarget":

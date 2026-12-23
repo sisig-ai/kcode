@@ -80,6 +80,14 @@ export interface DirectPairingInput {
   readonly routeId: string;
 }
 
+export interface LinkedConnectionInput {
+  readonly environmentId: EnvironmentId;
+  readonly proxyHttpBaseUrl: string;
+  readonly proxyWsUrl: string;
+  readonly credential: string;
+  readonly replace?: boolean;
+}
+
 export interface BearerConnectionUpdateInput {
   readonly environmentId: EnvironmentId;
   readonly httpBaseUrl: string;
@@ -90,6 +98,12 @@ export class ConnectionOnboarding extends Context.Service<
   {
     readonly registerPairing: (
       input: PairingConnectionInput,
+    ) => Effect.Effect<
+      EnvironmentId,
+      ConnectionAttemptError | Persistence.ConnectionPersistenceError
+    >;
+    readonly registerLinked: (
+      input: LinkedConnectionInput,
     ) => Effect.Effect<
       EnvironmentId,
       ConnectionAttemptError | Persistence.ConnectionPersistenceError
@@ -147,10 +161,18 @@ function differentMachineError(label: string) {
   });
 }
 
-const preparePairingRegistration = Effect.fn(
+const preparePairingRegistrationForTarget = Effect.fn(
   "clientRuntime.connection.onboarding.preparePairingRegistration",
-)(function* (input: PairingConnectionInput) {
-  const target = yield* resolvePairingTarget(input);
+)(function* (input: {
+  readonly target: {
+    readonly credential: string;
+    readonly httpBaseUrl: string;
+    readonly wsBaseUrl: string;
+  };
+  readonly expectedEnvironmentId?: EnvironmentId;
+  readonly allowDpop: boolean;
+}) {
+  const { target } = input;
   const presentation = yield* ClientCapabilities.ClientPresentation;
   const descriptor = yield* fetchRemoteEnvironmentDescriptor({
     httpBaseUrl: target.httpBaseUrl,
@@ -189,9 +211,11 @@ const preparePairingRegistration = Effect.fn(
   }
   // A key-bound session renews itself, but only on a host that can renew it. The proof is made
   // before the one-time code is sent, so a device that cannot sign keeps the code for bearer.
-  const signer = yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner);
+  const signer = input.allowDpop
+    ? yield* Effect.serviceOption(ManagedRelay.ManagedRelayDpopSigner)
+    : Option.none();
   const dpopProof =
-    descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
+    input.allowDpop && descriptor.capabilities.accessTokenRenewal === true && Option.isSome(signer)
       ? yield* signer.value
           .createProof({
             method: "POST",
@@ -235,6 +259,19 @@ const preparePairingRegistration = Effect.fn(
   });
 });
 
+const preparePairingRegistration = Effect.fn(
+  "clientRuntime.connection.onboarding.preparePairingRegistration",
+)(function* (input: PairingConnectionInput) {
+  const target = yield* resolvePairingTarget(input);
+  return yield* preparePairingRegistrationForTarget({
+    target,
+    ...(input.expectedEnvironmentId === undefined
+      ? {}
+      : { expectedEnvironmentId: input.expectedEnvironmentId }),
+    allowDpop: true,
+  });
+});
+
 const registerPairingConnection = Effect.fn(
   "clientRuntime.connection.onboarding.registerPairingConnection",
 )(function* (input: PairingConnectionInput) {
@@ -242,6 +279,33 @@ const registerPairingConnection = Effect.fn(
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
   const knownAddressOnly = input.expectedEnvironmentId === undefined;
   if (!(yield* registry.register(registration, { knownAddressOnly }))) {
+    return registration.target.environmentId;
+  }
+  yield* registry.setCompatibility(registration.target.environmentId, null);
+  yield* registry
+    .setEnabled(registration.target.environmentId, true)
+    .pipe(Effect.catchTags({ EnvironmentNotRegisteredError: () => Effect.void }));
+  return registration.target.environmentId;
+});
+
+const registerLinkedConnection = Effect.fn(
+  "clientRuntime.connection.onboarding.registerLinkedConnection",
+)(function* (input: LinkedConnectionInput) {
+  const registration = yield* preparePairingRegistrationForTarget({
+    target: {
+      credential: input.credential,
+      httpBaseUrl: input.proxyHttpBaseUrl,
+      wsBaseUrl: input.proxyWsUrl,
+    },
+    expectedEnvironmentId: input.environmentId,
+    allowDpop: false,
+  });
+  const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
+  const registered = yield* registry.register(
+    registration,
+    input.replace === true ? undefined : { adoptLinked: true },
+  );
+  if (!registered) {
     return registration.target.environmentId;
   }
   yield* registry.setCompatibility(registration.target.environmentId, null);
@@ -558,6 +622,14 @@ export const make = Effect.gen(function* () {
     registerPairing: Effect.fnUntraced(
       function* (input) {
         return yield* registerPairingConnection(input);
+      },
+      Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
+      Effect.provideService(ClientCapabilities.ClientPresentation, presentation),
+      Effect.provideService(HttpClient.HttpClient, httpClient),
+    ),
+    registerLinked: Effect.fnUntraced(
+      function* (input) {
+        return yield* registerLinkedConnection(input);
       },
       Effect.provideService(EnvironmentRegistry.EnvironmentRegistry, registry),
       Effect.provideService(ClientCapabilities.ClientPresentation, presentation),

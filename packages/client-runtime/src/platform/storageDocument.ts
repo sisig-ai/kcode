@@ -185,15 +185,17 @@ export function registerConnectionInCatalog(
 export function removeConnectionFromCatalog(
   document: ConnectionCatalogDocument,
   environmentId: EnvironmentId,
-  options?: { readonly preservePin?: boolean },
+  options?: { readonly preservePin?: boolean; readonly recordRemoval?: boolean },
 ): ConnectionCatalogDocument {
   const next = setRoutesInCatalog(document, environmentId, []);
+  const remainingRemoved = (next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId);
+  const removedEnvironmentIds =
+    options?.recordRemoval === false ? remainingRemoved : [...remainingRemoved, environmentId];
   return {
     ...next,
-    removedEnvironmentIds: [
-      ...(next.removedEnvironmentIds ?? []).filter((id) => id !== environmentId),
-      environmentId,
-    ],
+    ...(removedEnvironmentIds.length === 0 && next.removedEnvironmentIds === undefined
+      ? {}
+      : { removedEnvironmentIds }),
     remoteDpopTokens: removeCatalogValue(
       next.remoteDpopTokens,
       (value) => value.environmentId,

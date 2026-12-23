@@ -18,8 +18,10 @@ import {
   credentialConnectionId,
   insertRoute,
   entryWithRoutes,
-  mergeLearnedRoutes,
   isDirectUploadConnection,
+  isNearbyAddress,
+  isPeerLinkProxyUrl,
+  mergeLearnedRoutes,
   routeKeepsItsHost,
   routesAfterRemoving,
   sendsTokenInClear,
@@ -128,6 +130,28 @@ describe("connection routes", () => {
   it("puts a newly paired route ahead of saved routes of the same kind", () => {
     const pasted = direct("lan-2", "http://192.168.1.11:3773/");
     expect(upsertRoute([LAN, TAILNET], pasted)).toEqual([pasted, LAN, TAILNET]);
+  });
+
+  it("does not treat a peer link proxy address as a local address", () => {
+    expect(isPeerLinkProxyUrl("http://localhost:3773/api/links/proxy/b/")).toBe(true);
+    expect(isPeerLinkProxyUrl("http://localhost:3773/api/links/other/b/")).toBe(false);
+    expect(isPeerLinkProxyUrl("not a url")).toBe(false);
+    const proxy = direct("proxy", "http://localhost:3773/api/links/proxy/b/");
+    expect(routeKeepsItsHost(proxy)).toBe(false);
+    expect(connectionRouteKind(proxy)).toBe("public");
+    expect(connectionRouteLabelText(proxy, mSource)).toBe("Remote link");
+    expect(
+      isDirectUploadConnection({
+        target: proxy.target,
+        httpBaseUrl: "http://localhost:3773/api/links/proxy/b/",
+      }),
+    ).toBe(false);
+    expect(isNearbyAddress("http://localhost:3773/api/links/proxy/b/")).toBe(false);
+    expect(insertRoute([RELAY], proxy)).toEqual([proxy, RELAY]);
+    const directLan = direct("lan", "http://192.168.1.10:3773/");
+    expect(insertRoute([proxy], directLan)).toEqual([directLan, proxy]);
+    const publicDirect = direct("public-direct", "https://desk.example.com/");
+    expect(insertRoute([proxy], publicDirect)).toEqual([publicDirect, proxy]);
   });
 });
 
@@ -322,6 +346,34 @@ describe("learned routes", () => {
     expect(pullRequestRoutingConnectionKey(withLearned)).toBe(
       pullRequestRoutingConnectionKey(relayOnly),
     );
+  });
+
+  it("learns direct routes over a proxy route and keeps the proxy as fallback", () => {
+    const proxy = direct(
+      "bearer:environment-1:http://localhost:3773",
+      "http://localhost:3773/api/links/proxy/environment-1/",
+    );
+    const entry: ConnectionCatalogEntry = {
+      target: proxy.target,
+      profile: proxy.profile,
+      enabled: true,
+    };
+    const routes = mergeLearnedRoutes({
+      entry,
+      activeRoute: proxy,
+      reported: [
+        { kind: "lan", httpBaseUrl: "http://192.168.1.10:3773/" },
+        { kind: "public", httpBaseUrl: "https://desk.example.com/" },
+      ],
+      allowInsecure: true,
+    })!;
+    expect(ids(routes)).toEqual([
+      `learned:${ENVIRONMENT_ID}:http://192.168.1.10:3773@bearer:environment-1:http://localhost:3773`,
+      `learned:${ENVIRONMENT_ID}:https://desk.example.com@bearer:environment-1:http://localhost:3773`,
+      "bearer:environment-1:http://localhost:3773",
+    ]);
+    expect(routes.at(-1)).toEqual(proxy);
+    expect(sendsTokenInClear(routes, routes[0]!)).toBe(false);
   });
 
   it("keeps the KCode Connect credential when learning over a learned KCode Connect route", () => {

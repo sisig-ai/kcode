@@ -40,6 +40,26 @@ describe("previewPdfAssetUrl", () => {
     const source = "https://environment.test/api/assets/token/guide.pdf#page=2";
     expect(previewPdfAssetUrl(source, "https://environment.test")).toBe(source);
   });
+
+  it.each([
+    [
+      "http://127.0.0.1:14537/api/assets/signed-token/Study%20guide.PDF?revision=2#page=8",
+      "http://a.test:3773",
+      "http://a.test:3773/api/assets/signed-token/Study%20guide.PDF?revision=2#page=8",
+    ],
+    [
+      "http://127.0.0.1:14537/api/assets/signed-token/Study%20guide.PDF?revision=2#page=8",
+      "http://a.test:3773/api/links/proxy/b/",
+      "http://a.test:3773/api/links/proxy/b/api/assets/signed-token/Study%20guide.PDF?revision=2#page=8",
+    ],
+    [
+      "http://a.test:3773/api/links/proxy/b/api/assets/token/guide.pdf#page=2",
+      "http://a.test:3773/api/links/proxy/b/",
+      "http://a.test:3773/api/links/proxy/b/api/assets/token/guide.pdf#page=2",
+    ],
+  ])("loads %s through base %s under its path prefix", (source, base, expected) => {
+    expect(previewPdfAssetUrl(source, base)).toBe(expected);
+  });
 });
 
 describe("resolveAddressBarInput", () => {

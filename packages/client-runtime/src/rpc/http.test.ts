@@ -23,20 +23,30 @@ describe("environment HTTP API clients", () => {
       const first = recordingClient(toFirst);
       const second = recordingClient(toSecond);
 
-      const client = yield* metadataClient(first, "https://a.test/some/path");
+      const client = yield* metadataClient(first, "https://a.test/");
       expect(yield* metadataClient(first, "https://a.test/")).toBe(client);
+      expect(yield* metadataClient(first, "https://a.test/base/")).not.toBe(client);
 
       yield* Effect.ignore((yield* metadataClient(first, "https://b.test/")).descriptor());
       yield* Effect.ignore((yield* metadataClient(second, "https://a.test/")).descriptor());
-      expect(toFirst).toEqual(["https://b.test/.well-known/kcode/environment"]);
+      yield* Effect.ignore(
+        (yield* metadataClient(first, "https://a.test/api/links/proxy/b")).descriptor(),
+      );
+      expect(toFirst).toEqual([
+        "https://b.test/.well-known/kcode/environment",
+        "https://a.test/api/links/proxy/b/.well-known/kcode/environment",
+      ]);
       expect(toSecond).toEqual(["https://a.test/.well-known/kcode/environment"]);
 
-      expect(makeEnvironmentHttpApiUrlBuilder("https://a.test/x")).toBe(
+      expect(makeEnvironmentHttpApiUrlBuilder("https://a.test/x")).not.toBe(
         makeEnvironmentHttpApiUrlBuilder("https://a.test/"),
       );
       expect(makeEnvironmentHttpApiUrlBuilder("https://b.test/").metadata.descriptor()).toBe(
         "https://b.test/.well-known/kcode/environment",
       );
+      expect(
+        makeEnvironmentHttpApiUrlBuilder("https://b.test/api/links/proxy/b").metadata.descriptor(),
+      ).toBe("https://b.test/api/links/proxy/b/.well-known/kcode/environment");
     }),
   );
 });
