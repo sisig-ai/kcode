@@ -177,6 +177,20 @@ describe("searchSettings", () => {
     );
   });
 
+  it("finds KCode Connect in a browser", () => {
+    const items = filterAvailableSettingsSearchItems({
+      hasCloudPublicConfig: true,
+      hasEnvironment: true,
+      hasProviderSettingsEnvironment: true,
+      canManageLocalBackend: false,
+      isWslSettingsRowVisible: false,
+      hasThreadAutoSettlement: false,
+    });
+    expect(searchSettings("KCode Connect", items).map((item) => item.id)).toContain(
+      "kcode-connect",
+    );
+  });
+
   it("lists the wiki page after Suites in nav and in search", () => {
     const groups = settingsNavGroups(false, false);
     const agents = groups.find((group) => group.heading === "Agents");

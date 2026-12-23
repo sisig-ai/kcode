@@ -1830,7 +1830,6 @@ const SETTINGS_SEARCH_ITEMS = [
     to: "/settings/access",
     targetId: "connections-environment",
     searchTerms: [msg("managed tunnel cloud other devices remote tunnels limit kcode chat")],
-    desktopOnly: true,
     cloudOnly: true,
   },
   {
