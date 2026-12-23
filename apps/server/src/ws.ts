@@ -158,6 +158,7 @@ import {
   desktopViewSettingsFromClientSettings,
   readDesktopClientSettings,
 } from "./desktopClientSettings.ts";
+import * as DesktopClientSettings from "./desktopClientSettings.ts";
 import * as EnvironmentTheme from "./environmentTheme.ts";
 import * as HomeWidgets from "./homeWidgets.ts";
 import * as ClientViewState from "./clientViewState.ts";
@@ -552,6 +553,11 @@ const withLateConfigDiscovery = <E, R>(
             return [{ ...current, ...event.payload }, [event]];
           case "providerStatuses":
             return [{ ...current, providers: event.payload.providers }, [event]];
+          case "desktopViewSettingsUpdated":
+            return [
+              { ...current, desktopViewSettings: event.payload.desktopViewSettings },
+              [event],
+            ];
           case "settingsUpdatedWithLabel": {
             const updated = { ...current, settings: event.event.payload.settings };
             if (event.label === current.environment.label) return [updated, [event.event]];
@@ -2660,6 +2666,8 @@ export const layerServerConfigWsRpc = (options: {
                 ? Stream.empty
                 : yield* keybindings.subscribeChanges;
               const settingsChanges = yield* serverSettings.subscribeChanges;
+              const desktopViewSettingsChanges =
+                yield* DesktopClientSettings.watchDesktopViewSettings(config);
               const remoteTargets = yield* Effect.forkScoped(remoteOpenTargets.resolveTargets(), {
                 startImmediately: true,
               });
@@ -2777,6 +2785,26 @@ export const layerServerConfigWsRpc = (options: {
                   payload: { settings },
                 })),
               );
+              const desktopViewSettingsUpdates = desktopViewSettingsChanges.pipe(
+                Stream.mapAccum(
+                  () => JSON.stringify(serverConfig.desktopViewSettings ?? {}),
+                  (previous, desktopViewSettings) => {
+                    const key = JSON.stringify(desktopViewSettings);
+                    return key === previous
+                      ? ([previous, []] as const)
+                      : ([
+                          key,
+                          [
+                            {
+                              version: 1 as const,
+                              type: "desktopViewSettingsUpdated" as const,
+                              payload: { desktopViewSettings },
+                            },
+                          ],
+                        ] as const);
+                  },
+                ),
+              );
 
               const liveUpdates = Stream.merge(
                 keybindingsUpdates,
@@ -2786,7 +2814,10 @@ export const layerServerConfigWsRpc = (options: {
                     settingsUpdates,
                     Stream.merge(
                       environmentThemeUpdates,
-                      Stream.merge(usageLimitSourceUpdates, hostPressureUpdates),
+                      Stream.merge(
+                        usageLimitSourceUpdates,
+                        Stream.merge(hostPressureUpdates, desktopViewSettingsUpdates),
+                      ),
                     ),
                   ),
                 ),

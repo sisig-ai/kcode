@@ -2313,6 +2313,58 @@ it.effect.each([
   }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
 );
 
+it.live("pushes desktop view settings changes to config subscribers", () =>
+  Effect.gen(function* () {
+    const config = yield* ServerConfigModule.ServerConfig;
+    const fs = yield* FileSystem.FileSystem;
+    const settingsPath = `${config.stateDir}/${CLIENT_SETTINGS_FILE_NAME}`;
+    yield* fs.writeFileString(settingsPath, JSON.stringify({ settings: { chatWidth: "wide" } }));
+    const responses = yield* Queue.unbounded<ServerConfigStreamEvent>();
+    const configRpcServices = Layer.mergeAll(
+      layerServerConfigRpcServices("desktop-view-update-test"),
+      overrideService(ServerConfigModule.ServerConfig, { mode: "desktop" }),
+    );
+    const server = yield* RpcServer.makeNoSerialization(RpcGroup.make(WsSubscribeServerConfigRpc), {
+      ...WS_RPC_SERVER_OPTIONS,
+      onFromServer: (response) =>
+        response._tag === "Chunk"
+          ? Effect.forEach(
+              response.values,
+              (event) => Queue.offer(responses, event as ServerConfigStreamEvent),
+              { discard: true },
+            )
+          : Effect.void,
+    }).pipe(
+      Effect.provide(
+        makeServerConfigRpcLayer("desktop-view-update-test").pipe(Layer.provide(configRpcServices)),
+      ),
+    );
+    const requestId = RpcMessage.RequestId("config");
+    yield* server.write(0, {
+      _tag: "Request",
+      id: requestId,
+      tag: WS_METHODS.subscribeServerConfig,
+      payload: {},
+      headers: Headers.empty,
+    });
+    const snapshot = yield* Queue.take(responses);
+    assert.equal(snapshot.type, "snapshot");
+    yield* server.write(0, { _tag: "Ack", requestId });
+    yield* fs.writeFileString(
+      settingsPath,
+      JSON.stringify({ settings: { chatWidth: "full", fontSizeInterface: 15 } }),
+    );
+    const update = yield* Queue.take(responses);
+    assert.equal(update.type, "desktopViewSettingsUpdated");
+    if (update.type !== "desktopViewSettingsUpdated") return;
+    assert.deepEqual(update.payload.desktopViewSettings, {
+      chatWidth: "full",
+      fontSizeInterface: 15,
+    });
+    yield* server.write(0, { _tag: "Interrupt", requestId, interruptors: [] });
+  }).pipe(Effect.provide(Layer.fresh(layerConfigSources))),
+);
+
 it.effect("access changes made while the snapshot loads reach the client after it", () =>
   Effect.gen(function* () {
     const pairingChanges = yield* PubSub.unbounded<PairingGrantStore.BootstrapCredentialChange>();

@@ -282,6 +282,18 @@ export function applyServerConfigProjection(
           source: "live",
         };
       });
+    case "desktopViewSettingsUpdated":
+      return Option.map(current, (projection) => ({
+        config: {
+          ...projection.config,
+          desktopViewSettings: reuseUnchanged(
+            projection.config.desktopViewSettings,
+            event.payload.desktopViewSettings,
+          ),
+        },
+        latestEvent: event,
+        source: "live",
+      }));
     case "environmentThemesUpdated":
       return Option.map(current, (projection) => ({
         config: {

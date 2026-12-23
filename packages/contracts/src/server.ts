@@ -1310,6 +1310,20 @@ export const ServerConfigStreamSettingsUpdatedEvent = Schema.Struct({
 export type ServerConfigStreamSettingsUpdatedEvent =
   typeof ServerConfigStreamSettingsUpdatedEvent.Type;
 
+export const ServerConfigDesktopViewSettingsUpdatedPayload = Schema.Struct({
+  desktopViewSettings: Schema.Record(Schema.String, Schema.Unknown),
+});
+export type ServerConfigDesktopViewSettingsUpdatedPayload =
+  typeof ServerConfigDesktopViewSettingsUpdatedPayload.Type;
+
+export const ServerConfigStreamDesktopViewSettingsUpdatedEvent = Schema.Struct({
+  version: Schema.Literal(1),
+  type: Schema.Literal("desktopViewSettingsUpdated"),
+  payload: ServerConfigDesktopViewSettingsUpdatedPayload,
+});
+export type ServerConfigStreamDesktopViewSettingsUpdatedEvent =
+  typeof ServerConfigStreamDesktopViewSettingsUpdatedEvent.Type;
+
 export const ServerConfigStreamSettingsPatchedEvent = Schema.Struct({
   version: Schema.Literal(1),
   type: Schema.Literal("settingsPatched"),
@@ -1394,6 +1408,7 @@ export const ServerConfigStreamEvent = Schema.Union([
   ServerConfigStreamProviderStatusDeltasEvent,
   ServerConfigStreamSettingsUpdatedEvent,
   ServerConfigStreamSettingsPatchedEvent,
+  ServerConfigStreamDesktopViewSettingsUpdatedEvent,
   ServerConfigStreamEnvironmentThemesUpdatedEvent,
   ServerConfigStreamUsageLimitSourcesUpdatedEvent,
   ServerConfigStreamHostPressureUpdatedEvent,
