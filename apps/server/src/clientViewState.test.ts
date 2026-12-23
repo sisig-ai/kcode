@@ -164,4 +164,35 @@ it.layer(NodeServices.layer)("ClientViewState", (it) => {
       );
     }),
   );
+
+  it.effect("skips only the undecodable entry", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const baseDir = yield* makeBaseDir;
+      const config = yield* ServerConfig.ServerConfig.pipe(
+        Effect.provide(ServerConfig.layerTest(process.cwd(), baseDir)),
+      );
+      const statePath = path.join(config.stateDir, "client-view-state.json");
+      yield* fs.writeFileString(
+        statePath,
+        JSON.stringify({
+          theme: { value: "dark", rev: 4 },
+          projectOrder: { value: "broken", rev: "not-a-number" },
+        }),
+      );
+      yield* withService(baseDir, (service) =>
+        Effect.gen(function* () {
+          const stream = yield* service.subscribe();
+          const snapshot = yield* Stream.runCollect(Stream.take(stream, 1));
+          assert.deepStrictEqual(snapshot, [
+            {
+              type: "snapshot",
+              entries: [{ key: "theme", value: "dark", rev: 4 }],
+            },
+          ]);
+        }),
+      );
+    }),
+  );
 });

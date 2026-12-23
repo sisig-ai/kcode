@@ -354,6 +354,34 @@ it.effect("shares a machine at a plain http address off loopback", () =>
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );
 
+it.effect("keeps only safe addresses when a plain http LAN address also answers", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const b = yield* makeB();
+      const a = yield* makeA();
+      const lan = b.url.replace("127.0.0.1", "[::ffff:127.0.0.1]");
+      const pairing = yield* b.auth.issuePairingCredential();
+      yield* a.connections.share({
+        environmentId: box.environmentId,
+        label: "Box",
+        urls: [lan, b.url],
+        credential: pairing.credential,
+      });
+      const origin = new URL(b.url).origin;
+      expect(yield* a.connections.list).toMatchObject([
+        { environmentId: box.environmentId, label: "Box", source: "shared", urls: [origin] },
+      ]);
+      const browser = yield* a.browser();
+      const paired = yield* a.connections.pair(
+        { environmentId: box.environmentId },
+        { sessionId: browser.sessionId, scopes: browser.scopes },
+      );
+      if (paired.type !== "credential") return yield* Effect.die(paired);
+      expect(paired.urls).toEqual([origin]);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
 it.effect("unshare removes the entry, ends the session and closes the proxied socket", () =>
   Effect.scoped(
     Effect.gen(function* () {

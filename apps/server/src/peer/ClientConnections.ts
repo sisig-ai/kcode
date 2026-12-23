@@ -20,6 +20,7 @@ import {
   type PeerLinkClientPairingResult,
   TrimmedNonEmptyString,
 } from "@kcode/contracts";
+import { isLocalLoopbackHost, isTailnetHost } from "@kcode/shared/hostClassification";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Effect from "effect/Effect";
@@ -50,6 +51,7 @@ const StoredConnection = Schema.Struct({
   urls: Schema.Array(TrimmedNonEmptyString),
   token: Schema.String,
   expiresAt: Schema.String,
+  desktopLocal: Schema.optionalKey(Schema.Boolean),
 });
 type StoredConnection = Omit<typeof StoredConnection.Type, "expiresAt"> & {
   readonly expiresAt: DateTime.Utc;
@@ -139,6 +141,14 @@ const make = Effect.gen(function* () {
   const httpClient = HttpClient.transform(baseHttpClient, (effect) =>
     effect.pipe(Effect.provideService(FetchHttpClient.RequestInit, { redirect: "manual" })),
   );
+
+  const addressSafety = (origin: string): number => {
+    const parsed = new URL(origin);
+    if (parsed.protocol === "https:") return 0;
+    if (isLocalLoopbackHost(parsed.hostname)) return 1;
+    if (isTailnetHost(parsed.hostname)) return 2;
+    return 3;
+  };
 
   const storageFailure = (message: string, cause?: unknown) =>
     new PeerLinkError({
@@ -330,6 +340,8 @@ const make = Effect.gen(function* () {
         label: item.label,
         source: "shared",
         expiresAt: item.expiresAt,
+        urls: item.urls,
+        ...(item.desktopLocal === true ? { desktopLocal: true } : {}),
       })),
     ];
   }).pipe(Effect.withSpan("ClientConnections.list"));
@@ -431,14 +443,19 @@ const make = Effect.gen(function* () {
             `This environment could not reach ${input.label}.`,
         });
       }
-      const primary = origins[0]!;
+      const safeOrigins = origins.filter((origin) => addressSafety(origin) < 3);
+      const storedOrigins = safeOrigins.length > 0 ? safeOrigins : origins;
+      const primary = storedOrigins.reduce((best, candidate) =>
+        addressSafety(candidate) < addressSafety(best) ? candidate : best,
+      );
       const redeemed = yield* redeem(primary, input.credential, `Web app · via ${self.label}`);
       const entry: StoredConnection = {
         environmentId: input.environmentId,
         label: input.label,
-        urls: origins,
+        urls: storedOrigins,
         token: redeemed.token,
         expiresAt: redeemed.expiresAt,
+        ...(input.desktopLocal === true ? { desktopLocal: true } : {}),
       };
       const previous = yield* replaceStored(input.environmentId, entry).pipe(
         Effect.tapError(() => endSession(input.environmentId, origins, redeemed.token)),

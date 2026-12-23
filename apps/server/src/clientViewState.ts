@@ -61,7 +61,7 @@ const loadEntries = Effect.fn("ClientViewState.loadEntries")(function* (statePat
     const stored = document.value[key];
     if (stored === undefined) continue;
     const decoded = yield* decodePersistedEntry(stored).pipe(Effect.option);
-    if (Option.isNone(decoded)) return empty;
+    if (Option.isNone(decoded)) continue;
     entries.set(key, { key, value: decoded.value.value, rev: decoded.value.rev });
   }
   return entries;

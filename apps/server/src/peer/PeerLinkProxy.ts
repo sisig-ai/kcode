@@ -424,6 +424,8 @@ export const make = Effect.gen(function* () {
 
 export const layer = Layer.unwrap(
   Effect.map(make, (proxy) =>
-    HttpRouter.add("*", `${PEER_LINK_PROXY_ROUTE_PREFIX}/*`, (request) => proxy.handle(request)),
+    HttpRouter.add("*", `${PEER_LINK_PROXY_ROUTE_PREFIX}/*`, (request) => proxy.handle(request), {
+      redactedParams: ["*"],
+    }),
   ),
 );
