@@ -1,7 +1,7 @@
 // oxlint-disable effecttsgo/node-builtin-import -- sha256 hashing is a pure local operation; Effect's crypto service would add a runtime dependency for no gain.
 import * as NodeCrypto from "node:crypto";
 
-import { utf8ByteLength } from "./prompts.ts";
+import { truncateUtf8, utf8ByteLength } from "./prompts.ts";
 import { UNIT_MAX_CHARS, type Unit, type UnitMeta } from "./types.ts";
 
 const LARGE_UNIT_MAX_BYTES = 16 * 1024;
@@ -126,37 +126,20 @@ function chunkText(text: string): string[] {
 
 function hardSplitByUtf8Bytes(text: string, maxBytes: number): string[] {
   const chunks: string[] = [];
-  let start = 0;
-  let bytes = 0;
-  let index = 0;
-  while (index < text.length) {
-    const code = text.charCodeAt(index);
-    let size: number;
-    let units = 1;
-    if (code < 0x80) {
-      size = 1;
-    } else if (code < 0x800) {
-      size = 2;
-    } else if (code >= 0xd800 && code <= 0xdbff && index + 1 < text.length) {
-      const next = text.charCodeAt(index + 1);
-      if (next >= 0xdc00 && next <= 0xdfff) {
-        size = 4;
-        units = 2;
-      } else {
-        size = 3;
-      }
-    } else {
-      size = 3;
+  let rest = text;
+  while (rest !== "") {
+    const prefix = truncateUtf8(rest, maxBytes);
+    if (prefix !== "") {
+      chunks.push(prefix);
+      rest = rest.slice(prefix.length);
+      continue;
     }
-    if (bytes + size > maxBytes && index > start) {
-      chunks.push(text.slice(start, index));
-      start = index;
-      bytes = 0;
-    }
-    bytes += size;
-    index += units;
+    // Keep one code point whole when maxBytes cannot hold it.
+    const codePoint = rest.codePointAt(0)!;
+    const size = codePoint > 0xffff ? 2 : 1;
+    chunks.push(rest.slice(0, size));
+    rest = rest.slice(size);
   }
-  if (start < text.length) chunks.push(text.slice(start));
   return chunks;
 }
 
@@ -255,23 +238,6 @@ export function memoryUnit(meta: UnitMeta, key: string, text: string): Unit {
 
 export function reportUnit(meta: UnitMeta, text: string): Unit {
   return { ...meta, path: null, text, hash: hashText(text) };
-}
-
-export function batchUnits(units: ReadonlyArray<Unit>, maxChars: number): Unit[][] {
-  const batches: Unit[][] = [];
-  let current: Unit[] = [];
-  let size = 0;
-  for (const unit of units) {
-    if (current.length > 0 && size + unit.text.length > maxChars) {
-      batches.push(current);
-      current = [];
-      size = 0;
-    }
-    current.push(unit);
-    size += unit.text.length;
-  }
-  if (current.length > 0) batches.push(current);
-  return batches;
 }
 
 export function isSkippedArtifact(name: string, skipList: ReadonlyArray<string>): boolean {

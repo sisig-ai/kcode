@@ -2,7 +2,6 @@ import { assert, it } from "@effect/vitest";
 
 import type { UnitMeta } from "./types.ts";
 import {
-  batchUnits,
   hashText,
   isFinishedReport,
   isSkippedArtifact,
@@ -84,23 +83,6 @@ it("skips empty sections", () => {
   assert.deepEqual(
     units.map((unit) => unit.path),
     ["Full"],
-  );
-});
-
-it("batches units greedily under the character budget", () => {
-  const unit = (text: string) => reportUnit(meta, text);
-  const batches = batchUnits(
-    [unit("a".repeat(10)), unit("b".repeat(10)), unit("c".repeat(10))],
-    25,
-  );
-  assert.deepEqual(
-    batches.map((batch) => batch.length),
-    [2, 1],
-  );
-  const oversized = batchUnits([unit("x".repeat(30)), unit("y".repeat(5))], 25);
-  assert.deepEqual(
-    oversized.map((batch) => batch.length),
-    [1, 1],
   );
 });
 
