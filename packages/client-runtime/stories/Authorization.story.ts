@@ -590,6 +590,8 @@ describe("Spec: Shared Desktop Connections", () => {
       },
     });
     let listCallsBeforeReconnect = 0;
+    let listCallsAfterRetry = 0;
+    let attemptsAfterFailure = 0;
     const pairingTokens = (state: ClientStoryState, host: HostRef) =>
       state
         .host(host)
@@ -603,7 +605,7 @@ describe("Spec: Shared Desktop Connections", () => {
       Story.Client.registerBearer(direct),
       Story.Client.awaitConnected(target, { minGeneration: 1 }),
       Story.Client.awaitConnected(direct, { minGeneration: 1 }),
-      Story.Host.configure(primary, "add existing unexpired shares", (host) => {
+      Story.Host.configure(primary, "add existing unexpired shares and fail sharing", (host) => {
         host.setClientConnections([
           {
             environmentId: target.environmentId,
@@ -619,6 +621,7 @@ describe("Spec: Shared Desktop Connections", () => {
             expiresAt: DateTime.makeUnsafe("2099-01-01T00:00:00.000Z"),
           },
         ]);
+        host.setClientConnectionShareFault({});
       }),
       Story.Client.setPlatformPrimary(primary),
       Story.Client.awaitConnected(primary, { minGeneration: 1 }),
@@ -626,31 +629,61 @@ describe("Spec: Shared Desktop Connections", () => {
         state.host(primary).awaitClientConnectionListCalls(1),
       ),
       Story.do(
-        "await re-sharing the environment whose stored urls miss the current address",
+        "await a failed re-share for the environment whose stored urls miss the current address",
         (state) => state.host(primary).awaitClientConnectionShareCalls(1),
       ),
       Story.settle(20),
-      Story.do("remember list calls", (state) =>
+      Story.do("remember list calls after the failed share", (state) =>
         Effect.sync(() => {
-          listCallsBeforeReconnect = state.host(primary).clientConnectionListCalls;
+          const host = state.host(primary);
+          listCallsBeforeReconnect = host.clientConnectionListCalls;
+          attemptsAfterFailure = host.clientConnectionShareCalls.length;
+          expect(attemptsAfterFailure).toBeGreaterThanOrEqual(1);
           expect(
-            state.host(primary).clientConnectionShareCalls.map((call) => call.environmentId),
-          ).toEqual([target.environmentId]);
-          expect(pairingTokens(state, target)).toHaveLength(1);
+            host.clientConnectionShareCalls.every(
+              (call) => call.environmentId === target.environmentId,
+            ),
+          ).toBe(true);
+          expect(host.clientConnections[0]?.urls).toEqual(["http://127.0.0.1:3999"]);
+          expect(pairingTokens(state, target)).toHaveLength(attemptsAfterFailure);
           expect(pairingTokens(state, direct)).toHaveLength(0);
         }),
       ),
+      Story.Host.configure(primary, "let sharing succeed", (host) => {
+        host.setClientConnectionShareFault(null);
+      }),
       Story.Client.reconnect(primary, { minGeneration: 2 }),
       Story.do("await reading client connections after reconnect", (state) =>
         state.host(primary).awaitClientConnectionListCalls(listCallsBeforeReconnect + 1),
       ),
+      Story.do("await the retried re-share", (state) =>
+        state.host(primary).awaitClientConnectionShareCalls(attemptsAfterFailure + 1),
+      ),
+      Story.settle(20),
+      Story.do("remember list calls after the successful retry", (state) =>
+        Effect.sync(() => {
+          const host = state.host(primary);
+          listCallsAfterRetry = host.clientConnectionListCalls;
+          expect(host.clientConnectionShareCalls).toHaveLength(attemptsAfterFailure + 1);
+          expect(
+            host.clientConnectionShareCalls.every(
+              (call) => call.environmentId === target.environmentId,
+            ),
+          ).toBe(true);
+          expect(pairingTokens(state, target)).toHaveLength(attemptsAfterFailure + 1);
+          expect(pairingTokens(state, direct)).toHaveLength(0);
+        }),
+      ),
+      Story.Client.reconnect(primary, { minGeneration: 3 }),
+      Story.do("await reading client connections after the second reconnect", (state) =>
+        state.host(primary).awaitClientConnectionListCalls(listCallsAfterRetry + 1),
+      ),
       Story.settle(20),
       Story.do("verify the share was not repeated", (state) =>
         Effect.sync(() => {
-          expect(
-            state.host(primary).clientConnectionShareCalls.map((call) => call.environmentId),
-          ).toEqual([target.environmentId]);
-          expect(pairingTokens(state, target)).toHaveLength(1);
+          const host = state.host(primary);
+          expect(host.clientConnectionShareCalls).toHaveLength(attemptsAfterFailure + 1);
+          expect(pairingTokens(state, target)).toHaveLength(attemptsAfterFailure + 1);
           expect(pairingTokens(state, direct)).toHaveLength(0);
         }),
       ),

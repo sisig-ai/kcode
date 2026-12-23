@@ -113,7 +113,7 @@ const DESKTOP_LOCAL_CONNECTION_ID_PREFIX = "local:";
 
 export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironments")(function* () {
   const registry = yield* EnvironmentRegistry.EnvironmentRegistry;
-  const lastTried = new Map<EnvironmentId, ReadonlyArray<string>>();
+  const lastShared = new Map<EnvironmentId, ReadonlyArray<string>>();
   const seen = new Set<EnvironmentId>();
 
   const connectedPrimary = Effect.gen(function* () {
@@ -214,7 +214,7 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         .pipe(
           Effect.tap(() =>
             Effect.sync(() => {
-              lastTried.delete(connection.environmentId);
+              lastShared.delete(connection.environmentId);
             }),
           ),
           Effect.catch((error) =>
@@ -254,8 +254,8 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
           if (current !== null && existing.urls.some((url) => originOf(url) === current)) {
             continue;
           }
-          const triedUrls = lastTried.get(environmentId);
-          if (triedUrls !== undefined && sameOrigins(triedUrls, urls)) continue;
+          const sharedUrls = lastShared.get(environmentId);
+          if (sharedUrls !== undefined && sameOrigins(sharedUrls, urls)) continue;
         }
       }
       const credential = yield* mintClientConnectionPairingCode(prepared, entry.target.label).pipe(
@@ -268,7 +268,6 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         ),
       );
       if (Option.isNone(credential)) continue;
-      lastTried.set(environmentId, urls);
       const desktopLocal =
         entry.target._tag === "BearerConnectionTarget" &&
         entry.target.connectionId.startsWith(DESKTOP_LOCAL_CONNECTION_ID_PREFIX);
@@ -291,6 +290,7 @@ export const shareSavedEnvironments = Effect.fn("connection.shareSavedEnvironmen
         });
         continue;
       }
+      lastShared.set(environmentId, urls);
     }
   });
 
