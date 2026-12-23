@@ -2,6 +2,7 @@ import { settlePromise } from "@kcode/client-runtime/state/runtime";
 import { useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
+import { isElectron } from "../../env";
 import {
   hasDesktopNotifications,
   hasNotificationSound,
@@ -45,6 +46,13 @@ export function NotificationSettings() {
             if (hasNotificationSound(value)) unlockNotificationAudio();
             if (hasDesktopNotifications(value)) {
               if (typeof Notification === "undefined" || !window.isSecureContext) {
+                if (!isElectron) {
+                  updateSettings({ notificationMode: value });
+                  setPermissionMessage(
+                    gt`Notifications aren't available here, so only the badge will show.`,
+                  );
+                  return;
+                }
                 setPermissionMessage(
                   gt`Notifications need a supported browser over HTTPS, or the desktop app. Sound only is still available.`,
                 );
