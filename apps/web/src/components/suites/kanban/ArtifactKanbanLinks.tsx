@@ -153,19 +153,26 @@ export function ArtifactKanbanLinks({
               <T>No linked Kanban cards.</T>
             </p>
           ) : (
-            <ul className="flex min-w-0 flex-wrap items-center gap-1">
+            <ul className="contents">
               {lists.linked.map((card) => (
                 <li key={card.id} className="inline-flex min-w-0 items-center gap-0.5">
-                  <button
-                    type="button"
-                    className="flex min-w-0 max-w-56 cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
-                    onClick={() => openCard(card.cardKey)}
+                  <SharedTooltipTrigger
+                    render={
+                      <button
+                        type="button"
+                        className="flex min-w-0 max-w-56 cursor-pointer items-center gap-1 rounded-md px-1 py-0.5 text-left outline-none hover:bg-accent/60 focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+                        onClick={() => openCard(card.cardKey)}
+                      />
+                    }
+                    label={card.title}
                   >
                     <Badge size="sm" variant="outline">
                       {card.cardKey}
                     </Badge>
-                    <span className="min-w-0 truncate text-foreground text-xs">{card.title}</span>
-                  </button>
+                    <span className="min-w-0 truncate text-foreground text-xs @max-[560px]/artifacts:sr-only">
+                      {card.title}
+                    </span>
+                  </SharedTooltipTrigger>
                   <SharedTooltipTrigger
                     render={
                       <Button

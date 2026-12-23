@@ -2674,6 +2674,10 @@ code {
   white-space: normal;
 }
 
+.chat-markdown.knowledge-prose :is(th, td):is([align="right"], [align="center"]) {
+  white-space: nowrap;
+}
+
 .chat-markdown.knowledge-prose pre code {
   font-size: 0.75rem;
   line-height: 1.6;

@@ -236,6 +236,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
           <SuitePanelHeader
             title={<T>Artifacts</T>}
             count={source.artifacts.length}
+            className="@min-[760px]/artifacts:pr-3"
             action={
               <Button size="xs" variant="ghost" disabled={!source.canWrite} onClick={startCreating}>
                 <PlusIcon />
@@ -331,7 +332,7 @@ export function ArtifactsPanel({ source }: { readonly source: KnowledgeArtifacts
             </Knowledge.Note>
           ) : (
             <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-              <div className="flex min-h-13 shrink-0 items-center gap-1 border-b border-border/60 py-1.5 pr-14 pl-1">
+              <div className="flex min-h-13 shrink-0 items-center gap-1 border-b border-border/60 py-1.5 pr-14 pl-1 @min-[760px]/artifacts:pl-3">
                 <Button
                   size="xs"
                   variant="ghost"
