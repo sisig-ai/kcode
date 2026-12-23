@@ -1649,7 +1649,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const extractBudget = limits.extractBudget(changedUnits.length > 0);
     const extractUsedRef = yield* Ref.make(0);
     let capped = false;
-    let modelReplies = 0;
     let modelFailureProblem: string | null = null;
 
     const runModelCall = Effect.fn(`${adapter.name}.runModelCall`)(function* (call: {
@@ -1730,7 +1729,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           modelFailureProblem = reservation.problem;
           return { kind: "failed" as const, problem: reservation.problem };
         }
-        modelReplies += 1;
         if (utf8ByteLength(reservation.text) > MAX_REPLY_BYTES) {
           return { kind: "ok" as const, text: "", rejected: "The reply was too large." };
         }
@@ -2023,7 +2021,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const weaveTotal = candidates.length;
     if (weaveTotal > 0) yield* reportProgress("Weaving", 0, weaveTotal);
     const weaveCompletedRef = yield* Ref.make(0);
-    const weaveFailureCountRef = yield* Ref.make(0);
     const weaveFailureProblemRef = yield* Ref.make<string | null>(null);
     const pageResults = yield* Effect.forEach(
       candidates,
@@ -2053,7 +2050,9 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
               prompt,
               ...(repair === undefined ? {} : { repair }),
             });
-            if (result.kind === "ok") return result.text;
+            if (result.kind === "ok") {
+              return result.rejected !== undefined ? { rejected: result.rejected } : result.text;
+            }
             if (result.kind === "capped" || result.kind === "budget") {
               pageAsk.capped = true;
               return null;
@@ -2071,21 +2070,21 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           });
           const done = yield* Ref.updateAndGet(weaveCompletedRef, (count) => count + 1);
           yield* reportProgress("Weaving", done, weaveTotal);
-          if (pageAsk.failureProblem !== null) {
-            yield* Ref.update(weaveFailureCountRef, (count) => count + 1);
-            yield* Ref.update(
-              weaveFailureProblemRef,
-              (problem) => problem ?? pageAsk.failureProblem,
-            );
+          const failureProblem = pageAsk.failureProblem ?? record.replyFailure ?? null;
+          if (failureProblem !== null) {
+            yield* Ref.update(weaveFailureProblemRef, (problem) => problem ?? failureProblem);
             if (record.outcome === "pending") {
-              record.problems = [...record.problems, pageAsk.failureProblem];
+              if (!record.problems.includes(failureProblem)) {
+                record.problems = [...record.problems, failureProblem];
+              }
+              delete record.replyFailure;
               return record;
             }
             return skippedRecord({
               slug: candidate.slug,
               claims: candidate.claims,
               existing: candidate.existing,
-              problem: pageAsk.failureProblem,
+              problem: failureProblem,
             });
           }
           if (record.outcome === "skipped" && record.problems.length === 0 && pageAsk.capped) {
@@ -2097,7 +2096,6 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     );
     const plans = pageResults.filter((plan): plan is PagePlanRecord => plan !== null);
     const findings: Finding[] = plans.flatMap((plan) => plan.findings);
-    const weaveFailureCount = yield* Ref.get(weaveFailureCountRef);
     const weaveFailureProblem = yield* Ref.get(weaveFailureProblemRef);
     const pendingAfter = yield* WikiStore.countPendingClaims(scopeOf(scopeId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
@@ -2106,16 +2104,9 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     const failedSummary =
       pendingPlans.length > 0
         ? null
-        : modelReplies === 0 && modelFailureProblem !== null
-          ? modelFailureProblem
-          : extractTotal > 0 &&
-              failedExtractBatches === extractTotal &&
-              lastExtractParseProblem !== null &&
-              modelFailureProblem === null
-            ? lastExtractParseProblem
-            : weaveTotal > 0 && weaveFailureCount === weaveTotal && weaveFailureProblem !== null
-              ? weaveFailureProblem
-              : null;
+        : (modelFailureProblem ??
+          (failedExtractBatches > 0 ? lastExtractParseProblem : null) ??
+          weaveFailureProblem);
     const state: WikiRunState =
       failedSummary !== null ? "failed" : pendingPlans.length > 0 ? "planned" : "noop";
     const summary =

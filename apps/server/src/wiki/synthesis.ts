@@ -45,6 +45,7 @@ export type PagePlanRecord = {
   droppedParagraphs: number;
   outcome: WikiPagePlanOutcome;
   problems: string[];
+  replyFailure?: string;
   revisionAfter: number | null;
   heldReason?: HeldReason;
   autoApplied?: boolean;
@@ -176,7 +177,10 @@ export function weavePage<E, R>(input: {
   existing: WikiStore.WikiPageRow | null;
   applied: readonly WikiStore.WikiClaimRow[];
   context: PromptContext;
-  ask: (prompt: string, repair?: string) => Effect.Effect<string | null, E, R>;
+  ask: (
+    prompt: string,
+    repair?: string,
+  ) => Effect.Effect<string | { readonly rejected: string } | null, E, R>;
 }): Effect.Effect<PagePlanRecord, E, R> {
   return Effect.gen(function* () {
     const { slug, claims, existing, context } = input;
@@ -259,16 +263,23 @@ export function weavePage<E, R>(input: {
 
       const firstReply = yield* input.ask(planned.prompt);
       if (firstReply === null) break;
-      let parsed = parsePagePlan(firstReply);
+      let parsed =
+        typeof firstReply === "string"
+          ? parsePagePlan(firstReply)
+          : { ok: false as const, problem: firstReply.rejected };
       if (!parsed.ok) {
         const retryReply = yield* input.ask(planned.prompt, parsed.problem);
         if (retryReply === null) {
           if (!processedAny) record.problems = [parsed.problem];
           break;
         }
-        parsed = parsePagePlan(retryReply);
+        parsed =
+          typeof retryReply === "string"
+            ? parsePagePlan(retryReply)
+            : { ok: false as const, problem: retryReply.rejected };
         if (!parsed.ok) {
           record.problems = [parsed.problem];
+          record.replyFailure = parsed.problem;
           break;
         }
       }
