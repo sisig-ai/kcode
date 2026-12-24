@@ -1,0 +1,421 @@
+import { assert, describe, it } from "@effect/vitest";
+import { buildOpenAIRequest, createOpenAIDecoder } from "./openai.ts";
+import type { ModelRequest, WireEvent } from "../types.ts";
+
+const baseRequest: ModelRequest = {
+  model: "auto",
+  system: "You are helpful.",
+  entries: [{ role: "user", text: "hi" }],
+  currentTurnStart: 0,
+  tools: [],
+  maxOutputTokens: undefined,
+};
+
+const doneOf = (events: ReadonlyArray<WireEvent>) => {
+  const done = events.find(
+    (event): event is Extract<WireEvent, { readonly type: "done" }> => event.type === "done",
+  );
+  assert.isDefined(done, "expected a done event");
+  return done;
+};
+
+describe("buildOpenAIRequest", () => {
+  it("builds system, user, assistant and tool messages", () => {
+    const request: ModelRequest = {
+      ...baseRequest,
+      currentTurnStart: 2,
+      entries: [
+        { role: "user", text: "first" },
+        {
+          role: "assistant",
+          text: "old answer",
+          reasoning: [{ type: "thinking", text: "old reasoning" }],
+          toolCalls: [],
+        },
+        { role: "user", text: "now" },
+        {
+          role: "assistant",
+          text: "",
+          reasoning: [
+            { type: "thinking", text: "new " },
+            { type: "thinking", text: "reasoning" },
+            { type: "redacted", data: "opaque" },
+          ],
+          toolCalls: [{ id: "call_a", name: "read_file", arguments: '{"path":"a"}' }],
+        },
+        {
+          role: "tool",
+          toolCallId: "call_a",
+          toolName: "read_file",
+          output: "contents",
+          isError: false,
+        },
+      ],
+    };
+    const body = buildOpenAIRequest(request);
+    assert.equal(body.model, "auto");
+    assert.isTrue(body.stream);
+    assert.deepEqual(body.stream_options, { include_usage: true });
+    assert.isUndefined(body.max_tokens);
+    assert.isUndefined(body.tools);
+    assert.deepEqual(body.messages, [
+      { role: "system", content: "You are helpful." },
+      { role: "user", content: "first" },
+      { role: "assistant", content: "old answer" },
+      { role: "user", content: "now" },
+      {
+        role: "assistant",
+        content: null,
+        reasoning_content: "new reasoning",
+        tool_calls: [
+          {
+            id: "call_a",
+            type: "function",
+            function: { name: "read_file", arguments: '{"path":"a"}' },
+          },
+        ],
+      },
+      { role: "tool", tool_call_id: "call_a", content: "contents" },
+    ]);
+  });
+
+  it("keeps assistant text with tool calls and omits an empty system message", () => {
+    const body = buildOpenAIRequest({
+      ...baseRequest,
+      system: "",
+      entries: [
+        {
+          role: "assistant",
+          text: "calling",
+          toolCalls: [{ id: "c1", name: "list_files", arguments: "" }],
+        },
+      ],
+    });
+    assert.deepEqual(body.messages, [
+      {
+        role: "assistant",
+        content: "calling",
+        tool_calls: [
+          { id: "c1", type: "function", function: { name: "list_files", arguments: "" } },
+        ],
+      },
+    ]);
+  });
+
+  it("maps tools and maxOutputTokens", () => {
+    const body = buildOpenAIRequest({
+      ...baseRequest,
+      maxOutputTokens: 4096,
+      tools: [
+        {
+          name: "read_file",
+          description: "Read a file",
+          parameters: { type: "object", properties: { path: { type: "string" } } },
+        },
+      ],
+    });
+    assert.equal(body.max_tokens, 4096);
+    assert.deepEqual(body.tools, [
+      {
+        type: "function",
+        function: {
+          name: "read_file",
+          description: "Read a file",
+          parameters: { type: "object", properties: { path: { type: "string" } } },
+        },
+      },
+    ]);
+  });
+});
+
+describe("createOpenAIDecoder", () => {
+  it("decodes reasoning, text, interleaved tool calls and usage", () => {
+    const decoder = createOpenAIDecoder();
+    const chunks: ReadonlyArray<Record<string, unknown>> = [
+      {
+        id: "c1",
+        model: "glm-5p3",
+        choices: [{ index: 0, delta: { role: "assistant", reasoning_content: "Think " } }],
+      },
+      {
+        id: "c1",
+        model: "glm-5p3",
+        choices: [{ index: 0, delta: { reasoning_content: "more" } }],
+      },
+      { id: "c1", model: "glm-5p3", choices: [{ index: 0, delta: { content: "Hé" } }] },
+      { id: "c1", model: "glm-5p3", choices: [{ index: 0, delta: { content: "llo" } }] },
+      {
+        model: "glm-5p3",
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  id: "call_a",
+                  function: { arguments: "", name: "read_file" },
+                  type: "function",
+                  index: 0,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  id: "call_b",
+                  function: { arguments: "", name: "list_files" },
+                  type: "function",
+                  index: 1,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  function: { arguments: '{"path": "a.txt"}' },
+                  type: "function",
+                  index: 0,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      {
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                {
+                  function: { arguments: '{"path": "b"}' },
+                  type: "function",
+                  index: 1,
+                },
+              ],
+            },
+          },
+        ],
+      },
+      { choices: [{ finish_reason: "tool_calls", index: 0, delta: {} }] },
+    ];
+    const events: Array<WireEvent> = [];
+    for (const chunk of chunks) events.push(...decoder(chunk));
+    events.push(
+      ...decoder({
+        choices: [],
+        usage: {
+          completion_tokens: 24,
+          prompt_tokens: 165,
+          total_tokens: 189,
+          completion_tokens_details: { reasoning_tokens: 7 },
+          prompt_tokens_details: { cached_tokens: 164 },
+        },
+      }),
+    );
+    events.push(...decoder("[DONE]"));
+    events.push(...decoder.end());
+
+    assert.deepEqual(events.slice(0, 1), [{ type: "model", model: "glm-5p3" }]);
+    assert.deepInclude(events, { type: "reasoning", delta: "Think " });
+    assert.deepInclude(events, { type: "text", delta: "Hé" });
+    assert.deepEqual(doneOf(events), {
+      type: "done",
+      stopReason: "tool_calls",
+      text: "Héllo",
+      reasoning: [{ type: "thinking", text: "Think more" }],
+      toolCalls: [
+        { id: "call_a", name: "read_file", arguments: '{"path": "a.txt"}' },
+        { id: "call_b", name: "list_files", arguments: '{"path": "b"}' },
+      ],
+      usage: {
+        inputTokens: 165,
+        outputTokens: 24,
+        cachedInputTokens: 164,
+        reasoningTokens: 7,
+      },
+    });
+  });
+
+  it("accepts delta.reasoning and generates globally unique tool call ids", () => {
+    const decoder = createOpenAIDecoder();
+    const events = [
+      ...decoder({
+        model: "served",
+        choices: [
+          {
+            index: 0,
+            delta: {
+              reasoning: "r",
+              tool_calls: [
+                { index: 0, function: { name: "one", arguments: "{}" } },
+                { index: 1, function: { name: "two", arguments: "{}" } },
+              ],
+            },
+          },
+        ],
+      }),
+      ...decoder({ choices: [{ index: 0, finish_reason: "stop", delta: {} }] }),
+      ...decoder.end(),
+    ];
+    const done = doneOf(events);
+    assert.equal(done.toolCalls.length, 2);
+    const [one, two] = done.toolCalls;
+    assert.match(one?.id ?? "", /^call_[0-9a-f]{24}$/);
+    assert.match(two?.id ?? "", /^call_[0-9a-f]{24}$/);
+    assert.notEqual(one?.id, two?.id);
+    assert.equal(one?.name, "one");
+    assert.equal(two?.name, "two");
+    assert.equal(done.stopReason, "tool_calls");
+    assert.deepEqual(done.reasoning, [{ type: "thinking", text: "r" }]);
+    assert.deepInclude(events, { type: "reasoning", delta: "r" });
+
+    const otherDecoder = createOpenAIDecoder();
+    const otherEvents = [
+      ...otherDecoder({
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [{ index: 0, function: { name: "one", arguments: "{}" } }],
+            },
+          },
+        ],
+      }),
+      ...otherDecoder({ choices: [{ index: 0, finish_reason: "stop", delta: {} }] }),
+      ...otherDecoder.end(),
+    ];
+    assert.notEqual(doneOf(otherEvents).toolCalls[0]?.id, one?.id);
+  });
+
+  it("continues the last call without an index and starts a new call on a new id", () => {
+    const decoder = createOpenAIDecoder();
+    const events = [
+      ...decoder({
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                { id: "call_a", index: 0, function: { name: "read_file", arguments: '{"path":' } },
+              ],
+            },
+          },
+        ],
+      }),
+      ...decoder({
+        choices: [
+          {
+            index: 0,
+            delta: { tool_calls: [{ function: { arguments: '"a"}' } }] },
+          },
+        ],
+      }),
+      ...decoder({
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                { id: "call_b", index: 0, function: { name: "list_files", arguments: "{}" } },
+              ],
+            },
+          },
+        ],
+      }),
+      ...decoder({
+        choices: [
+          {
+            index: 0,
+            delta: {
+              tool_calls: [
+                { id: "call_c", index: 1, function: { name: "search", arguments: "{}" } },
+              ],
+            },
+          },
+        ],
+      }),
+      ...decoder({ choices: [{ index: 0, finish_reason: "tool_calls", delta: {} }] }),
+      ...decoder.end(),
+    ];
+    assert.deepEqual(doneOf(events).toolCalls, [
+      { id: "call_a", name: "read_file", arguments: '{"path":"a"}' },
+      { id: "call_b", name: "list_files", arguments: "{}" },
+      { id: "call_c", name: "search", arguments: "{}" },
+    ]);
+  });
+
+  it("maps every finish reason and lets length win over tool calls", () => {
+    const decodeWith = (finish: string, withTools: boolean) => {
+      const decoder = createOpenAIDecoder();
+      const events: Array<WireEvent> = [];
+      if (withTools) {
+        events.push(
+          ...decoder({
+            choices: [
+              {
+                index: 0,
+                delta: {
+                  tool_calls: [{ index: 0, id: "c1", function: { name: "read", arguments: "" } }],
+                },
+              },
+            ],
+          }),
+        );
+      }
+      events.push(...decoder({ choices: [{ index: 0, finish_reason: finish, delta: {} }] }));
+      events.push(...decoder.end());
+      return doneOf(events).stopReason;
+    };
+    assert.equal(decodeWith("stop", false), "stop");
+    assert.equal(decodeWith("tool_calls", false), "tool_calls");
+    assert.equal(decodeWith("function_call", false), "tool_calls");
+    assert.equal(decodeWith("length", false), "length");
+    assert.equal(decodeWith("content_filter", false), "content_filter");
+    assert.equal(decodeWith("weird", false), "unknown");
+    assert.equal(decodeWith("stop", true), "tool_calls");
+    assert.equal(decodeWith("length", true), "length");
+    assert.equal(decodeWith("content_filter", true), "content_filter");
+  });
+
+  it("emits done on finish_reason at EOF and on [DONE], but not on truncation", () => {
+    const finished = createOpenAIDecoder();
+    finished({
+      choices: [{ index: 0, delta: { content: "x" }, finish_reason: "stop" }],
+      usage: { prompt_tokens: 3, completion_tokens: 4 },
+    });
+    const done = doneOf(finished.end());
+    assert.equal(done.stopReason, "stop");
+    assert.deepEqual(done.usage, {
+      inputTokens: 3,
+      outputTokens: 4,
+      cachedInputTokens: 0,
+      reasoningTokens: 0,
+    });
+
+    const sentinel = createOpenAIDecoder();
+    const events = [
+      ...sentinel({ choices: [{ index: 0, delta: { content: "y" } }] }),
+      ...sentinel("[DONE]"),
+    ];
+    assert.equal(doneOf(events).text, "y");
+
+    const truncated = createOpenAIDecoder();
+    truncated({ choices: [{ index: 0, delta: { content: "z" } }] });
+    assert.deepEqual(truncated.end(), []);
+  });
+});
