@@ -183,6 +183,11 @@
       // These workspace packages are private to this monorepo.
       "includeEntryExports": true,
     },
+    "packages/provider-direct-api": {
+      "includeEntryExports": true,
+      // connection.test.ts starts this stdio MCP fixture by path.
+      "entry": ["src/server/mcp/fakeMcpServer.testkit.mjs"],
+    },
     "packages/shared": {
       "includeEntryExports": true,
       // The HTML render generator bundles these entries by path.

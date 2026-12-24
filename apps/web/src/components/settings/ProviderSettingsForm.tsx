@@ -124,6 +124,16 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
     "Model calls KCode allows in one turn. Leave empty for 100.",
     msg("Model calls KCode allows in one turn. Leave empty for 100."),
   ],
+  ["Context window (tokens)", msg("Context window (tokens)")],
+  [
+    "KCode compacts the conversation at 80% of this. Leave empty to use what the endpoint reports, or 128,000.",
+    msg(
+      "KCode compacts the conversation at 80% of this. Leave empty to use what the endpoint reports, or 128,000.",
+    ),
+  ],
+  ["API", msg("API")],
+  ["Chat Completions", msg("Chat Completions")],
+  ["Responses API", msg("Responses API")],
   ["Authentication header", msg("Authentication header")],
   ["x-api-key header", msg("x-api-key header")],
   ["Authorization: Bearer", msg("Authorization: Bearer")],
