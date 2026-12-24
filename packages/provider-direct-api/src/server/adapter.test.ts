@@ -1,9 +1,11 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  ContextHandoffId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
+  type OrchestrationV2ProviderThread,
 } from "@kcode/contracts";
 import type * as ProviderEventLoggers from "@kcode/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@kcode/provider-core/server/ProviderHost";
@@ -166,8 +168,13 @@ describe("DirectApiAdapter", () => {
         runtimePolicy: { interactionMode: "plan" },
       });
       assert.equal(planned.terminal.status, "completed");
-      assert.include(fake.requests[0]!.system, "You are in plan mode");
-      assert.include(fake.requests[0]!.system, "propose_plan");
+      const planSystem = fake.requests[0]!.system;
+      assert.include(planSystem, "You are in plan mode");
+      assert.include(planSystem, "propose_plan");
+      assert.notInclude(planSystem, "edit_file");
+      assert.notInclude(planSystem, "write_file");
+      assert.notInclude(planSystem, "shell");
+      assert.notInclude(planSystem, "Run tests after you change code.");
       const planTools = fake.requests[0]!.tools.map((tool) => tool.name);
       assert.include(planTools, "propose_plan");
       assert.notInclude(planTools, "shell");
@@ -177,12 +184,29 @@ describe("DirectApiAdapter", () => {
         runtimePolicy: { agentRole: "maestro" },
       });
       assert.equal(coordinated.terminal.status, "completed");
+      const coordinatorSystem = fake.requests[1]!.system;
       assert.include(
-        fake.requests[1]!.system,
+        coordinatorSystem,
         "KCode's tools for threads, memory and Suites are not available with this provider yet. You can read files and answer; you cannot run commands, change files, or start threads.",
       );
+      assert.notInclude(coordinatorSystem, "edit_file");
+      assert.notInclude(coordinatorSystem, "write_file");
+      assert.notInclude(coordinatorSystem, "shell");
+      assert.notInclude(coordinatorSystem, "Run tests after you change code.");
       const coordinatorTools = fake.requests[1]!.tools.map((tool) => tool.name);
       assert.deepEqual(coordinatorTools, ["read_file", "list_files", "search_files"]);
+
+      const readOnly = yield* thread.turn("Read only", {
+        runtimePolicy: { sandboxPolicy: { type: "readOnly" } },
+      });
+      assert.equal(readOnly.terminal.status, "completed");
+      const readOnlySystem = fake.requests[2]!.system;
+      assert.notInclude(readOnlySystem, "edit_file");
+      assert.notInclude(readOnlySystem, "write_file");
+      assert.notInclude(readOnlySystem, "shell");
+      assert.notInclude(readOnlySystem, "Run tests after you change code.");
+      const readOnlyTools = fake.requests[2]!.tools.map((tool) => tool.name);
+      assert.deepEqual(readOnlyTools, ["read_file", "list_files", "search_files"]);
     }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
   );
 
@@ -374,6 +398,230 @@ describe("DirectApiAdapter", () => {
         );
       }
     }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+  );
+
+  it.effect(
+    "ensures placeholder rows, loads native threads, and replaces native threads by rule",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-ensure-" });
+        const host = yield* ProviderHost.ProviderHost;
+        const idAllocator = yield* IdAllocator.IdAllocatorV2;
+        const now = yield* DateTime.now;
+        const threadId = ThreadId.make("thread:direct-ensure");
+        const firstNative = "placeholder-native";
+        const handoffId = ContextHandoffId.make("handoff:placeholder");
+        const placeholder: OrchestrationV2ProviderThread = {
+          id: idAllocator.derive.providerThread({
+            driver: DRIVER,
+            providerInstanceId: INSTANCE,
+            nativeThreadId: firstNative,
+          }),
+          driver: DRIVER,
+          providerInstanceId: INSTANCE,
+          providerSessionId: null,
+          appThreadId: threadId,
+          ownerNodeId: null,
+          nativeThreadRef: null,
+          nativeConversationHeadRef: null,
+          status: "not_loaded",
+          firstRunOrdinal: 7,
+          lastRunOrdinal: 9,
+          handoffIds: [handoffId],
+          forkedFrom: null,
+          createdAt: now,
+          updatedAt: now,
+        };
+        const started = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        const fake = yield* makeFake({
+          scripts: [
+            reply("First answer", { model: "served-model", usage: usage() }),
+            blockedResponse({
+              started,
+              finish: Deferred.await(gate).pipe(
+                Effect.as([doneEvent({ text: "Active answer", usage: usage() })]),
+              ),
+            }),
+            reply("Fresh answer", { model: "served-model", usage: usage() }),
+          ],
+        });
+        const adapter = yield* makeAdapter({ fake });
+        const harness = yield* AdapterHarness.open(adapter, {
+          cwd,
+          model: "requested-model",
+          threadId,
+        });
+        const ensured = yield* harness.ensureThread({
+          threadId,
+          existingProviderThread: placeholder,
+        });
+        const created = ensured.currentProviderThread();
+        assert.equal(created.id, placeholder.id);
+        assert.equal(created.appThreadId, placeholder.appThreadId);
+        assert.equal(created.firstRunOrdinal, 7);
+        assert.equal(created.lastRunOrdinal, 9);
+        assert.deepEqual(created.handoffIds, [handoffId]);
+        assert.equal(created.providerSessionId, harness.session.providerSessionId);
+        assert.isNull(created.nativeConversationHeadRef);
+        assert.equal(created.status, "idle");
+        assert.isAtLeast(
+          DateTime.toEpochMillis(created.updatedAt),
+          DateTime.toEpochMillis(placeholder.updatedAt),
+        );
+        const firstNativeId = created.nativeThreadRef?.nativeId;
+        assert.isString(firstNativeId);
+        assert.notEqual(firstNativeId, firstNative);
+        assert.deepEqual(
+          yield* host.transcripts.load({
+            providerInstanceId: INSTANCE,
+            nativeThreadId: firstNativeId!,
+            threadId,
+          }),
+          [],
+        );
+
+        const firstTurn = yield* ensured.turn("First question");
+        assert.equal(firstTurn.terminal.status, "completed");
+        const persisted = ensured.currentProviderThread();
+
+        const fake2 = yield* makeFake({
+          scripts: [reply("Second answer", { model: "served-model", usage: usage() })],
+        });
+        const adapter2 = yield* makeAdapter({ fake: fake2 });
+        const harness2 = yield* AdapterHarness.open(adapter2, {
+          cwd,
+          model: "requested-model",
+          threadId,
+        });
+        const loaded = yield* harness2.ensureThread({
+          threadId,
+          existingProviderThread: persisted,
+        });
+        assert.equal(loaded.currentProviderThread().id, placeholder.id);
+        assert.equal(loaded.currentProviderThread().nativeThreadRef?.nativeId, firstNativeId);
+        const secondTurn = yield* loaded.turn("Second question");
+        assert.equal(secondTurn.terminal.status, "completed");
+        assert.deepEqual(
+          fake2.requests[0]!.entries.map((entry) =>
+            entry.role === "user" ? `user:${entry.text}` : entry.role,
+          ),
+          ["user:First question", "assistant", "user:Second question"],
+        );
+
+        const sameThread = yield* harness.session.ensureThread({
+          threadId,
+          modelSelection: harness.defaultModelSelection,
+          runtimePolicy: harness.defaultRuntimePolicy,
+          existingProviderThread: { ...persisted, nativeThreadRef: null },
+        });
+        assert.equal(sameThread.id, placeholder.id);
+        assert.equal(sameThread.nativeThreadRef?.nativeId, firstNativeId);
+
+        const otherThread: OrchestrationV2ProviderThread = {
+          ...placeholder,
+          id: idAllocator.derive.providerThread({
+            driver: DRIVER,
+            providerInstanceId: INSTANCE,
+            nativeThreadId: "other-placeholder",
+          }),
+        };
+        const wrong = yield* Effect.exit(
+          harness.session.ensureThread({
+            threadId,
+            modelSelection: harness.defaultModelSelection,
+            runtimePolicy: harness.defaultRuntimePolicy,
+            existingProviderThread: otherThread,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(wrong));
+
+        const activeTurn = yield* ensured.startTurn("Keep active");
+        yield* Deferred.await(started);
+        const activeEnsureNull = yield* Effect.exit(
+          harness.session.ensureThread({
+            threadId,
+            modelSelection: harness.defaultModelSelection,
+            runtimePolicy: harness.defaultRuntimePolicy,
+            existingProviderThread: { ...persisted, nativeThreadRef: null },
+            forceNewNativeThread: true,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(activeEnsureNull));
+        const activeEnsureNative = yield* Effect.exit(
+          harness.session.ensureThread({
+            threadId,
+            modelSelection: harness.defaultModelSelection,
+            runtimePolicy: harness.defaultRuntimePolicy,
+            existingProviderThread: persisted,
+            forceNewNativeThread: true,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(activeEnsureNative));
+        const activeResume = yield* Effect.exit(
+          harness.session.resumeThread({
+            providerThread: {
+              ...persisted,
+              nativeThreadRef: {
+                driver: DRIVER,
+                nativeId: "different-native",
+                strength: "strong",
+              },
+            },
+            threadId,
+            modelSelection: harness.defaultModelSelection,
+            runtimePolicy: harness.defaultRuntimePolicy,
+          }),
+        );
+        assert.isTrue(Exit.isFailure(activeResume));
+        yield* Deferred.succeed(gate, undefined);
+        const activeTerminal = yield* activeTurn.awaitTerminal();
+        assert.equal(activeTerminal.status, "completed");
+
+        const beforeReplace = ensured.currentProviderThread();
+        const fresh = yield* harness.ensureThread({
+          threadId,
+          existingProviderThread: { ...beforeReplace, nativeThreadRef: null },
+          forceNewNativeThread: true,
+        });
+        const freshThread = fresh.currentProviderThread();
+        assert.equal(freshThread.id, placeholder.id);
+        assert.equal(freshThread.appThreadId, placeholder.appThreadId);
+        assert.equal(freshThread.firstRunOrdinal, beforeReplace.firstRunOrdinal);
+        assert.deepEqual(freshThread.handoffIds, [handoffId]);
+        assert.isNull(freshThread.nativeConversationHeadRef);
+        assert.equal(freshThread.status, "idle");
+        const secondNativeId = freshThread.nativeThreadRef?.nativeId;
+        assert.isString(secondNativeId);
+        assert.notEqual(secondNativeId, firstNativeId);
+        const freshTurn = yield* fresh.turn("Fresh start");
+        assert.equal(freshTurn.terminal.status, "completed");
+        assert.deepEqual(fake.requests[2]!.entries, [{ role: "user", text: "Fresh start" }]);
+
+        const replaced = yield* harness.session.ensureThread({
+          threadId,
+          modelSelection: harness.defaultModelSelection,
+          runtimePolicy: harness.defaultRuntimePolicy,
+          existingProviderThread: fresh.currentProviderThread(),
+          forceNewNativeThread: true,
+        });
+        assert.equal(replaced.id, placeholder.id);
+        assert.equal(replaced.appThreadId, placeholder.appThreadId);
+        assert.deepEqual(replaced.handoffIds, [handoffId]);
+        assert.isNull(replaced.nativeConversationHeadRef);
+        const thirdNativeId = replaced.nativeThreadRef?.nativeId;
+        assert.isString(thirdNativeId);
+        assert.notEqual(thirdNativeId, secondNativeId);
+        assert.deepEqual(
+          yield* host.transcripts.load({
+            providerInstanceId: INSTANCE,
+            nativeThreadId: thirdNativeId!,
+            threadId,
+          }),
+          [],
+        );
+      }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
   );
 
   it.effect("repairs crashed transcript history on load before the next request", () =>
@@ -782,6 +1030,85 @@ describe("DirectApiAdapter", () => {
         "# Plan\n\nDo it.",
       );
       assert.isDefined(planItem?.type === "proposed_plan" ? planItem.planId : undefined);
+    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+  );
+
+  it.effect("does not emit plan.updated when propose_plan fails or is interrupted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-plan-fail-" });
+      const failingTools: ToolRuntime = {
+        definitions: () => [
+          { name: "propose_plan", description: "plan", parameters: { type: "object" } },
+        ],
+        prepare: (call) =>
+          Effect.succeed({
+            call,
+            display: { kind: "plan", subject: "Plan" },
+            decision: { type: "run" },
+            parallelSafe: false,
+            sessionGrantKey: "plan",
+            run: () => Effect.succeed({ isError: true, output: "Empty plan." }),
+          }),
+      };
+      const fake1 = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_plan", "propose_plan", {})],
+            usage: usage(),
+          }),
+          reply("No plan", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const adapter1 = yield* makeAdapter({ fake: fake1, tools: failingTools });
+      const harness1 = yield* AdapterHarness.open(adapter1, { cwd, model: "requested-model" });
+      const thread1 = yield* harness1.ensureThread();
+      const failed = yield* thread1.turn("Plan it");
+      assert.equal(failed.terminal.status, "completed");
+      assert.equal(harness1.eventsOf("plan.updated").length, 0);
+
+      const started = yield* Deferred.make<void>();
+      const never = yield* Deferred.make<void>();
+      const interruptedTools: ToolRuntime = {
+        definitions: () => [
+          { name: "propose_plan", description: "plan", parameters: { type: "object" } },
+        ],
+        prepare: (call) =>
+          Effect.succeed({
+            call,
+            display: { kind: "plan", subject: "Plan" },
+            decision: { type: "run" },
+            parallelSafe: false,
+            sessionGrantKey: "plan",
+            run: () =>
+              Effect.gen(function* () {
+                yield* Deferred.succeed(started, undefined);
+                yield* Deferred.await(never);
+                return { isError: false, output: "late", planMarkdown: "# Later" };
+              }),
+          }),
+      };
+      const fake2 = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_plan", "propose_plan", { plan: "# Plan" })],
+            usage: usage(),
+          }),
+        ],
+      });
+      const adapter2 = yield* makeAdapter({ fake: fake2, tools: interruptedTools });
+      const harness2 = yield* AdapterHarness.open(adapter2, { cwd, model: "requested-model" });
+      const thread2 = yield* harness2.ensureThread();
+      const turn2 = yield* thread2.startTurn("Plan it");
+      yield* Deferred.await(started);
+      yield* turn2.interrupt();
+      const interrupted = yield* turn2.awaitTerminal();
+      assert.equal(interrupted.status, "interrupted");
+      assert.equal(harness2.eventsOf("plan.updated").length, 0);
     }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
   );
 

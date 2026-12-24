@@ -333,6 +333,20 @@ describe("direct API provider status", () => {
     }),
   );
 
+  it.effect("reports unknown auth when no API key is set", () =>
+    Effect.gen(function* () {
+      const { snapshot } = yield* check({
+        settings: settingsOf("openai", { apiKey: "" }),
+        handler: (request) =>
+          Effect.succeed(jsonResponse(request, 200, { data: [{ id: "model-a" }] })),
+      });
+      expect(snapshot.status).toBe("ready");
+      expect(snapshot.installed).toBe(true);
+      expect(snapshot.auth).toEqual({ status: "unknown" });
+      expect(snapshot.models.map((model) => model.slug)).toEqual(["model-a"]);
+    }),
+  );
+
   it.effect("builds a pending snapshot only after configuration checks pass", () =>
     Effect.gen(function* () {
       const pending = yield* buildInitialDirectApiProviderSnapshot({

@@ -345,6 +345,8 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
       input: ProviderAdapter.ProviderAdapterOpenSessionInput,
     ) {
       const scope = yield* Effect.scope;
+      const turnScope = yield* Scope.make();
+      yield* Scope.addFinalizerExit(scope, (exit) => Scope.close(turnScope, exit));
       const requestedCwd = input.runtimePolicy.cwd ?? providerHost.paths.cwd;
       const cwd = yield* canonicalPath(requestedCwd);
       const now = yield* DateTime.now;
@@ -366,6 +368,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
       };
       let threadState: ThreadState | undefined;
       let active: ActiveTurn | undefined;
+      let startReserved = false;
       let closed = false;
       const pendingApprovals = new Map<RuntimeRequestId, PendingApproval>();
       const sessionGrants = new Set<string>();
@@ -665,13 +668,14 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         emitNode: boolean,
       ) {
         const messageId = meta.messageId!;
+        const redactedText = options.redact(text);
         const message: OrchestrationV2ConversationMessage = {
           id: messageId,
           threadId: turn.input.threadId,
           runId: turn.input.runId,
           nodeId: meta.nodeId,
           role: "assistant",
-          text,
+          text: redactedText,
           attachments: [],
           streaming,
           createdBy: "agent",
@@ -697,7 +701,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           updatedAt: now,
           type: "assistant_message",
           messageId,
-          text,
+          text: redactedText,
           streaming,
         };
         yield* emit({ type: "turn_item.updated", driver, turnItem });
@@ -729,6 +733,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         now: DateTime.Utc,
         emitNode: boolean,
       ) {
+        const redactedText = options.redact(text);
         const turnItem: OrchestrationV2TurnItem = {
           id: meta.itemId,
           threadId: turn.input.threadId,
@@ -745,7 +750,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           completedAt: streaming ? null : now,
           updatedAt: now,
           type: "reasoning",
-          text,
+          text: redactedText,
           streaming,
         };
         yield* emit({ type: "turn_item.updated", driver, turnItem });
@@ -805,7 +810,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           if (meta === undefined || state.text === state.lastText) return;
           const now = yield* DateTime.now;
           yield* emitTextSnapshot(turn, state, meta, state.text, true, "running", now, false);
-        }).pipe(Effect.forkIn(scope));
+        }).pipe(Effect.forkIn(turnScope));
       });
 
       const scheduleReasoningFlush = Effect.fnUntraced(function* (
@@ -831,7 +836,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             now,
             false,
           );
-        }).pipe(Effect.forkIn(scope));
+        }).pipe(Effect.forkIn(turnScope));
       });
 
       const cancelFlush = (fiber: Fiber.Fiber<void> | undefined): Effect.Effect<void> =>
@@ -1026,14 +1031,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         yield* emit({ type: "node.updated", driver, node });
         yield* emit({ type: "turn_item.updated", driver, turnItem: item });
         yield* updateSession("waiting");
-        return yield* Deferred.await(deferred).pipe(
-          Effect.ensuring(
-            Effect.gen(function* () {
-              yield* cancelApproval(requestId);
-              if (active === turn && !closed) yield* updateSession("running");
-            }),
-          ),
-        );
+        return yield* Deferred.await(deferred).pipe(Effect.ensuring(cancelApproval(requestId)));
       });
 
       const toolStatus = (
@@ -1275,7 +1273,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         state.item = item;
         state.node = node;
         yield* emit({ type: "node.updated", driver, node });
-        if (item.type === "proposed_plan") {
+        if (item.type === "proposed_plan" && result.planMarkdown !== undefined) {
           const plan: OrchestrationV2PlanArtifact = {
             id: item.planId,
             threadId: turn.input.threadId,
@@ -1555,7 +1553,6 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           yield* emit({ type: "turn_item.updated", driver, turnItem: failureItem });
         }
         yield* updateSession("ready", failureItem?.failure.message ?? null);
-        if (active === turn) active = undefined;
         if (status === "failed" && failureItem !== undefined) {
           yield* emit({
             type: "turn.terminal",
@@ -1580,7 +1577,6 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             threadDisposition: "reusable",
           });
         }
-        yield* Deferred.succeed(turn.done, undefined).pipe(Effect.asVoid);
       });
 
       const loadThread = Effect.fnUntraced(function* (
@@ -1693,6 +1689,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           runtimePolicy: inputForTurn.runtimePolicy,
           providerLabel: options.providerLabel,
           model: inputForTurn.modelSelection.model,
+          tools: definitions.map((definition) => definition.name),
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
@@ -1708,7 +1705,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         if (thread === undefined) {
           return yield* protocolError("No provider thread is attached to this session.");
         }
-        if (active !== undefined) {
+        if (active !== undefined || startReserved) {
           return yield* new ProviderAdapter.ProviderAdapterProtocolError({
             driver,
             detail: "This provider already has an active turn; queue through the orchestrator.",
@@ -1718,57 +1715,73 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         const mismatch = validateProviderThread(turnInput.providerThread);
         if (mismatch !== undefined) return yield* protocolError(mismatch);
 
-        const startedAt = yield* DateTime.now;
-        const nativeTurnId = yield* randomUuidV4;
-        const providerTurn: OrchestrationV2ProviderTurn = {
-          id: idAllocator.derive.providerTurn({ driver, nativeTurnId }),
-          providerThreadId: turnInput.providerThread.id,
-          nodeId: turnInput.rootNodeId,
-          runAttemptId: turnInput.attemptId,
-          nativeTurnRef: providerRef(nativeTurnId),
-          nativeThreadRef: providerRef(thread.nativeThreadId),
-          ordinal: turnInput.providerTurnOrdinal,
-          status: "running",
-          startedAt,
-          completedAt: null,
-          model: turnInput.modelSelection.model,
-        };
-        const readablePaths = new Set<string>();
-        const prepared = yield* turnText(turnInput, readablePaths);
-        const steering = makeTurnSteering();
-        const interrupt = yield* Deferred.make<void>();
-        const done = yield* Deferred.make<void>();
-        const turn: ActiveTurn = {
-          input: turnInput,
-          providerTurn,
-          nativeTurnId,
-          steering,
-          interrupt,
-          done,
-          readablePaths,
-          toolItems: new Map(),
-          retryRows: [],
-          retriesByKey: new Map(),
-          stepStream: undefined,
-          nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
-          servedModel: undefined,
-          usageSteps: 0,
-          usageStepsWithData: 0,
-          inputTokens: 0,
-          outputTokens: 0,
-          cachedInputTokens: 0,
-          reasoningTokens: 0,
-          finished: false,
-        };
+        startReserved = true;
+        let preparingTurn: ActiveTurn | undefined;
+        const ready = yield* Effect.gen(function* () {
+          const startedAt = yield* DateTime.now;
+          const nativeTurnId = yield* randomUuidV4;
+          const providerTurn: OrchestrationV2ProviderTurn = {
+            id: idAllocator.derive.providerTurn({ driver, nativeTurnId }),
+            providerThreadId: turnInput.providerThread.id,
+            nodeId: turnInput.rootNodeId,
+            runAttemptId: turnInput.attemptId,
+            nativeTurnRef: providerRef(nativeTurnId),
+            nativeThreadRef: providerRef(thread.nativeThreadId),
+            ordinal: turnInput.providerTurnOrdinal,
+            status: "running",
+            startedAt,
+            completedAt: null,
+            model: turnInput.modelSelection.model,
+          };
+          const readablePaths = new Set<string>();
+          const prepared = yield* turnText(turnInput, readablePaths);
+          const steering = makeTurnSteering();
+          const interrupt = yield* Deferred.make<void>();
+          const done = yield* Deferred.make<void>();
+          const created: ActiveTurn = {
+            input: turnInput,
+            providerTurn,
+            nativeTurnId,
+            steering,
+            interrupt,
+            done,
+            readablePaths,
+            toolItems: new Map(),
+            retryRows: [],
+            retriesByKey: new Map(),
+            stepStream: undefined,
+            nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
+            servedModel: undefined,
+            usageSteps: 0,
+            usageStepsWithData: 0,
+            inputTokens: 0,
+            outputTokens: 0,
+            cachedInputTokens: 0,
+            reasoningTokens: 0,
+            finished: false,
+          };
+          preparingTurn = created;
+          return { turn: created, prepared, startedAt };
+        }).pipe(
+          Effect.ensuring(
+            Effect.sync(() => {
+              if (preparingTurn === undefined) startReserved = false;
+            }),
+          ),
+        );
+        const turn = ready.turn;
+        const prepared = ready.prepared;
+        const providerTurn = turn.providerTurn;
         threadState = {
           ...thread,
           providerThread: turnInput.providerThread,
         };
         active = turn;
+        startReserved = false;
         session = {
           ...session,
           model: turnInput.modelSelection.model,
-          updatedAt: startedAt,
+          updatedAt: ready.startedAt,
         };
         yield* emit({
           type: "provider_turn.updated",
@@ -1791,6 +1804,25 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
                 turnInput.threadId,
               );
 
+        const persistEntries = (
+          entries: ReadonlyArray<TranscriptEntry>,
+        ): Effect.Effect<void, DirectApiError> =>
+          providerHost.transcripts
+            .append({ ...thread.key }, transcriptRowsForEntries(turn.nativeTurnId, entries))
+            .pipe(
+              Effect.mapError(() => makeProtocolFailure("Could not save the provider transcript.")),
+              Effect.tap(() =>
+                Effect.sync(() => {
+                  if (threadState?.nativeThreadId === thread.nativeThreadId) {
+                    threadState = {
+                      ...threadState,
+                      entries: [...threadState.entries, ...entries],
+                    };
+                  }
+                }),
+              ),
+            );
+
         const work = Effect.gen(function* () {
           const outcome = yield* runTurn({
             model: turnInput.modelSelection.model,
@@ -1806,16 +1838,9 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             maxSteps: Math.max(1, options.maxSteps),
             maxOutputTokens: options.maxOutputTokens,
             sessionGrants,
-            steering,
-            interrupt,
-            persist: (entries) =>
-              providerHost.transcripts
-                .append({ ...thread.key }, transcriptRowsForEntries(nativeTurnId, entries))
-                .pipe(
-                  Effect.mapError(() =>
-                    makeProtocolFailure("Could not save the provider transcript."),
-                  ),
-                ),
+            steering: turn.steering,
+            interrupt: turn.interrupt,
+            persist: persistEntries,
             onEvent: (event) => handleLoopEvent(turn, event),
             requestApproval: (request) => requestApproval(turn, request),
             logNative: requestLog,
@@ -1835,18 +1860,72 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
               }
             }),
           ),
+          Effect.ensuring(
+            Effect.gen(function* () {
+              if (active === turn) active = undefined;
+              yield* Deferred.succeed(turn.done, undefined).pipe(Effect.asVoid);
+            }),
+          ),
         );
 
-        yield* work.pipe(Effect.forkIn(scope, { startImmediately: true }));
-        yield* Scope.addFinalizer(
-          scope,
-          Effect.gen(function* () {
-            if (active === turn) {
-              yield* Deferred.succeed(turn.interrupt, undefined).pipe(Effect.asVoid);
-              yield* Deferred.await(turn.done).pipe(Effect.ignore);
-            }
-          }),
-        );
+        yield* work.pipe(Effect.forkIn(turnScope, { startImmediately: true }));
+      });
+
+      const mintThreadState = Effect.fnUntraced(function* (
+        args: ProviderAdapter.ProviderAdapterEnsureThreadInput,
+        existing: OrchestrationV2ProviderThread | undefined,
+      ): Effect.fn.Return<ThreadState, string> {
+        const nativeThreadId = yield* randomUuidV4;
+        const key = transcriptKey(nativeThreadId, args.threadId);
+        yield* providerHost.transcripts
+          .create(key)
+          .pipe(Effect.mapError(() => "Could not create the provider transcript."));
+        const time = yield* DateTime.now;
+        const providerThread: OrchestrationV2ProviderThread =
+          existing === undefined
+            ? {
+                id: idAllocator.derive.providerThread({
+                  driver,
+                  providerInstanceId: options.instanceId,
+                  nativeThreadId,
+                }),
+                driver,
+                providerInstanceId: options.instanceId,
+                providerSessionId: args.providerSessionId ?? input.providerSessionId,
+                appThreadId: args.threadId,
+                ownerNodeId: null,
+                nativeThreadRef: providerRef(nativeThreadId),
+                nativeConversationHeadRef: null,
+                status: "idle",
+                firstRunOrdinal: null,
+                lastRunOrdinal: null,
+                handoffIds: [],
+                forkedFrom: null,
+                createdAt: time,
+                updatedAt: time,
+              }
+            : {
+                ...existing,
+                providerSessionId: args.providerSessionId ?? input.providerSessionId,
+                nativeThreadRef: providerRef(nativeThreadId),
+                nativeConversationHeadRef: null,
+                status: "idle",
+                updatedAt: time,
+              };
+        const state: ThreadState = {
+          providerThread,
+          threadId: args.threadId,
+          nativeThreadId,
+          key,
+          entries: [],
+        };
+        threadState = state;
+        yield* emit({
+          type: "provider_thread.updated",
+          driver,
+          providerThread,
+        });
+        return state;
       });
 
       const ensureThreadImpl = Effect.fn("DirectApiAdapter.ensureThread")(function* (
@@ -1854,16 +1933,58 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
       ) {
         if (closed) return yield* Effect.fail("Provider session is closed.");
         const existing = args.existingProviderThread;
+        const forceNewNativeThread = args.forceNewNativeThread === true;
+        const turnActive = active !== undefined || startReserved;
         if (existing !== undefined) {
           if (existing.driver !== driver || existing.providerInstanceId !== options.instanceId) {
             return yield* Effect.fail("Provider thread belongs to another provider instance.");
           }
-          if (
-            threadState !== undefined &&
-            threadState.providerThread.id === existing.id &&
-            threadState.nativeThreadId === existing.nativeThreadRef?.nativeId
-          ) {
-            return threadState.providerThread;
+          if (threadState !== undefined && threadState.providerThread.id !== existing.id) {
+            return yield* Effect.fail("This provider session already hosts another thread.");
+          }
+          const attached =
+            threadState !== undefined && threadState.providerThread.id === existing.id
+              ? threadState
+              : undefined;
+          const existingNativeId = existing.nativeThreadRef?.nativeId;
+          const hasNativeId = typeof existingNativeId === "string" && existingNativeId.length > 0;
+          if (forceNewNativeThread) {
+            if (turnActive) {
+              return yield* Effect.fail(
+                "Cannot replace the provider thread while a turn is active.",
+              );
+            }
+            const created = yield* mintThreadState(args, existing);
+            return created.providerThread;
+          }
+          if (attached !== undefined) {
+            if (!hasNativeId) return attached.providerThread;
+            if (attached.nativeThreadId === existingNativeId) return attached.providerThread;
+            if (turnActive) {
+              return yield* Effect.fail(
+                "Cannot replace the provider thread while a turn is active.",
+              );
+            }
+            const loaded = yield* loadThread(existing, args.threadId);
+            threadState = loaded;
+            yield* emit({
+              type: "provider_thread.updated",
+              driver,
+              providerThread: loaded.providerThread,
+            });
+            return loaded.providerThread;
+          }
+          if (!hasNativeId) {
+            if (turnActive) {
+              return yield* Effect.fail(
+                "Cannot replace the provider thread while a turn is active.",
+              );
+            }
+            const created = yield* mintThreadState(args, existing);
+            return created.providerThread;
+          }
+          if (turnActive) {
+            return yield* Effect.fail("Cannot replace the provider thread while a turn is active.");
           }
           const loaded = yield* loadThread(existing, args.threadId);
           threadState = loaded;
@@ -1875,49 +1996,21 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           return loaded.providerThread;
         }
         if (threadState !== undefined) {
-          if (threadState.threadId === args.threadId) return threadState.providerThread;
-          return yield* Effect.fail("This provider session already hosts another thread.");
+          if (threadState.threadId !== args.threadId) {
+            return yield* Effect.fail("This provider session already hosts another thread.");
+          }
+          if (!forceNewNativeThread) return threadState.providerThread;
+          if (turnActive) {
+            return yield* Effect.fail("Cannot replace the provider thread while a turn is active.");
+          }
+          const created = yield* mintThreadState(args, threadState.providerThread);
+          return created.providerThread;
         }
-        const nativeThreadId = yield* randomUuidV4;
-        const key = transcriptKey(nativeThreadId, args.threadId);
-        yield* providerHost.transcripts
-          .create(key)
-          .pipe(Effect.mapError(() => "Could not create the provider transcript."));
-        const time = yield* DateTime.now;
-        const providerThread: OrchestrationV2ProviderThread = {
-          id: idAllocator.derive.providerThread({
-            driver,
-            providerInstanceId: options.instanceId,
-            nativeThreadId,
-          }),
-          driver,
-          providerInstanceId: options.instanceId,
-          providerSessionId: args.providerSessionId ?? input.providerSessionId,
-          appThreadId: args.threadId,
-          ownerNodeId: null,
-          nativeThreadRef: providerRef(nativeThreadId),
-          nativeConversationHeadRef: null,
-          status: "idle",
-          firstRunOrdinal: null,
-          lastRunOrdinal: null,
-          handoffIds: [],
-          forkedFrom: null,
-          createdAt: time,
-          updatedAt: time,
-        };
-        threadState = {
-          providerThread,
-          threadId: args.threadId,
-          nativeThreadId,
-          key,
-          entries: [],
-        };
-        yield* emit({
-          type: "provider_thread.updated",
-          driver,
-          providerThread,
-        });
-        return providerThread;
+        if (turnActive) {
+          return yield* Effect.fail("Cannot replace the provider thread while a turn is active.");
+        }
+        const created = yield* mintThreadState(args, undefined);
+        return created.providerThread;
       });
 
       const resumeThreadImpl = Effect.fn("DirectApiAdapter.resumeThread")(function* (
@@ -1936,6 +2029,12 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           args.providerThread.providerInstanceId !== options.instanceId
         ) {
           return yield* Effect.fail("Provider thread belongs to another provider instance.");
+        }
+        if (threadState !== undefined && threadState.providerThread.id !== args.providerThread.id) {
+          return yield* Effect.fail("This provider session already hosts another thread.");
+        }
+        if (active !== undefined || startReserved) {
+          return yield* Effect.fail("Cannot replace the provider thread while a turn is active.");
         }
         const loaded = yield* loadThread(args.providerThread, threadId);
         threadState = loaded;
@@ -2010,7 +2109,18 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             }
             const text = yield* buildUserText(args.message, turn.readablePaths);
             const steer = { id: args.message.messageId, text };
-            const accepted = yield* Effect.sync(() => turn.steering.accept(steer));
+            const accepted = yield* Effect.sync(() => {
+              if (!turn.steering.accept(steer)) return false;
+              Queue.offerUnsafe(events, {
+                type: "steer.updated",
+                driver,
+                threadId: args.threadId,
+                runId: args.runId,
+                messageId: args.message.messageId,
+                status: "pending",
+              });
+              return true;
+            });
             if (!accepted) {
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                 driver,
@@ -2018,14 +2128,6 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
                 providerTurnId: args.providerTurnId,
               });
             }
-            yield* emit({
-              type: "steer.updated",
-              driver,
-              threadId: args.threadId,
-              runId: args.runId,
-              messageId: args.message.messageId,
-              status: "pending",
-            });
           },
           (effect, args) =>
             effect.pipe(
@@ -2239,12 +2341,14 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           ),
       };
 
-      yield* Effect.addFinalizer(() =>
+      yield* Scope.addFinalizer(
+        scope,
         Effect.gen(function* () {
           closed = true;
-          if (active !== undefined) {
-            yield* Deferred.succeed(active.interrupt, undefined).pipe(Effect.asVoid);
-            yield* Deferred.await(active.done).pipe(Effect.ignore);
+          const turn = active;
+          if (turn !== undefined) {
+            yield* Deferred.succeed(turn.interrupt, undefined).pipe(Effect.asVoid);
+            yield* Deferred.await(turn.done).pipe(Effect.ignore);
           }
           yield* Queue.shutdown(events);
         }),

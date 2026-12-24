@@ -80,7 +80,47 @@ export interface DirectApiInstructionsInput {
   readonly model?: string;
   readonly platform?: NodeJS.Platform;
   readonly date?: string;
+  readonly tools: ReadonlyArray<string>;
 }
+
+const formatToolNames = (names: ReadonlyArray<string>): string => {
+  const last = names.at(-1)!;
+  return names.length === 1 ? last : `${names.slice(0, -1).join(", ")} and ${last}`;
+};
+
+const toolsSection = (offered: ReadonlyArray<string>): string => {
+  const available = new Set(offered);
+  const has = (name: string) => available.has(name);
+  const editTools = ["edit_file", "write_file"].filter(has);
+  const shell = has("shell");
+  const preferred = ["read_file", "list_files", "edit_file", "write_file"].filter(has);
+  const findTools = ["search_files", "list_files"].filter(has);
+  const lines: Array<string> = [];
+  if (preferred.length > 0) {
+    if (shell) {
+      lines.push(`- Prefer ${formatToolNames(preferred)} over shell commands.`);
+    } else if (editTools.length > 0) {
+      lines.push(`- Use ${formatToolNames(preferred)} to inspect and change files.`);
+    } else {
+      lines.push(`- Use ${formatToolNames(preferred)} to inspect files.`);
+    }
+  }
+  if (has("read_file") && editTools.length > 0) {
+    lines.push("- Read a file before you edit it.");
+  }
+  if (findTools.length > 0) {
+    lines.push(
+      shell
+        ? `- Use ${findTools.join(" or ")} to find files instead of shell commands.`
+        : `- Use ${findTools.join(" or ")} to find files.`,
+    );
+  }
+  if (shell && editTools.length > 0) {
+    lines.push("- Run tests after you change code.");
+  }
+  lines.push("- Be concise and answer what the user asked.");
+  return ["## Tools", ...lines].join("\n");
+};
 
 export const buildDirectApiInstructions = Effect.fn("DirectApiInstructions.build")(function* (
   input: DirectApiInstructionsInput,
@@ -105,16 +145,7 @@ export const buildDirectApiInstructions = Effect.fn("DirectApiInstructions.build
       ...(input.model === undefined ? [] : [`- Model: ${input.model}`]),
     ].join("\n"),
   );
-  sections.push(
-    [
-      "## Tools",
-      "- Prefer read_file, list_files, edit_file and write_file over shell commands.",
-      "- Read a file before you edit it.",
-      "- Use search_files or list_files to find files instead of shell commands.",
-      "- Run tests after you change code.",
-      "- Be concise and answer what the user asked.",
-    ].join("\n"),
-  );
+  sections.push(toolsSection(input.tools));
   if (planning) {
     sections.push(
       [

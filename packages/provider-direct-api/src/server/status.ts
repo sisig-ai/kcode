@@ -229,7 +229,12 @@ export const checkDirectApiProviderStatus = Effect.fn("DirectApiStatus.check")(f
     checkedAt,
     installed: true,
     status: "ready",
-    auth: { status: "authenticated" },
+    auth: {
+      status:
+        typeof settings.apiKey === "string" && settings.apiKey.trim().length > 0
+          ? "authenticated"
+          : "unknown",
+    },
     models: modelsFor(settings, discovered),
   });
 });

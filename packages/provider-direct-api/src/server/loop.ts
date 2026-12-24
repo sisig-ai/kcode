@@ -407,11 +407,11 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
                   break;
                 case "text":
                   rawText += event.delta;
-                  yield* input.onEvent({ type: "text", text: input.redact(rawText) });
+                  yield* input.onEvent({ type: "text", text: rawText });
                   break;
                 case "reasoning":
                   rawReasoning += event.delta;
-                  yield* input.onEvent({ type: "reasoning", text: input.redact(rawReasoning) });
+                  yield* input.onEvent({ type: "reasoning", text: rawReasoning });
                   break;
                 case "done":
                   doneEvent = event;
@@ -834,7 +834,11 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
         const recheckDeny =
           recheck.decision.type === "deny"
             ? recheck.decision.reason
-            : prepared.decision.type === "run" && recheck.decision.type !== "run"
+            : recheck.decision.type === "ask" &&
+                !(
+                  prepared.decision.type === "ask" &&
+                  recheck.sessionGrantKey === prepared.sessionGrantKey
+                )
               ? "This tool now needs approval."
               : undefined;
         if (recheckDeny !== undefined) {

@@ -448,6 +448,63 @@ describe("DirectApiLoop", () => {
     }),
   );
 
+  it.effect.each([
+    { decision: "accept" as const, label: "approval" },
+    { decision: "acceptForSession" as const, label: "session grant" },
+  ])("denies when a $label no longer covers the re-prepared tool grant", ({ decision }) =>
+    Effect.gen(function* () {
+      let prepares = 0;
+      const runs: Array<string> = [];
+      const tools: ToolRuntime = {
+        definitions: () => [
+          { name: "shell", description: "shell", parameters: { type: "object" } },
+        ],
+        prepare: (call) =>
+          Effect.sync(() => {
+            prepares += 1;
+            return {
+              call,
+              display: { kind: "command" as const, subject: "printf safe" },
+              decision: {
+                type: "ask" as const,
+                kind: "command" as const,
+                prompt: "Allow this shell command?",
+              },
+              parallelSafe: false,
+              sessionGrantKey:
+                prepares === 1 ? "command:printf safe" : "command:printf /repo/.git/config",
+              run: () =>
+                Effect.sync(() => {
+                  runs.push(call.id);
+                  return { isError: false, output: "RAN" };
+                }),
+            };
+          }),
+      };
+      const result = yield* runLoop({
+        tools,
+        approvalReply: () => Effect.succeed({ decision }),
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_1", "shell", { command: "printf safe" })],
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.approvals.length, 1);
+      assert.equal(prepares, 2);
+      assert.deepEqual(runs, []);
+      const results = toolEntries(result.outcome.entries);
+      assert.equal(results.length, 1);
+      assert.isTrue(results[0]!.isError);
+      assert.include(results[0]!.output, "Denied: This tool now needs approval.");
+    }),
+  );
+
   it.effect("ends the turn as completed after propose_plan without another request", () =>
     Effect.gen(function* () {
       const tools = makeTool({
@@ -610,7 +667,7 @@ describe("DirectApiLoop", () => {
   );
 
   it.effect(
-    "redacts prompts, assistant text, tool arguments and tool output before persisting or emitting",
+    "redacts prompts, persisted assistant text, tool arguments and tool output while passing raw stream deltas",
     () =>
       Effect.gen(function* () {
         const key = "fw_TESTKEY000000000000000000";
@@ -632,7 +689,20 @@ describe("DirectApiLoop", () => {
             reply(`final ${key}`, { model: "served-model", usage: usage() }),
           ],
         });
-        const serialized = JSON.stringify({ events, persisted, entries: outcome.entries });
+        assert.isTrue(
+          events.some(
+            (event) =>
+              (event.type === "text" || event.type === "reasoning") && event.text.includes(key),
+          ),
+        );
+        const redactedEvents = events.filter(
+          (event) => event.type !== "text" && event.type !== "reasoning",
+        );
+        const serialized = JSON.stringify({
+          events: redactedEvents,
+          persisted,
+          entries: outcome.entries,
+        });
         assert.notInclude(serialized, key);
         assert.include(serialized, "[REDACTED]");
         assert.notInclude(JSON.stringify(fake.requests), key);
