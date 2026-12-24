@@ -469,6 +469,32 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     const live = makeThread(ThreadId.make("thread:purge-live"), now);
     yield* writeThread(deleted, now);
     yield* writeThread(live, now);
+    const sql = yield* SqlClient.SqlClient;
+    const transcriptCount =
+      (table: "provider_transcripts" | "provider_transcript_entries") => (threadId: ThreadId) =>
+        sql<{ readonly count: number }>`
+        SELECT COUNT(*) AS count FROM ${sql(table)} WHERE thread_id = ${threadId}
+      `.pipe(Effect.map((rows) => rows[0]?.count ?? 0));
+    const transcriptHeaderCount = transcriptCount("provider_transcripts");
+    const transcriptEntryCount = transcriptCount("provider_transcript_entries");
+    for (const thread of [deleted, live]) {
+      const nativeThreadId = `native:${thread.id}`;
+      const createdAt = DateTime.formatIso(now);
+      yield* sql`
+        INSERT INTO provider_transcripts (
+          provider_instance_id, native_thread_id, thread_id, created_at
+        ) VALUES ('codex', ${nativeThreadId}, ${thread.id}, ${createdAt})
+      `;
+      yield* sql`
+        INSERT INTO provider_transcript_entries (
+          provider_instance_id, native_thread_id, thread_id, sequence, native_turn_id, payload_json,
+          created_at
+        ) VALUES (
+          'codex', ${nativeThreadId}, ${thread.id}, 1, 'turn-1',
+          ${JSON.stringify({ role: "user", text: `secret in ${thread.id}` })}, ${createdAt}
+        )
+      `;
+    }
     const liveProjection = yield* projections.getThreadProjection(live.id);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 1);
 
@@ -476,6 +502,10 @@ it.effect("a deleted thread keeps only its tombstone", () =>
     assert.isAbove(yield* maintenance.purgeDeletedThread(deleted.id), 0);
 
     assert.equal(yield* contentRowCount(deleted.id), 0);
+    assert.equal(yield* transcriptEntryCount(deleted.id), 0);
+    assert.equal(yield* transcriptEntryCount(live.id), 1);
+    assert.equal(yield* transcriptHeaderCount(deleted.id), 1);
+    assert.equal(yield* transcriptHeaderCount(live.id), 1);
     assert.equal(yield* searchMatches("secret in thread:purge-deleted"), 0);
     assert.deepEqual(yield* remainingEventIds(deleted.id), [
       "event:purge:thread:purge-deleted",

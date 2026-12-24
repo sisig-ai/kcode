@@ -71,8 +71,8 @@ export const DELETED_THREAD_TITLE = "Deleted thread";
 
 // Every thread_id table that holds conversation text. The thread row stays as the tombstone, and
 // the metadata that storage cleanup and usage history still read (checkpoints, provider sessions,
-// provider turns, run attempts, context transfers) stays with it. Storage cleanup removes the
-// checkpoint rows itself, once the refs they name are gone.
+// provider turns, provider transcript headers, run attempts, context transfers) stays with it.
+// Storage cleanup removes the checkpoint rows itself, once the refs they name are gone.
 export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_turn_item_positions",
   "orchestration_v2_projection_turn_items",
@@ -84,6 +84,7 @@ export const DELETED_THREAD_CONTENT_TABLES = [
   "orchestration_v2_projection_runtime_requests",
   "orchestration_v2_projection_plans",
   "mcp_app_model_context",
+  "provider_transcript_entries",
   // A legacy thread's transcript source; deleting it means the importer has nothing to restore.
   "projection_thread_messages",
 ] as const;

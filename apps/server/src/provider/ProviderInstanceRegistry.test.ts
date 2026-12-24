@@ -212,7 +212,10 @@ describe("ProviderInstanceRegistry — multi-instance codex slice", () => {
     ),
     Layer.provideMerge(layerBaseInfra),
   );
-  const layerBase = ProviderHostLive.layer.pipe(Layer.provideMerge(layerBaseDeps));
+  const layerBase = ProviderHostLive.layer.pipe(
+    Layer.provideMerge(layerBaseDeps),
+    Layer.provideMerge(SqlitePersistence.layerMemory),
+  );
   const layerTest = ProviderOrchestrationAdapterInfrastructure.layer.pipe(
     Layer.provide(SqlitePersistence.layerMemory),
     Layer.provideMerge(PortScanner.layerTest),

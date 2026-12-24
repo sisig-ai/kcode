@@ -716,6 +716,8 @@ const make = Effect.gen(function* () {
       yield* sql`DELETE FROM orchestration_v2_projection_provider_sessions WHERE thread_id = ${threadId}`;
       yield* sql`DELETE FROM orchestration_v2_projection_provider_session_bindings WHERE thread_id = ${threadId}`;
       yield* sql`DELETE FROM orchestration_v2_projection_run_attempts WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM provider_transcript_entries WHERE thread_id = ${threadId}`;
+      yield* sql`DELETE FROM provider_transcripts WHERE thread_id = ${threadId}`;
       const rows = yield* sql<{ readonly payloadJson: string }>`
         SELECT payload_json AS "payloadJson"
         FROM orchestration_v2_projection_threads

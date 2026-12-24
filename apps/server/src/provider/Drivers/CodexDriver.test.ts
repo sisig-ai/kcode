@@ -46,6 +46,7 @@ import * as CodexAdapterSupport from "../../orchestration-v2/Adapters/CodexAdapt
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import * as PortScanner from "../../preview/PortScanner.ts";
+import * as SqlitePersistence from "../../persistence/Sqlite.ts";
 import * as ProviderCredentialStore from "../ProviderCredentialStore.ts";
 import * as ProviderHostLive from "../ProviderHostLive.ts";
 
@@ -108,6 +109,7 @@ const layerTest = ProviderHostLive.layer.pipe(
   ),
   Layer.provideMerge(ServerSecretStore.layer),
   Layer.provideMerge(layerDeps),
+  Layer.provideMerge(SqlitePersistence.layerMemory),
 );
 
 // The `#!/bin/sh` stub below cannot be resolved as an executable on Windows.

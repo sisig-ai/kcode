@@ -448,6 +448,23 @@ const seedSuite = (machine: Machine, options: { readonly providerSessions?: bool
           payload_json = json_set(payload_json, '$.activeProviderThreadId', 'provider-thread-1')
       WHERE thread_id = ${chatThread}
     `;
+    yield* machine.sql`
+      INSERT INTO provider_transcripts (
+        provider_instance_id, native_thread_id, thread_id, created_at
+      ) VALUES (
+        ${providerInstanceId}, 'native-provider-thread-1', ${chatThread},
+        '2026-01-02T00:00:00.000Z'
+      )
+    `;
+    yield* machine.sql`
+      INSERT INTO provider_transcript_entries (
+        provider_instance_id, native_thread_id, thread_id, sequence, native_turn_id, payload_json,
+        created_at
+      ) VALUES (
+        ${providerInstanceId}, 'native-provider-thread-1', ${chatThread}, 1, 'turn-1',
+        '{"role":"user","text":"Plan the release."}', '2026-01-02T00:00:00.000Z'
+      )
+    `;
   });
 
 const providerSessionCount = (machine: Machine) =>
@@ -458,6 +475,17 @@ const providerSessionCount = (machine: Machine) =>
         + (SELECT COUNT(*) FROM orchestration_v2_projection_provider_sessions WHERE thread_id = ${chatThread})
         + (SELECT COUNT(*) FROM orchestration_v2_projection_provider_turns WHERE thread_id = ${chatThread})
         + (SELECT COUNT(*) FROM orchestration_v2_projection_run_attempts WHERE thread_id = ${chatThread})
+        AS count
+    `;
+    return row?.count ?? 0;
+  });
+
+const transcriptCount = (machine: Machine) =>
+  Effect.gen(function* () {
+    const [row] = yield* machine.sql<{ readonly count: number }>`
+      SELECT
+        (SELECT COUNT(*) FROM provider_transcripts WHERE thread_id = ${chatThread})
+        + (SELECT COUNT(*) FROM provider_transcript_entries WHERE thread_id = ${chatThread})
         AS count
     `;
     return row?.count ?? 0;
@@ -532,6 +560,7 @@ it.live(
         // Nothing here reads the chat's projection while the local provider rows are present: those
         // payloads are this machine's own business, and nothing in a move parses them.
         assert.isAtLeast(yield* providerSessionCount(a), 4);
+        assert.strictEqual(yield* transcriptCount(a), 2);
         assert.strictEqual(yield* activeProviderThreadIdOf(a), "provider-thread-1");
         yield* linkTo(a.links, b.served, "full-access");
         yield* linkTo(b.links, a.served, "full-access");
@@ -608,6 +637,7 @@ it.live(
         );
         // Provider sessions name processes here, so they never travel; the target starts fresh.
         assert.strictEqual(yield* providerSessionCount(b), 0);
+        assert.strictEqual(yield* transcriptCount(b), 0);
         assert.strictEqual(yield* activeProviderThreadIdOf(b), null);
         // The chat arrived before the project it names did: the import creates it, so the chat can
         // take a turn here rather than being refused for a project this machine never made.
@@ -649,6 +679,7 @@ it.live(
         // This machine's own provider sessions for the chat are dropped on the way back in, so the
         // chat's next turn opens a session here rather than resuming one that no longer exists.
         assert.strictEqual(yield* providerSessionCount(a), 0);
+        assert.strictEqual(yield* transcriptCount(a), 0);
         assert.strictEqual(yield* activeProviderThreadIdOf(a), null);
         assert.deepStrictEqual(
           (yield* a.orchestrator.getThreadProjection(chatThread)).messages.map(
@@ -742,6 +773,7 @@ it.live(
         // Nothing here reads the chat's projection while the local provider rows are present: those
         // payloads are this machine's own business, and nothing in a move parses them.
         assert.isAtLeast(yield* providerSessionCount(a), 4);
+        assert.strictEqual(yield* transcriptCount(a), 2);
         assert.strictEqual(yield* activeProviderThreadIdOf(a), "provider-thread-1");
         yield* linkTo(a.links, b.served, "full-access");
         yield* linkTo(b.links, a.served, "full-access");
