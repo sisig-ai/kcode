@@ -9,6 +9,11 @@ import { CursorDriver, type CursorDriverEnv } from "@kcode/provider-cursor/serve
 import { FxDriver, type FxDriverEnv } from "@kcode/provider-fx/server";
 import { OpenCodeDriver, type OpenCodeDriverEnv } from "@kcode/provider-opencode/server/driver";
 import { MuseDriver, type MuseDriverEnv } from "@kcode/provider-muse/server/driver";
+import {
+  AnthropicCompatibleDriver,
+  OpenAICompatibleDriver,
+  type DirectApiDriverEnv,
+} from "@kcode/provider-direct-api/server/driver";
 import { PiDriver, type PiDriverEnv } from "@kcode/provider-pi/server/driver";
 import type { AnyProviderDriver, ProviderUsageReaderEnv } from "@kcode/provider-core/server/driver";
 import { KiroDriver, type KiroDriverEnv } from "@kcode/provider-kiro/server";
@@ -23,7 +28,8 @@ export type BuiltInDriversEnv =
   | KiroDriverEnv
   | OpenCodeDriverEnv
   | PiDriverEnv
-  | MuseDriverEnv;
+  | MuseDriverEnv
+  | DirectApiDriverEnv;
 
 export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv>> = [
   CodexDriver,
@@ -35,6 +41,8 @@ export const BUILT_IN_DRIVERS: ReadonlyArray<AnyProviderDriver<BuiltInDriversEnv
   KiroDriver,
   PiDriver,
   MuseDriver,
+  OpenAICompatibleDriver,
+  AnthropicCompatibleDriver,
   AcpRegistryDriver,
 ];
 

@@ -1,0 +1,153 @@
+import { isCoordinatorRole } from "@kcode/contracts";
+import type { ProviderAdapterRuntimePolicy } from "@kcode/provider-core/server/ProviderAdapter";
+import {
+  buildAgentInstructionsBlock,
+  buildCoordinatorUserInstructions,
+  buildWorkspaceInstructions,
+} from "@kcode/provider-core/server/runtimeInstructions";
+import * as HostProcess from "@kcode/shared/HostProcess";
+import * as DateTime from "effect/DateTime";
+import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
+import * as Path from "effect/Path";
+import * as Result from "effect/Result";
+
+const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
+const textEncoder = new TextEncoder();
+
+const truncateToBytes = (text: string, maxBytes: number): string => {
+  if (textEncoder.encode(text).length <= maxBytes) return text;
+  const suffix = "\n\n[Project instructions truncated.]";
+  const budget = Math.max(0, maxBytes - textEncoder.encode(suffix).length);
+  let result = "";
+  let bytes = 0;
+  for (const character of text) {
+    const size = textEncoder.encode(character).length;
+    if (bytes + size > budget) break;
+    result += character;
+    bytes += size;
+  }
+  return `${result}${suffix}`;
+};
+
+const isReadOnlySandbox = (policy: ProviderAdapterRuntimePolicy): boolean => {
+  const sandbox = policy.sandboxPolicy;
+  return (
+    typeof sandbox === "object" &&
+    sandbox !== null &&
+    !Array.isArray(sandbox) &&
+    (sandbox as Record<string, unknown>).type === "readOnly"
+  );
+};
+
+const readOptionalFile = (
+  fileSystem: FileSystem.FileSystem,
+  target: string,
+): Effect.Effect<string | undefined> =>
+  Effect.result(fileSystem.readFileString(target)).pipe(
+    Effect.map((result) => (Result.isSuccess(result) ? result.success : undefined)),
+  );
+
+const readProjectInstructions = Effect.fnUntraced(function* (
+  cwd: string,
+): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem | Path.Path> {
+  const fileSystem = yield* FileSystem.FileSystem;
+  const path = yield* Path.Path;
+  const agentsPath = path.join(cwd, "AGENTS.md");
+  const followInclude = Effect.fnUntraced(function* (
+    text: string,
+  ): Effect.fn.Return<string | undefined, never, FileSystem.FileSystem> {
+    if (text.trim() !== "@AGENTS.md") return text;
+    const included = yield* readOptionalFile(fileSystem, agentsPath);
+    if (included === undefined || included.trim() === "@AGENTS.md") return undefined;
+    return included;
+  });
+  const agents = yield* readOptionalFile(fileSystem, agentsPath);
+  if (agents !== undefined) {
+    const content = yield* followInclude(agents);
+    return content === undefined ? undefined : truncateToBytes(content, INSTRUCTIONS_MAX_BYTES);
+  }
+  const claude = yield* readOptionalFile(fileSystem, path.join(cwd, "CLAUDE.md"));
+  if (claude === undefined) return undefined;
+  const content = yield* followInclude(claude);
+  return content === undefined ? undefined : truncateToBytes(content, INSTRUCTIONS_MAX_BYTES);
+});
+
+export interface DirectApiInstructionsInput {
+  readonly cwd: string;
+  readonly runtimePolicy: ProviderAdapterRuntimePolicy;
+  readonly providerLabel: string;
+  readonly model?: string;
+  readonly platform?: NodeJS.Platform;
+  readonly date?: string;
+}
+
+export const buildDirectApiInstructions = Effect.fn("DirectApiInstructions.build")(function* (
+  input: DirectApiInstructionsInput,
+): Effect.fn.Return<string, never, FileSystem.FileSystem | Path.Path> {
+  const platform = input.platform ?? (yield* HostProcess.Platform);
+  const date = input.date ?? DateTime.formatIsoDateUtc(yield* DateTime.now);
+  const coordinator = isCoordinatorRole(input.runtimePolicy.agentRole);
+  const planning = input.runtimePolicy.interactionMode === "plan";
+  const planToolAvailable = planning && !coordinator && !isReadOnlySandbox(input.runtimePolicy);
+  const projectInstructions = yield* readProjectInstructions(input.cwd);
+
+  const sections: Array<string> = [];
+  sections.push(
+    `You are a coding assistant working in KCode through the ${input.providerLabel} provider. KCode runs the agent loop and calls the model API; there is no separate CLI agent.`,
+  );
+  sections.push(
+    [
+      "## Environment",
+      `- Working directory: ${input.cwd}`,
+      `- Platform: ${platform}`,
+      `- Date: ${date} (UTC)`,
+      ...(input.model === undefined ? [] : [`- Model: ${input.model}`]),
+    ].join("\n"),
+  );
+  sections.push(
+    [
+      "## Tools",
+      "- Prefer read_file, list_files, edit_file and write_file over shell commands.",
+      "- Read a file before you edit it.",
+      "- Use search_files or list_files to find files instead of shell commands.",
+      "- Run tests after you change code.",
+      "- Be concise and answer what the user asked.",
+    ].join("\n"),
+  );
+  if (planning) {
+    sections.push(
+      [
+        "## Plan mode",
+        "You are in plan mode. Investigate with read-only actions and do not edit files or run commands.",
+        planToolAvailable
+          ? "When the requirements are clear, call propose_plan with the complete implementation plan and do not start implementing it."
+          : "When the requirements are clear, present a concrete implementation plan in your reply and do not start implementing it.",
+      ].join("\n"),
+    );
+  }
+  if (coordinator) {
+    sections.push(
+      "KCode's tools for threads, memory and Suites are not available with this provider yet. You can read files and answer; you cannot run commands, change files, or start threads.",
+    );
+  }
+  if (projectInstructions !== undefined && projectInstructions.trim().length > 0) {
+    sections.push(
+      `<project_instructions>\nInstructions from this project's root instruction file. Follow them alongside the instructions above.\n\n${projectInstructions}\n</project_instructions>`,
+    );
+  }
+  const workspace = buildWorkspaceInstructions(input.runtimePolicy);
+  if (workspace.length > 0) sections.push(workspace);
+  const standing = buildCoordinatorUserInstructions(
+    input.runtimePolicy.agentRole,
+    input.runtimePolicy.maestroInstructions,
+  );
+  if (standing.length > 0) sections.push(standing);
+  const agentInstructions = buildAgentInstructionsBlock({
+    content: input.runtimePolicy.agentInstructions,
+    replaceGlobal: input.runtimePolicy.replaceGlobalAgentInstructions === true,
+    globalFileSkipped: false,
+  });
+  if (agentInstructions.length > 0) sections.push(agentInstructions);
+  return sections.join("\n\n");
+});
