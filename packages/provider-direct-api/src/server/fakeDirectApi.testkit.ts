@@ -138,7 +138,7 @@ export const doneEvent = (fields: DoneFields = {}): WireEvent => ({
   usage: fields.usage,
 });
 
-export const eventsResponse = (events: ReadonlyArray<WireEvent>): FakeResponse => ({
+const eventsResponse = (events: ReadonlyArray<WireEvent>): FakeResponse => ({
   type: "events",
   events,
 });
@@ -229,16 +229,3 @@ export const blockedResponse = (input: {
       ),
     ),
 });
-
-export const failure =
-  (message: string): FakeStreamFactory =>
-  () =>
-    Stream.fail(
-      new DirectApiError({
-        kind: "server",
-        detail: message,
-        status: 500,
-        retryable: false,
-        retryAfterMs: null,
-      }),
-    );

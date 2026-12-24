@@ -12,6 +12,8 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 
+import { isReadOnlySandbox } from "./tools/policy.ts";
+
 const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
 const textEncoder = new TextEncoder();
 
@@ -28,16 +30,6 @@ const truncateToBytes = (text: string, maxBytes: number): string => {
     bytes += size;
   }
   return `${result}${suffix}`;
-};
-
-const isReadOnlySandbox = (policy: ProviderAdapterRuntimePolicy): boolean => {
-  const sandbox = policy.sandboxPolicy;
-  return (
-    typeof sandbox === "object" &&
-    sandbox !== null &&
-    !Array.isArray(sandbox) &&
-    (sandbox as Record<string, unknown>).type === "readOnly"
-  );
 };
 
 const readOptionalFile = (

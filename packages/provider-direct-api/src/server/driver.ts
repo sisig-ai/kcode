@@ -63,7 +63,7 @@ interface DirectApiDriverOptions<Config extends DirectApiSettingsShape> {
   readonly schema: Schema.Codec<Config, unknown>;
 }
 
-export const makeDirectApiDriver = <Config extends DirectApiSettingsShape>(
+const makeDirectApiDriver = <Config extends DirectApiSettingsShape>(
   input: DirectApiDriverOptions<Config>,
 ): ProviderDriver<Config, DirectApiDriverEnv> => {
   const decodeConfig = Schema.decodeSync(input.schema);

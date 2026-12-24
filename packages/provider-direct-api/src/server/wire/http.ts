@@ -25,9 +25,9 @@ export interface StreamDecoder {
 
 export type EndpointKind = "generate" | "models";
 
-export const MAX_RETRIES = 5;
-export const RESPONSE_TIMEOUT = Duration.minutes(5);
-export const STREAM_IDLE_TIMEOUT = Duration.minutes(5);
+const MAX_RETRIES = 5;
+const RESPONSE_TIMEOUT = Duration.minutes(5);
+const STREAM_IDLE_TIMEOUT = Duration.minutes(5);
 export const LIST_MODELS_TIMEOUT = Duration.seconds(15);
 
 const MAX_RETRY_DELAY_MS = 30_000;
@@ -129,7 +129,7 @@ export const protocolError = (
     retryAfterMs: null,
   });
 
-export const mapHttpClientError = (
+const mapHttpClientError = (
   connection: DirectApiConnection,
   redact: Redact,
   error: HttpClientError.HttpClientError,
