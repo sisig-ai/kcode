@@ -351,7 +351,6 @@ export interface WikiScopeAdapter {
   ) => Effect.Effect<string | null, SqlError.SqlError>;
 }
 
-
 interface RunResult {
   dropped: Array<{ quote: string | null; reason: string }>;
   findings: Finding[];
@@ -654,29 +653,32 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
     readonly plannedRuns: ReadonlyArray<WikiStore.WikiRunRow>;
     readonly pages: ReadonlyArray<WikiStore.WikiPageRow>;
     readonly epoch: number;
+    readonly coverPendingPlans: boolean;
   }) => {
     const pageBySlug = new Map(input.pages.map((page) => [page.slug, page]));
     const pendingById = new Map(input.pendingClaims.map((claim) => [claim.claimId, claim]));
     const covered = new Set<string>();
-    for (const run of input.plannedRuns) {
-      if (run.epoch !== input.epoch) continue;
-      for (const plan of parsePlans(run.planJson)) {
-        if (plan.outcome !== "pending") continue;
-        const existing = pageBySlug.get(plan.slug) ?? null;
-        const sameBase = plan.isNew
-          ? existing === null && plan.baseRevision === 0
-          : existing !== null &&
-            existing.state === "active" &&
-            existing.pageId === plan.pageId &&
-            existing.revision === plan.baseRevision;
-        if (!sameBase) continue;
-        const allUsedCurrent = plan.used.every((used) => {
-          const claim = pendingById.get(used.claimId);
-          return claim !== undefined && isCurrentClaim(claim, input.loaded.currentSources);
-        });
-        if (!allUsedCurrent) continue;
-        for (const used of plan.used) covered.add(used.claimId);
-        for (const unused of plan.unused) covered.add(unused.claimId);
+    if (input.coverPendingPlans) {
+      for (const run of input.plannedRuns) {
+        if (run.epoch !== input.epoch) continue;
+        for (const plan of parsePlans(run.planJson)) {
+          if (plan.outcome !== "pending") continue;
+          const existing = pageBySlug.get(plan.slug) ?? null;
+          const sameBase = plan.isNew
+            ? existing === null && plan.baseRevision === 0
+            : existing !== null &&
+              existing.state === "active" &&
+              existing.pageId === plan.pageId &&
+              existing.revision === plan.baseRevision;
+          if (!sameBase) continue;
+          const allUsedCurrent = plan.used.every((used) => {
+            const claim = pendingById.get(used.claimId);
+            return claim !== undefined && isCurrentClaim(claim, input.loaded.currentSources);
+          });
+          if (!allUsedCurrent) continue;
+          for (const used of plan.used) covered.add(used.claimId);
+          for (const unused of plan.unused) covered.add(unused.claimId);
+        }
       }
     }
     const bySlug = new Map<string, WikiStore.WikiClaimRow[]>();
@@ -1301,38 +1303,36 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
           plannedRuns,
           pages,
           epoch: epochForCheck,
+          coverPendingPlans: !info.autoApply,
         });
         if (pendingWork.bySlug.size === 0) return { runId: null, started: false };
-        if (info.autoApply) {
-          const reviewOwned = reviewOwnedClaims(
-            yield* WikiStore.listAllRuns(scopeOf(scopeId)).pipe(
-              Effect.mapError(
-                () => new SuiteWikiError({ reason: "Could not start the wiki run." }),
+        const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
+          Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
+        );
+        const attemptedSlugs =
+          latestIngest?.state === "planned"
+            ? new Set(parsePlans(latestIngest.planJson).map((plan) => plan.slug))
+            : new Set<string>();
+        const reviewOwned = info.autoApply
+          ? reviewOwnedClaims(
+              yield* WikiStore.listAllRuns(scopeOf(scopeId)).pipe(
+                Effect.mapError(
+                  () => new SuiteWikiError({ reason: "Could not start the wiki run." }),
+                ),
               ),
-            ),
-            null,
+              null,
+            )
+          : null;
+        const waitingWork = [...pendingWork.bySlug.values()]
+          .flat()
+          .filter(
+            (claim) =>
+              !attemptedSlugs.has(claim.targetSlug) &&
+              (reviewOwned === null ||
+                (!reviewOwned.undone.has(claim.claimId) &&
+                  !reviewOwned.reviewable.has(claim.claimId))),
           );
-          const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
-            Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
-          );
-          const attemptedSlugs =
-            latestIngest?.state === "planned"
-              ? new Set(parsePlans(latestIngest.planJson).map((plan) => plan.slug))
-              : new Set<string>();
-          const waitingWork = [...pendingWork.bySlug.values()]
-            .flat()
-            .filter(
-              (claim) =>
-                !reviewOwned.undone.has(claim.claimId) &&
-                !attemptedSlugs.has(claim.targetSlug),
-            );
-          if (waitingWork.length === 0) return { runId: null, started: false };
-        } else {
-          const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
-            Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
-          );
-          if (latestIngest?.state === "planned") return { runId: null, started: false };
-        }
+        if (waitingWork.length === 0) return { runId: null, started: false };
       }
     }
     const epoch = preflightEpoch ?? (yield* adapter.startEpoch(scopeId));
@@ -1988,6 +1988,7 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
             plannedRuns,
             pages: currentPages,
             epoch: input.epoch,
+            coverPendingPlans: !input.info.autoApply,
           });
     const ranked = [...work.bySlug.entries()].sort(
       ([leftSlug, leftClaims], [rightSlug, rightClaims]) => {
