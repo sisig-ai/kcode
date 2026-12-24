@@ -16,6 +16,7 @@ import type {
 import {
   isManagedDriverAllowed,
   isProviderDriverKind,
+  PROVIDER_DISPLAY_NAMES,
   resolveReportedProviderEnabled,
 } from "@kcode/contracts";
 import { normalizeSelectionOptions } from "@kcode/shared/model";
@@ -76,11 +77,11 @@ function providerDisplayLabel(provider: {
   readonly driver: string;
   readonly instanceId: string;
 }): string {
-  if (provider.displayName) return provider.displayName;
-  if (provider.driver === "codex") return "Codex";
-  if (provider.driver === "claudeAgent") return "Claude";
-  if (provider.driver === "pi") return "Pi";
-  return provider.instanceId;
+  const displayName = provider.displayName?.trim();
+  if (displayName) return displayName;
+  return isProviderDriverKind(provider.driver)
+    ? (PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.instanceId)
+    : provider.instanceId;
 }
 
 function isProviderEnabledForProject(

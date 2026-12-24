@@ -8,6 +8,10 @@ import {
 import { acpRegistryClient } from "@kcode/provider-acp-registry/client";
 import { makeProviderClientRegistry, type ProviderIcon } from "@kcode/provider-core/client";
 import { modelShortName } from "@kcode/provider-core/modelShortName";
+import {
+  anthropicCompatibleClient,
+  openAICompatibleClient,
+} from "@kcode/provider-direct-api/client";
 import { cursorClient } from "@kcode/provider-cursor/client";
 import { fxClient } from "@kcode/provider-fx/client";
 import { kiroClient } from "@kcode/provider-kiro/client";
@@ -76,6 +80,8 @@ export const providerClients = makeProviderClientRegistry([
   kiroClient,
   museClient,
   piClient,
+  openAICompatibleClient,
+  anthropicCompatibleClient,
   acpRegistryClient,
 ]);
 

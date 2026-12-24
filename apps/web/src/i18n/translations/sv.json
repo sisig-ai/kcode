@@ -1720,6 +1720,7 @@
   "134dda79db45a126": "Kopiera ID",
   "134f15fef3d90829": "Nästa sida",
   "1353c99d1abbf66b": ["En instans med namnet '", ["id"], "' finns redan."],
+  "7677b91d231fd7d5": "Bas-URL krävs.",
   "135dc50eb50cd920": "Kunde inte glömma länken",
   "1361771d4805f012": [
     [
@@ -5688,6 +5689,7 @@
     ["provider"],
     " i den här miljön."
   ],
+  "9f616036de01737c": "Lägg till en API-nyckel i leverantörens inställningar.",
   "3c51ba8c9b444cd9": "Undanlagda promptar",
   "3c52020b8cfcb384": ["Klona ", ["repository"]],
   "3c5913885f50099a": "Ingen körning matchar filtret.",
@@ -12650,6 +12652,17 @@
   "7fd226b539c077b0": "Tillgänglighetsdata",
   "7fd44b542a653a6b": "Mörkt",
   "7fd508716da071e1": "Komprimera inaktiva trådar",
+  "e49918b37679f2a3": "Bas-URL",
+  "37a6cad342cedf01": "https://api.example.com/v1",
+  "6cb7177b61b4947e": "https://api.example.com",
+  "4805e341c6fb9f3f": "Max utdatatokens",
+  "04c8d55d82baa7b1": "Lämna tomt för att använda slutpunktens standardvärde.",
+  "58133feef9240965": "Lämna tomt för 32 000.",
+  "3c2ff80977815dbe": "Max steg per tur",
+  "db437fa156459ff0": "Modellanrop som KCode tillåter i en tur. Lämna tomt för 100.",
+  "387df29307b4c3f3": "Autentiseringsrubrik",
+  "b745cd3dd4ff91fe": "x-api-key-rubrik",
+  "1d0335cb0d705417": "Authorization: Bearer",
   "7fd6e543b3d475d1": [["value"], " tim"],
   "7fd704ecd22e0262": "Det gick inte att rensa målet.",
   "7fddfd48e477a103": [
@@ -14664,6 +14677,7 @@
   "95edd468c7119d8f": "Kunde inte öppna vyn igen",
   "95f022c48452dc26": "Okänt borttagningsfel i IndexedDB",
   "95fcf13ff18f4fd5": "Modellväljaren är inaktiverad",
+  "eda9e887a52faf32": "Ange bas-URL och API-nyckel i leverantörens inställningar.",
   "95fdc73f6ac30759": "Fjärråtkomst är redan konfigurerad. Ändra nätverksexponeringen där servern startas.",
   "9601411b66e0e2a4": "Återkalla alla andra klienter?",
   "96015c13fbd392b4": "Godkänn behörighetsfrågan för kortkommandot för att fortsätta.",
@@ -15991,6 +16005,8 @@
     ]
   ],
   "a32bedfa7112003e": "Valfri markering som visas i väljaren.",
+  "28e06ecfd22e0d87": "Snabbifyllnad",
+  "4bdb66bfa5bda7ef": "Fyller i slutpunkt och modeller för en känd tjänst.",
   "a338ec1b5745c745": [["count"], " s"],
   "a33947f17a81a235": "Godkänn",
   "a34017c7bb90d72b": "Använd Ta ögonblicksbild i kommandopaletten för att välja ett fönster.",
@@ -17486,6 +17502,7 @@
     "/ 30 s"
   ],
   "b15e00b1295dd698": "This provider is installed but disabled for new sessions in KCode.",
+  "e8e47aa47f3ed89f": "Inte konfigurerad",
   "b16572d1db7ad130": [
     "To import cookies from ",
     {
@@ -21886,6 +21903,9 @@
   "dc8379827614781d": "uppdaterar leverantörer",
   "dc86c8aff6df73a3": ["Ny tråd i aktuellt projekt: Shift+klick (", ["shortcut"], ")"],
   "dc87902396b8ade4": "Bokstäver, siffror, '-' eller '_'.",
+  "fa7986754f87c438": "Anpassad slutpunkt",
+  "2486c7be8fae30ff": "Modell-ID:n",
+  "be69c7fb8adc6d79": "Modell-ID:n som slutpunkten erbjuder, separerade med kommatecken.",
   "dc9a0b68d101e904": "Redan länkad. Om du länkar igen förnyas den med den åtkomst du väljer.",
   "dca14d90e7fef651": ["Kunde inte läsa in tråden: ", ["cause"]],
   "dcb66ca96253d444": "Citera markering i inmatningsfältet",
@@ -23753,6 +23773,7 @@
   "f063a3a6abaf3c2b": "Lista pull requests",
   "f068d785016c5b55": ["Skicka det här meddelandet från ", ["server"], "?"],
   "f07b905ec4f8c3cb": "CLI:t hittades inte i PATH.",
+  "32c709e0be500716": "API-nyckel krävs",
   "f08afb1daf7281d0": "Sidan hittades inte",
   "f08b0edca3adb547": "Den här anslutningen kan inte bläddra bland mappar. Ange en absolut sökväg.",
   "f08f50f15e5fb4d4": "Hantera nyckel",

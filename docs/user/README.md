@@ -106,6 +106,7 @@ KCode is your Agentic Operating System: a centralized, multi-machine control pla
 - [Pi](./providers-pi.md) — Pi setup, extensions, thinking/speed tiers, and folder trust.
 - [Muse Code](./providers-muse.md) — Muse CLI, `META_API_KEY`, and limitations.
 - [fx](./providers-fx.md) — fx backends, effort, skills, and permissions.
+- [OpenAI Compatible and Anthropic Compatible](./providers-direct-api.md) — Direct HTTPS endpoints, Fireworks Nexus, custom endpoints, and permissions.
 - [ACP providers](./providers-acp.md) — ACP Registry agents and local ACP commands.
 
 ### Remote, mobile & integrations

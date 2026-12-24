@@ -27,6 +27,10 @@ export const PROVIDER_CHIP_ICONS: Readonly<
     }
   >
 > = {
+  anthropicCompatibleApi: {
+    source: require("../../assets/context-chip-icons/provider-anthropicCompatibleApi.png"),
+    tintsIcon: true,
+  },
   claudeAgent: {
     source: require("../../assets/context-chip-icons/provider-claudeAgent.png"),
     tintsIcon: false,
@@ -53,6 +57,10 @@ export const PROVIDER_CHIP_ICONS: Readonly<
     source: require("../../assets/context-chip-icons/provider-muse.png"),
     tintsIcon: false,
     accent: "#0081fb",
+  },
+  openaiCompatibleApi: {
+    source: require("../../assets/context-chip-icons/provider-openaiCompatibleApi.png"),
+    tintsIcon: true,
   },
   opencode: {
     source: require("../../assets/context-chip-icons/provider-opencode.png"),

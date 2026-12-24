@@ -91,7 +91,7 @@ The [wiki](./docs/user/suite-wiki.md) is off until you turn it on. It reads only
 
 Run different agents side by side, switch models in the middle of a thread, or let one agent [delegate](./docs/user/subagents.md) to several others at once. A delegate can work in its own Git worktree or on a linked machine.
 
-[Claude Code](./docs/user/providers-claude.md) · [Codex](./docs/user/providers-codex.md) · [Antigravity (Gemini)](./docs/user/providers-antigravity.md) · [OpenCode](./docs/user/providers-opencode.md) · [Pi](./docs/user/providers-pi.md) · [Grok Build](./docs/user/providers-grok.md) · [Kiro](./docs/user/providers-kiro.md) · [Muse Code](./docs/user/providers-muse.md) · [fx](./docs/user/providers-fx.md) · any [ACP](./docs/user/providers-acp.md) agent
+[Claude Code](./docs/user/providers-claude.md) · [Codex](./docs/user/providers-codex.md) · [Antigravity (Gemini)](./docs/user/providers-antigravity.md) · [OpenCode](./docs/user/providers-opencode.md) · [Pi](./docs/user/providers-pi.md) · [Grok Build](./docs/user/providers-grok.md) · [Kiro](./docs/user/providers-kiro.md) · [Muse Code](./docs/user/providers-muse.md) · [fx](./docs/user/providers-fx.md) · [OpenAI/Anthropic Compatible](./docs/user/providers-direct-api.md) · any [ACP](./docs/user/providers-acp.md) agent
 
 KCode does not resell tokens. You sign in to each agent with your own account.
 

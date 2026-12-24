@@ -3,6 +3,8 @@ import type { ImageLoader } from "nitro-ui-renderer/hybrids";
 
 import acpRegistryLight from "./acpRegistry-light.svg";
 import acpRegistryDark from "./acpRegistry-dark.svg";
+import anthropicCompatibleApiLight from "./anthropicCompatibleApi-light.svg";
+import anthropicCompatibleApiDark from "./anthropicCompatibleApi-dark.svg";
 import claudeAgentLight from "./claudeAgent-light.svg";
 import claudeAgentDark from "./claudeAgent-dark.svg";
 import codexLight from "./codex-light.svg";
@@ -17,6 +19,8 @@ import kiroLight from "./kiro-light.svg";
 import kiroDark from "./kiro-dark.svg";
 import museLight from "./muse-light.svg";
 import museDark from "./muse-dark.svg";
+import openaiCompatibleApiLight from "./openaiCompatibleApi-light.svg";
+import openaiCompatibleApiDark from "./openaiCompatibleApi-dark.svg";
 import opencodeLight from "./opencode-light.svg";
 import opencodeDark from "./opencode-dark.svg";
 import openrouterLight from "./openrouter-light.svg";
@@ -27,6 +31,7 @@ import antigravity from "./antigravity.png";
 
 export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoader }> = {
   acpRegistry: { light: acpRegistryLight, dark: acpRegistryDark },
+  anthropicCompatibleApi: { light: anthropicCompatibleApiLight, dark: anthropicCompatibleApiDark },
   claudeAgent: { light: claudeAgentLight, dark: claudeAgentDark },
   codex: { light: codexLight, dark: codexDark },
   cursor: { light: cursorLight, dark: cursorDark },
@@ -34,6 +39,7 @@ export const providerIcons: Record<string, { light: ImageLoader; dark: ImageLoad
   grok: { light: grokLight, dark: grokDark },
   kiro: { light: kiroLight, dark: kiroDark },
   muse: { light: museLight, dark: museDark },
+  openaiCompatibleApi: { light: openaiCompatibleApiLight, dark: openaiCompatibleApiDark },
   opencode: { light: opencodeLight, dark: opencodeDark },
   openrouter: { light: openrouterLight, dark: openrouterDark },
   pi: { light: piLight, dark: piDark },

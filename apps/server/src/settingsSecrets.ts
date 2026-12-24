@@ -18,6 +18,10 @@ import {
 import * as Predicate from "effect/Predicate";
 import { acpRegistryClient } from "@kcode/provider-acp-registry/client";
 import { cursorClient } from "@kcode/provider-cursor/client";
+import {
+  anthropicCompatibleClient,
+  openAICompatibleClient,
+} from "@kcode/provider-direct-api/client";
 import { kiroClient } from "@kcode/provider-kiro/client";
 import { museClient } from "@kcode/provider-muse/client";
 import { openCodeClient } from "@kcode/provider-opencode/client";
@@ -35,7 +39,16 @@ const providerSecretFields = new Map([
   ["codex", secretSettingsFields(CodexSettings)],
   ["claudeAgent", secretSettingsFields(ClaudeSettings)],
   ["antigravity", secretSettingsFields(AntigravitySettings)],
-  ...[cursorClient, kiroClient, museClient, openCodeClient, piClient, acpRegistryClient].map(
+  ...[
+    cursorClient,
+    kiroClient,
+    museClient,
+    openCodeClient,
+    piClient,
+    openAICompatibleClient,
+    anthropicCompatibleClient,
+    acpRegistryClient,
+  ].map(
     (definition) =>
       [definition.driverKind, secretSettingsFields(definition.settingsSchema)] as const,
   ),
@@ -298,6 +311,8 @@ const destination = (url: unknown) => {
 /** Per provider driver, the config field holding a secret and the one naming where it is sent. */
 const providerSecretDestinations = new Map<string, readonly [secret: string, url: string]>([
   [openCodeClient.driverKind, ["serverPassword", "serverUrl"]],
+  [openAICompatibleClient.driverKind, ["apiKey", "baseUrl"]],
+  [anthropicCompatibleClient.driverKind, ["apiKey", "baseUrl"]],
 ]);
 
 /**

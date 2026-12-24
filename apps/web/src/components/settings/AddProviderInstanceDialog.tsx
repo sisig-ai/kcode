@@ -12,7 +12,7 @@ import {
   deriveInstanceId,
 } from "@kcode/client-runtime/provider-instance-ids";
 import { squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
-import type { ProviderClientDefinition } from "@kcode/provider-core/client";
+import type { ProviderClientDefinition, ProviderConfigPreset } from "@kcode/provider-core/client";
 import {
   type AcpRegistrySearchAgent,
   AuthProvidersManageScope,
@@ -50,6 +50,13 @@ import {
   ADD_PROVIDER_WIZARD_STEPS,
   ACP_REGISTRY_WIZARD_STEPS,
   LOCAL_ACP_WIZARD_STEPS,
+  activePresetForConfig,
+  applyModelIdsText,
+  applyPresetConfig,
+  baseUrlProblem,
+  clearPresetConfig,
+  modelIdsTextFromConfig,
+  presetForNewDraft,
   resolveAcpRegistryWizardNavigation,
   resolveWizardNavigation,
   updateProviderIdentityDraft,
@@ -75,6 +82,7 @@ const DRIVER_OPTIONS = providerClients.definitions.filter(
 const FEATURED_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured !== false);
 const MORE_DRIVER_OPTIONS = DRIVER_OPTIONS.filter((option) => option.featured === false);
 const EMPTY_CONFIG_DRAFT: Record<string, unknown> = {};
+const MODEL_IDS_PLACEHOLDER = "auto, glm-5p3";
 function validateInstanceId(
   id: string,
   existing: ReadonlySet<string>,
@@ -183,11 +191,10 @@ export function AddProviderInstanceDialog({
     isManagedDriverAllowed(managedPolicy, option.driverKind),
   );
   const acpRegistryAllowed = isManagedDriverAllowed(managedPolicy, ACP_REGISTRY_DRIVER_KIND);
-  const [driver, setDriver] = useState<ProviderDriverKind>(
-    () =>
-      (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
-      (acpRegistryAllowed ? ACP_REGISTRY_DRIVER_KIND : DEFAULT_DRIVER_KIND),
-  );
+  const initialDriver =
+    (featuredDriverOptions[0] ?? moreDriverOptions[0])?.driverKind ??
+    (acpRegistryAllowed ? ACP_REGISTRY_DRIVER_KIND : DEFAULT_DRIVER_KIND);
+  const [driver, setDriver] = useState<ProviderDriverKind>(initialDriver);
   const [identityByDriver, setIdentityByDriver] = useState<Record<string, ProviderIdentityDraft>>(
     {},
   );
@@ -197,7 +204,15 @@ export function AddProviderInstanceDialog({
   >([]);
   const [isManualAcpConfiguration, setIsManualAcpConfiguration] = useState(false);
   const [showMoreProviders, setShowMoreProviders] = useState(initialShowMoreProviders);
-  const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>({});
+  const [configByDriver, setConfigByDriver] = useState<Record<string, Record<string, unknown>>>(
+    () => {
+      const firstDraft = presetForNewDraft(providerClients.get(initialDriver)?.presets, undefined);
+      return firstDraft === undefined || Object.keys(firstDraft).length === 0
+        ? {}
+        : { [initialDriver]: { ...firstDraft } };
+    },
+  );
+  const [modelIdsDraftByDriver, setModelIdsDraftByDriver] = useState<Record<string, string>>({});
   const [hasAttemptedSubmit, setHasAttemptedSubmit] = useState(false);
   const [isSaving, setIsSaving] = useState(false);
   const [createdInstanceId, setCreatedInstanceId] = useState<ProviderInstanceId | null>(null);
@@ -244,6 +259,19 @@ export function AddProviderInstanceDialog({
   const previewLabel = label.trim() || gt`${{ provider: driverOption.label }} Workspace`;
 
   const configDraft = configByDriver[driver] ?? EMPTY_CONFIG_DRAFT;
+  const presets = driverOption.presets ?? [];
+  const hasPresets = presets.length > 0;
+  const activePreset = hasPresets ? activePresetForConfig(presets, configDraft) : null;
+  const hasModelIdsField = hasPresets && "customModels" in driverOption.settingsSchema.fields;
+  const baseUrlErrorKind =
+    "baseUrl" in driverOption.settingsSchema.fields ? baseUrlProblem(configDraft.baseUrl) : null;
+  const baseUrlError =
+    baseUrlErrorKind === null
+      ? null
+      : baseUrlErrorKind === "required"
+        ? m(msg("Base URL is required."))
+        : m(msg("Enter an http or https URL."));
+  const modelIdsText = modelIdsDraftByDriver[driver] ?? modelIdsTextFromConfig(configDraft);
   const isLocalAcp = isAcpRegistry && isManualAcpConfiguration && configDraft.source === "local";
   const localCommandPath =
     typeof configDraft.commandPath === "string" ? configDraft.commandPath.trim() : "";
@@ -274,9 +302,41 @@ export function AddProviderInstanceDialog({
     });
   };
   const selectDriver = (value: string) => {
-    setDriver(ProviderDriverKind.make(value));
+    const nextDriver = ProviderDriverKind.make(value);
+    setDriver(nextDriver);
+    const nextOption = providerClients.get(nextDriver);
+    setConfigByDriver((existing) => {
+      const nextDraft = presetForNewDraft(nextOption?.presets, existing[value]);
+      if (nextDraft === undefined || nextDraft === existing[value]) return existing;
+      return { ...existing, [value]: { ...nextDraft } };
+    });
+    setModelIdsDraftByDriver((existing) => {
+      if (!(value in existing)) return existing;
+      const next = { ...existing };
+      delete next[value];
+      return next;
+    });
     setIsManualAcpConfiguration(false);
     setHasAttemptedSubmit(false);
+  };
+  const clearModelIdsDraft = () =>
+    setModelIdsDraftByDriver((existing) => {
+      if (!(driver in existing)) return existing;
+      const next = { ...existing };
+      delete next[driver];
+      return next;
+    });
+  const updateModelIds = (text: string) => {
+    setModelIdsDraftByDriver((existing) => ({ ...existing, [driver]: text }));
+    setConfigDraft(applyModelIdsText(configDraft, text));
+  };
+  const applyPreset = (preset: ProviderConfigPreset) => {
+    setConfigDraft(applyPresetConfig(configDraft, preset, presets));
+    clearModelIdsDraft();
+  };
+  const clearPreset = () => {
+    setConfigDraft(clearPresetConfig(configDraft, presets));
+    clearModelIdsDraft();
   };
   const setIdentityDraft = (update: Partial<ProviderIdentityDraft>) => {
     setIdentityByDriver((existing) => ({
@@ -388,7 +448,12 @@ export function AddProviderInstanceDialog({
     if (!readEnvironmentScope(environmentId, AuthProvidersManageScope)) return;
     if (isSaving || createdInstanceId) return;
     setHasAttemptedSubmit(true);
-    if (instanceIdError !== null || (isAcpRegistry && acpSelectionError !== null)) return;
+    if (
+      instanceIdError !== null ||
+      (isAcpRegistry && acpSelectionError !== null) ||
+      baseUrlErrorKind !== null
+    )
+      return;
 
     const config =
       driver === "codex"
@@ -748,19 +813,90 @@ export function AddProviderInstanceDialog({
                 />
               </SettingsGroup>
 
-              {!isAcpRegistry && driverSettingsFields.length > 0 ? (
+              {!isAcpRegistry && (driverSettingsFields.length > 0 || hasPresets) ? (
                 <SettingsGroup variant="plain" className={cn(wizardStep !== 2 && "hidden")}>
+                  {hasPresets ? (
+                    <SettingsRow
+                      title={gt`Quick fill`}
+                      description={gt`Fill the endpoint and models for a known service.`}
+                      control={
+                        <div className="flex flex-wrap gap-2">
+                          {presets.map((preset) => (
+                            <Button
+                              key={preset.id}
+                              type="button"
+                              size="xs"
+                              variant={activePreset?.id === preset.id ? "default" : "outline"}
+                              disabled={isSaving}
+                              onClick={() => applyPreset(preset)}
+                            >
+                              {preset.label}
+                            </Button>
+                          ))}
+                          <Button
+                            type="button"
+                            size="xs"
+                            variant={activePreset === null ? "default" : "outline"}
+                            disabled={isSaving}
+                            onClick={clearPreset}
+                          >
+                            <T>Custom endpoint</T>
+                          </Button>
+                        </div>
+                      }
+                    />
+                  ) : null}
                   <ProviderSettingsForm
                     definition={driverOption}
                     value={configDraft}
                     idPrefix={`add-provider-${driver}`}
                     variant="settings"
                     onChange={setConfigDraft}
+                    errors={
+                      hasAttemptedSubmit && baseUrlError !== null
+                        ? { baseUrl: baseUrlError }
+                        : undefined
+                    }
                     managed={
                       driverLocks && { keys: driverLocks.configKeys, reason: driverLocks.reason }
                     }
                     environmentId={environmentId}
                   />
+                  {hasModelIdsField ? (
+                    <SettingsRow
+                      title={
+                        <label htmlFor={`add-provider-${driver}-model-ids`}>
+                          <T>Model IDs</T>
+                        </label>
+                      }
+                      description={<T>Model IDs this endpoint serves, separated by commas.</T>}
+                      control={
+                        <Input
+                          id={`add-provider-${driver}-model-ids`}
+                          dir="auto"
+                          size="sm"
+                          className="w-full @min-[32rem]/settings-row:w-56"
+                          placeholder={MODEL_IDS_PLACEHOLDER}
+                          spellCheck={false}
+                          value={modelIdsText}
+                          disabled={isSaving}
+                          onChange={(event) => updateModelIds(event.target.value)}
+                          onPaste={(event) => {
+                            const pasted = event.clipboardData.getData("text/plain");
+                            if (!/[\r\n]/.test(pasted)) return;
+                            event.preventDefault();
+                            const input = event.currentTarget;
+                            const start = input.selectionStart ?? modelIdsText.length;
+                            const end = input.selectionEnd ?? modelIdsText.length;
+                            const normalized = pasted.replace(/\r\n|\r|\n/g, ", ");
+                            updateModelIds(
+                              `${modelIdsText.slice(0, start)}${normalized}${modelIdsText.slice(end)}`,
+                            );
+                          }}
+                        />
+                      }
+                    />
+                  ) : null}
                 </SettingsGroup>
               ) : !isAcpRegistry && wizardStep === 2 ? (
                 <div className="grid gap-2">

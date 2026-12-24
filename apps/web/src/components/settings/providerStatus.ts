@@ -1,3 +1,4 @@
+import { isDirectApiProviderDriver } from "@kcode/contracts";
 import type {
   ServerProvider,
   ServerProviderVersionAdvisory,
@@ -84,6 +85,13 @@ export function getProviderSummary(
     };
   }
   if (!provider.installed) {
+    if (isDirectApiProviderDriver(provider.driver)) {
+      return {
+        headline: resolve(msg("Not configured")),
+        detail:
+          provider.message ?? resolve(msg("Set the base URL and API key in provider settings.")),
+      };
+    }
     return {
       headline: resolve(msg({ context: "provider status, CLI is missing" })`Not found`),
       detail: provider.message ?? resolve(msg("CLI not detected on PATH.")),
@@ -91,6 +99,12 @@ export function getProviderSummary(
   }
   if (provider.auth.status === "unauthenticated") {
     const authLabel = providerAuthLabel(provider.auth, resolve);
+    if (isDirectApiProviderDriver(provider.driver)) {
+      return {
+        headline: resolve(msg("API key required")),
+        detail: provider.message ?? resolve(msg("Add an API key in provider settings.")),
+      };
+    }
     return {
       headline: authLabel
         ? resolve(msg`Not authenticated · ${{ method: authLabel }}`)

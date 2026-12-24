@@ -17,6 +17,10 @@ import {
 } from "@kcode/contracts";
 import { acpRegistryClient } from "@kcode/provider-acp-registry/client";
 import { cursorClient } from "@kcode/provider-cursor/client";
+import {
+  anthropicCompatibleClient,
+  openAICompatibleClient,
+} from "@kcode/provider-direct-api/client";
 import { fxClient } from "@kcode/provider-fx/client";
 import { kiroClient } from "@kcode/provider-kiro/client";
 import { museClient } from "@kcode/provider-muse/client";
@@ -48,6 +52,8 @@ const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
   museClient,
   openCodeClient,
   piClient,
+  openAICompatibleClient,
+  anthropicCompatibleClient,
   acpRegistryClient,
 ];
 

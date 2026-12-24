@@ -204,7 +204,9 @@
         "kiro",
         "pi",
         "muse",
-        "acpRegistry"
+        "acpRegistry",
+        "openaiCompatibleApi",
+        "anthropicCompatibleApi"
       ],
       "instances": {
         "claudeAgent": {

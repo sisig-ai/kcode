@@ -1255,6 +1255,101 @@ it.layer(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer))("server settings"
     }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
   );
 
+  it.effect(
+    "keeps direct-API keys in the secret store and clears them when the base URL changes",
+    () =>
+      Effect.gen(function* () {
+        const service = yield* ServerSettingsModule.ServerSettingsService;
+        const config = yield* ServerConfig.ServerConfig;
+        const fs = yield* FileSystem.FileSystem;
+        const store = yield* ServerSecretStore.ServerSecretStore;
+        const apiKey = "fw_TESTKEY000000000000000000";
+        const openai = ProviderInstanceId.make("nexus_openai");
+        const anthropic = ProviderInstanceId.make("nexus_anthropic");
+        const openaiDriver = ProviderDriverKind.make("openaiCompatibleApi");
+        const anthropicDriver = ProviderDriverKind.make("anthropicCompatibleApi");
+        const saved = yield* service.updateSettings({
+          providerInstances: {
+            [openai]: {
+              driver: openaiDriver,
+              config: {
+                baseUrl: "https://api.fireworks.ai/inference/v1",
+                apiKey,
+              },
+            },
+            [anthropic]: {
+              driver: anthropicDriver,
+              config: {
+                baseUrl: "https://api.fireworks.ai/inference",
+                apiKey,
+                authHeader: "bearer",
+              },
+            },
+          },
+        });
+        const configOf = (settings: ServerSettings, id: ProviderInstanceId) =>
+          settings.providerInstances[id]?.config as Record<string, unknown> | undefined;
+        const secretName = (id: ProviderInstanceId, driver: ProviderDriverKind) =>
+          `provider-config-${Buffer.from(id).toString("base64url")}-${Buffer.from(driver).toString("base64url")}-${Buffer.from("apiKey").toString("base64url")}`;
+        assert.isTrue(Option.isSome(yield* store.get(secretName(openai, openaiDriver))));
+        assert.isTrue(Option.isSome(yield* store.get(secretName(anthropic, anthropicDriver))));
+
+        const client = ServerSettingsModule.redactServerSettingsForClient(saved, {
+          secretReferences: true,
+        });
+        const disk = yield* fs.readFileString(config.settingsPath);
+        assert.notInclude(disk, apiKey);
+        assert.notInclude(JSON.stringify(client), apiKey);
+        assert.notInclude(JSON.stringify(encodeServerSettings(client)), apiKey);
+        assert.equal(configOf(client, openai)?.apiKey, SECRET_REDACTED);
+        assert.equal(configOf(client, anthropic)?.apiKey, SECRET_REDACTED);
+
+        const renamed = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: openai,
+          instance: { ...client.providerInstances[openai]!, displayName: "Nexus OpenAI" },
+        });
+        assert.equal(configOf(renamed, openai)?.apiKey, apiKey);
+        assert.isTrue(Option.isSome(yield* store.get(secretName(openai, openaiDriver))));
+
+        const configured = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: anthropic,
+          instance: {
+            ...client.providerInstances[anthropic]!,
+            config: { ...configOf(client, anthropic), maxOutputTokens: "4096" },
+          },
+        });
+        assert.equal(configOf(configured, anthropic)?.apiKey, apiKey);
+
+        const movedOpenAi = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: openai,
+          instance: {
+            ...client.providerInstances[openai]!,
+            config: { ...configOf(client, openai), baseUrl: "https://elsewhere.test/v1" },
+          },
+        });
+        assert.equal(configOf(movedOpenAi, openai)?.apiKey, "");
+        assert.isTrue(Option.isNone(yield* store.get(secretName(openai, openaiDriver))));
+
+        const movedAnthropic = yield* service.updateProviderInstance({
+          operation: "upsert",
+          instanceId: anthropic,
+          instance: {
+            ...client.providerInstances[anthropic]!,
+            config: {
+              ...configOf(client, anthropic),
+              baseUrl: "https://elsewhere.test",
+              maxOutputTokens: "4096",
+            },
+          },
+        });
+        assert.equal(configOf(movedAnthropic, anthropic)?.apiKey, "");
+        assert.isTrue(Option.isNone(yield* store.get(secretName(anthropic, anthropicDriver))));
+      }).pipe(Effect.provide(layerServerSettingsWithSecrets())),
+  );
+
   it.effect("removing a secret provider unsets every field that read from it", () =>
     Effect.gen(function* () {
       const service = yield* ServerSettingsModule.ServerSettingsService;

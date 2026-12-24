@@ -136,6 +136,12 @@ const MUSE_DRIVER_KIND = ProviderDriverKind.make("muse");
 const PI_DRIVER_KIND = ProviderDriverKind.make("pi");
 const ACP_REGISTRY_DRIVER_KIND = ProviderDriverKind.make("acpRegistry");
 const OPENCODE_DRIVER_KIND = ProviderDriverKind.make("opencode");
+const OPENAI_COMPATIBLE_DRIVER_KIND = ProviderDriverKind.make("openaiCompatibleApi");
+const ANTHROPIC_COMPATIBLE_DRIVER_KIND = ProviderDriverKind.make("anthropicCompatibleApi");
+
+export function isDirectApiProviderDriver(driver: string): boolean {
+  return driver === OPENAI_COMPATIBLE_DRIVER_KIND || driver === ANTHROPIC_COMPATIBLE_DRIVER_KIND;
+}
 
 export const DEFAULT_MODEL = "gpt-6.3-astra";
 
@@ -166,6 +172,8 @@ export const DEFAULT_MODEL_BY_PROVIDER: Partial<Record<ProviderDriverKind, strin
   // "default" defers to the user's own Pi settings.json model selection.
   [PI_DRIVER_KIND]: "default",
   [OPENCODE_DRIVER_KIND]: "openai/gpt-5",
+  [OPENAI_COMPATIBLE_DRIVER_KIND]: "auto",
+  [ANTHROPIC_COMPATIBLE_DRIVER_KIND]: "auto",
   [ProviderDriverKind.make("antigravity")]: ANTIGRAVITY_DEFAULT_MODEL,
 };
 
@@ -217,4 +225,6 @@ export const PROVIDER_DISPLAY_NAMES: Partial<Record<ProviderDriverKind, string>>
   [ACP_REGISTRY_DRIVER_KIND]: "ACP Registry",
   [PI_DRIVER_KIND]: "Pi",
   [OPENCODE_DRIVER_KIND]: "OpenCode",
+  [OPENAI_COMPATIBLE_DRIVER_KIND]: "OpenAI Compatible",
+  [ANTHROPIC_COMPATIBLE_DRIVER_KIND]: "Anthropic Compatible",
 };

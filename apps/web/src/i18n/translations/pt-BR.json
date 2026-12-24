@@ -1733,6 +1733,7 @@
   "134dda79db45a126": "Copiar ID",
   "134f15fef3d90829": "Próxima página",
   "1353c99d1abbf66b": ["Já existe uma instância chamada '", ["id"], "'."],
+  "7677b91d231fd7d5": "A URL base é obrigatória.",
   "135dc50eb50cd920": "Não foi possível esquecer o vínculo",
   "1361771d4805f012": [
     [
@@ -5722,6 +5723,7 @@
     ["provider"],
     " neste ambiente."
   ],
+  "9f616036de01737c": "Adicione uma chave de API nas configurações do provedor.",
   "3c51ba8c9b444cd9": "Prompts guardados",
   "3c52020b8cfcb384": ["Clonar ", ["repository"]],
   "3c5913885f50099a": "Nenhuma execução corresponde ao filtro.",
@@ -12724,6 +12726,17 @@
   "7fd226b539c077b0": "Dados de acessibilidade",
   "7fd44b542a653a6b": "Escuro",
   "7fd508716da071e1": "Compactar threads ociosas",
+  "e49918b37679f2a3": "URL base",
+  "37a6cad342cedf01": "https://api.example.com/v1",
+  "6cb7177b61b4947e": "https://api.example.com",
+  "4805e341c6fb9f3f": "Máximo de tokens de saída",
+  "04c8d55d82baa7b1": "Deixe vazio para usar o padrão do endpoint.",
+  "58133feef9240965": "Deixe vazio para 32.000.",
+  "3c2ff80977815dbe": "Máximo de etapas por turno",
+  "db437fa156459ff0": "Chamadas ao modelo que o KCode permite em um turno. Deixe vazio para 100.",
+  "387df29307b4c3f3": "Cabeçalho de autenticação",
+  "b745cd3dd4ff91fe": "Cabeçalho x-api-key",
+  "1d0335cb0d705417": "Authorization: Bearer",
   "7fd6e543b3d475d1": [["value"], " h"],
   "7fd704ecd22e0262": "Falha ao limpar o objetivo.",
   "7fddfd48e477a103": [
@@ -14758,6 +14771,7 @@
   "95edd468c7119d8f": "Não foi possível reabrir a visualização",
   "95f022c48452dc26": "Erro desconhecido de remoção do IndexedDB",
   "95fcf13ff18f4fd5": "O seletor de modelos está desativado",
+  "eda9e887a52faf32": "Defina a URL base e a chave de API nas configurações do provedor.",
   "95fdc73f6ac30759": "O acesso remoto já está configurado. Altere a exposição na rede onde o servidor é iniciado.",
   "9601411b66e0e2a4": "Revogar todos os outros clientes?",
   "96015c13fbd392b4": "Aprove o pedido de permissão do atalho para continuar.",
@@ -16092,6 +16106,8 @@
     ]
   ],
   "a32bedfa7112003e": "Marcador opcional exibido no seletor.",
+  "28e06ecfd22e0d87": "Preenchimento rápido",
+  "4bdb66bfa5bda7ef": "Preenche o endpoint e os modelos de um serviço conhecido.",
   "a338ec1b5745c745": [["count"], "s"],
   "a33947f17a81a235": "Aprovar",
   "a34017c7bb90d72b": "Use Tirar snapshot na paleta de comandos para escolher uma janela.",
@@ -17603,6 +17619,7 @@
     "/ 30 s"
   ],
   "b15e00b1295dd698": "This provider is installed but disabled for new sessions in KCode.",
+  "e8e47aa47f3ed89f": "Não configurado",
   "b16572d1db7ad130": [
     "To import cookies from ",
     {
@@ -22019,6 +22036,9 @@
   "dc8379827614781d": "atualizando provedores",
   "dc86c8aff6df73a3": ["Nova thread no projeto atual: Shift+clique (", ["shortcut"], ")"],
   "dc87902396b8ade4": "Letras, dígitos, '-' ou '_'.",
+  "fa7986754f87c438": "Endpoint personalizado",
+  "2486c7be8fae30ff": "IDs de modelo",
+  "be69c7fb8adc6d79": "IDs de modelo oferecidos por este endpoint, separados por vírgulas.",
   "dc9a0b68d101e904": "Já vinculado. Vincular novamente renova o vínculo com o acesso escolhido.",
   "dca14d90e7fef651": ["Não foi possível carregar a thread: ", ["cause"]],
   "dcb66ca96253d444": "Citar seleção no editor de mensagens",
@@ -23904,6 +23924,7 @@
   "f063a3a6abaf3c2b": "Listar pull requests",
   "f068d785016c5b55": ["Enviar esta mensagem de ", ["server"], "?"],
   "f07b905ec4f8c3cb": "CLI não detectado no PATH.",
+  "32c709e0be500716": "Chave de API obrigatória",
   "f08afb1daf7281d0": "Página não encontrada",
   "f08b0edca3adb547": "Esta conexão não pode navegar por pastas. Informe um caminho absoluto.",
   "f08f50f15e5fb4d4": "Gerenciar chave",

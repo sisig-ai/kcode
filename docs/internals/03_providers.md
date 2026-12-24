@@ -25,6 +25,14 @@ clients read declared capabilities, never provider names.
   `ProviderHost` rather than `apps/server`. Client definitions (`./client`) must stay browser- and
   React Native-safe.
 
+## Direct-API providers
+
+OpenAI Compatible and Anthropic Compatible endpoints have no agent runtime of their own, so their
+providers own the agent loop and call the model API over HTTPS. The loop checks each tool call's
+permission against the server's tool policy, and the adapter checks the same policy again before
+execution, so a model cannot widen a permission. Their conversations live in the per-machine
+provider transcript store because the endpoint keeps no server-side sessions.
+
 ## Choose the integration shape
 
 The generic ACP integration excludes per-agent branches, private vendor RPC or HTTP calls, and

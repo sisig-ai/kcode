@@ -113,6 +113,20 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Compact idle threads", msg("Compact idle threads")],
   ["Sign-in method", msg("Sign-in method")],
   ["API key", msg("API key")],
+  ["Base URL", msg("Base URL")],
+  ["https://api.example.com/v1", msg("https://api.example.com/v1")],
+  ["https://api.example.com", msg("https://api.example.com")],
+  ["Max output tokens", msg("Max output tokens")],
+  ["Leave empty to use the endpoint's default.", msg("Leave empty to use the endpoint's default.")],
+  ["Leave empty for 32,000.", msg("Leave empty for 32,000.")],
+  ["Max steps per turn", msg("Max steps per turn")],
+  [
+    "Model calls KCode allows in one turn. Leave empty for 100.",
+    msg("Model calls KCode allows in one turn. Leave empty for 100."),
+  ],
+  ["Authentication header", msg("Authentication header")],
+  ["x-api-key header", msg("x-api-key header")],
+  ["Authorization: Bearer", msg("Authorization: Bearer")],
   ["GCP project", msg("GCP project")],
   ["GCP location", msg("GCP location")],
   ["ACP source", msg("ACP source")],
@@ -580,6 +594,8 @@ interface ProviderSettingsFormProps {
   readonly onChange: (nextConfig: Record<string, unknown> | undefined) => void;
   /** Config keys an administrator's policy pins, shown inert with the reason. */
   readonly managed?: { readonly keys: ReadonlySet<string>; readonly reason: string } | undefined;
+  /** Inline validation text by field key. */
+  readonly errors?: Readonly<Record<string, string | undefined>> | undefined;
   /** Where the secret providers offered for `SettingsSecretValue` fields are configured. */
   readonly environmentId?: EnvironmentId | undefined;
 }
@@ -751,6 +767,7 @@ interface ProviderSettingsFieldRowProps {
   readonly idPrefix: string;
   readonly variant: ProviderSettingsFormProps["variant"];
   readonly onChange: ProviderSettingsFormProps["onChange"];
+  readonly error?: string | undefined;
   readonly managedReason?: string | undefined;
   readonly environmentId: EnvironmentId | undefined;
 }
@@ -761,6 +778,7 @@ function ProviderSettingsFieldRow({
   idPrefix,
   variant,
   onChange,
+  error,
   managedReason,
   environmentId,
 }: ProviderSettingsFieldRowProps) {
@@ -879,6 +897,13 @@ function ProviderSettingsFieldRow({
           descriptionContent ? <span id={descriptionId}>{descriptionContent}</span> : undefined
         }
         control={control}
+        status={
+          error === undefined ? undefined : (
+            <span id={`${inputId}-error`} role="alert" className="text-destructive">
+              {error}
+            </span>
+          )
+        }
         managed={managedReason}
       />
     );
@@ -988,6 +1013,7 @@ export function ProviderSettingsForm({
   idPrefix,
   variant,
   onChange,
+  errors,
   managed,
   environmentId,
 }: ProviderSettingsFormProps) {
@@ -1011,6 +1037,7 @@ export function ProviderSettingsForm({
           idPrefix={idPrefix}
           variant={variant}
           onChange={onChange}
+          error={errors?.[field.key]}
           managedReason={managed?.keys.has(field.key) ? managed.reason : undefined}
           environmentId={environmentId}
         />

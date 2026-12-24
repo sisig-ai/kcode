@@ -8,6 +8,8 @@ import {
   AuthProvidersManageScope,
   AuthOrchestrationReadScope,
   type EnvironmentId,
+  isDirectApiProviderDriver,
+  PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
 } from "@kcode/contracts";
 import { settlePromise, squashAtomCommandFailure } from "@kcode/client-runtime/state/runtime";
@@ -385,81 +387,90 @@ function EnvironmentDetail({ environmentId }: { readonly environmentId: Environm
                   />
                   {config.providers
                     .filter((provider) => provider.enabled)
-                    .map((provider) => (
-                      <View key={provider.instanceId}>
-                        <View className="gap-1 p-4">
-                          <View className="flex-row items-center gap-2">
-                            <ProviderIcon
-                              provider={provider.driver}
-                              iconUrl={provider.iconUrl}
-                              size={18}
-                            />
-                            <Text className="min-w-0 flex-1 text-base font-kcode-medium text-foreground">
-                              {provider.displayName ?? provider.driver}
-                            </Text>
-                          </View>
-                          <Text className="text-sm text-foreground-muted">
-                            {provider.versionAdvisory?.latestVersion
-                              ? gt`${{
-                                  version: provider.installed
-                                    ? (provider.version ?? gt`Version unknown`)
-                                    : gt`Not installed`,
-                                }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
-                              : provider.installed
-                                ? (provider.version ?? gt`Version unknown`)
-                                : gt`Not installed`}
-                          </Text>
-                          {provider.updateState && provider.updateState.status !== "idle" ? (
-                            <Text
-                              selectable
-                              className={
-                                provider.updateState.status === "failed"
-                                  ? "text-sm text-danger-foreground"
-                                  : "text-sm text-foreground-muted"
-                              }
-                            >
-                              {provider.updateState.message ??
-                                {
-                                  queued: gt`Update queued`,
-                                  running: gt`Update running`,
-                                  succeeded: gt`Update succeeded`,
-                                  failed: gt`Update failed`,
-                                  unchanged: gt`Update unchanged`,
-                                }[provider.updateState.status]}
-                            </Text>
-                          ) : null}
-                          {provider.compatibilityAdvisory?.message ? (
-                            <Text selectable className="text-sm text-foreground-muted">
-                              {provider.compatibilityAdvisory.message}
-                            </Text>
-                          ) : null}
-                          {provider.unavailableReason || provider.message ? (
-                            <Text selectable className="text-sm text-foreground-muted">
-                              {provider.unavailableReason ?? provider.message}
-                            </Text>
-                          ) : null}
-                          {provider.versionAdvisory?.status === "behind_latest" &&
-                          !provider.versionAdvisory.canUpdate ? (
+                    .map((provider) => {
+                      const providerLabel =
+                        provider.displayName ??
+                        PROVIDER_DISPLAY_NAMES[provider.driver] ??
+                        provider.driver;
+                      const directApi = isDirectApiProviderDriver(provider.driver);
+                      const unknownVersion = directApi ? gt`Configured` : gt`Version unknown`;
+                      const missingProvider = directApi ? gt`Not configured` : gt`Not installed`;
+                      return (
+                        <View key={provider.instanceId}>
+                          <View className="gap-1 p-4">
+                            <View className="flex-row items-center gap-2">
+                              <ProviderIcon
+                                provider={provider.driver}
+                                iconUrl={provider.iconUrl}
+                                size={18}
+                              />
+                              <Text className="min-w-0 flex-1 text-base font-kcode-medium text-foreground">
+                                {providerLabel}
+                              </Text>
+                            </View>
                             <Text className="text-sm text-foreground-muted">
-                              <T>Update this provider on the environment's machine.</T>
+                              {provider.versionAdvisory?.latestVersion
+                                ? gt`${{
+                                    version: provider.installed
+                                      ? (provider.version ?? unknownVersion)
+                                      : missingProvider,
+                                  }} · Latest ${{ latest: provider.versionAdvisory.latestVersion }}`
+                                : provider.installed
+                                  ? (provider.version ?? unknownVersion)
+                                  : missingProvider}
                             </Text>
+                            {provider.updateState && provider.updateState.status !== "idle" ? (
+                              <Text
+                                selectable
+                                className={
+                                  provider.updateState.status === "failed"
+                                    ? "text-sm text-danger-foreground"
+                                    : "text-sm text-foreground-muted"
+                                }
+                              >
+                                {provider.updateState.message ??
+                                  {
+                                    queued: gt`Update queued`,
+                                    running: gt`Update running`,
+                                    succeeded: gt`Update succeeded`,
+                                    failed: gt`Update failed`,
+                                    unchanged: gt`Update unchanged`,
+                                  }[provider.updateState.status]}
+                              </Text>
+                            ) : null}
+                            {provider.compatibilityAdvisory?.message ? (
+                              <Text selectable className="text-sm text-foreground-muted">
+                                {provider.compatibilityAdvisory.message}
+                              </Text>
+                            ) : null}
+                            {provider.unavailableReason || provider.message ? (
+                              <Text selectable className="text-sm text-foreground-muted">
+                                {provider.unavailableReason ?? provider.message}
+                              </Text>
+                            ) : null}
+                            {provider.versionAdvisory?.status === "behind_latest" &&
+                            !provider.versionAdvisory.canUpdate ? (
+                              <Text className="text-sm text-foreground-muted">
+                                <T>Update this provider on the environment's machine.</T>
+                              </Text>
+                            ) : null}
+                          </View>
+                          {canUpdateEnvironmentProvider(provider) ? (
+                            <SettingsActionRow
+                              icon="arrow.up.circle"
+                              label={gt`Update ${{ provider: providerLabel }}`}
+                              disabled={
+                                providerUpdateBlocked ||
+                                updatingProviders.has(provider.instanceId) ||
+                                !canManageProviders
+                              }
+                              loading={updatingProviders.has(provider.instanceId)}
+                              onPress={() => requestProviderUpdate(provider)}
+                            />
                           ) : null}
                         </View>
-                        {canUpdateEnvironmentProvider(provider) ? (
-                          <SettingsActionRow
-                            icon="arrow.up.circle"
-                            label={gt`Update ${{ provider: provider.displayName ?? provider.driver }}`}
-                            disabled={
-                              providerUpdateBlocked ||
-                              updatingProviders.has(provider.instanceId) ||
-                              !canManageProviders
-                            }
-                            loading={updatingProviders.has(provider.instanceId)}
-                            onPress={() => requestProviderUpdate(provider)}
-                          />
-                        ) : null}
-                      </View>
-                    ))}
+                      );
+                    })}
                 </SettingsSection>
               </>
             ) : null}

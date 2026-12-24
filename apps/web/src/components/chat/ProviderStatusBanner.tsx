@@ -1,6 +1,7 @@
 import {
   AuthProvidersManageScope,
   type EnvironmentId,
+  isDirectApiProviderDriver,
   isManagedDriverAllowed,
   type ProviderInstanceId,
   type ServerProvider,
@@ -132,12 +133,18 @@ export function getProviderStatusMessage(
   }
   if (status.message) return status.message;
   const providerName = status.displayName?.trim() || formatProviderDriverKindLabel(status.driver);
+  if (!status.installed && isDirectApiProviderDriver(status.driver)) {
+    return resolve(msg("Set the base URL and API key in provider settings."));
+  }
   if (!status.installed && hasProviderSetup(status)) {
     return resolve(
       msg`Open provider setup to install ${{ provider: formatProviderDriverKindLabel(status.driver) }} on this environment.`,
     );
   }
   if (status.auth.status === "unauthenticated") {
+    if (isDirectApiProviderDriver(status.driver)) {
+      return resolve(msg("Add an API key in provider settings."));
+    }
     if (hasProviderSetup(status)) {
       return status.driver === "antigravity"
         ? resolve(msg("Open provider setup to sign in with Google."))

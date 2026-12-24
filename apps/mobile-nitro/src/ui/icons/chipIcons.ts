@@ -12,12 +12,14 @@ import chip_image from "../../../../mobile/assets/context-chip-icons/image.png";
 import chip_message_circle from "../../../../mobile/assets/context-chip-icons/message-circle.png";
 import chip_messages_square from "../../../../mobile/assets/context-chip-icons/messages-square.png";
 import chip_mouse_pointer_click from "../../../../mobile/assets/context-chip-icons/mouse-pointer-click.png";
+import chip_provider_anthropicCompatibleApi from "../../../../mobile/assets/context-chip-icons/provider-anthropicCompatibleApi.png";
 import chip_provider_claudeAgent from "../../../../mobile/assets/context-chip-icons/provider-claudeAgent.png";
 import chip_provider_codex from "../../../../mobile/assets/context-chip-icons/provider-codex.png";
 import chip_provider_cursor from "../../../../mobile/assets/context-chip-icons/provider-cursor.png";
 import chip_provider_fx from "../../../../mobile/assets/context-chip-icons/provider-fx.png";
 import chip_provider_kiro from "../../../../mobile/assets/context-chip-icons/provider-kiro.png";
 import chip_provider_muse from "../../../../mobile/assets/context-chip-icons/provider-muse.png";
+import chip_provider_openaiCompatibleApi from "../../../../mobile/assets/context-chip-icons/provider-openaiCompatibleApi.png";
 import chip_provider_opencode from "../../../../mobile/assets/context-chip-icons/provider-opencode.png";
 import chip_provider_pi from "../../../../mobile/assets/context-chip-icons/provider-pi.png";
 import chip_server from "../../../../mobile/assets/context-chip-icons/server.png";
@@ -70,6 +72,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
     image: chip_mouse_pointer_click,
     asset: "nitro_image_29e3ed2e7c690d035c573888178b03bf6e1a33f4e3fbce4e3534c30fd74dd266",
   },
+  "provider-anthropicCompatibleApi": {
+    image: chip_provider_anthropicCompatibleApi,
+    asset: "nitro_image_2a919be968ad7a73fa4279b61227f7b231e79de5f7780612335caae7676adfa7",
+  },
   "provider-claudeAgent": {
     image: chip_provider_claudeAgent,
     asset: "nitro_image_5a39d8b097e2773b5ed5a6a1aef29758118201c2d1db6f484bfa1bf682f507f3",
@@ -93,6 +99,10 @@ export const chipIcons: Record<string, { readonly image: ImageLoader; readonly a
   "provider-muse": {
     image: chip_provider_muse,
     asset: "nitro_image_50cdf13b79072c391ce29903868320608101142dd747cd033652dc0383dab3c3",
+  },
+  "provider-openaiCompatibleApi": {
+    image: chip_provider_openaiCompatibleApi,
+    asset: "nitro_image_f90903bdea616ed93b33357d1bc7170014b05e9e953dab6cd1744c8b67e7da59",
   },
   "provider-opencode": {
     image: chip_provider_opencode,

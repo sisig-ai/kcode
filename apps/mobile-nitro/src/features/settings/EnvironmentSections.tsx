@@ -25,6 +25,8 @@ import {
   AuthOrchestrationReadScope,
   AuthProvidersManageScope,
   type EnvironmentId,
+  isDirectApiProviderDriver,
+  PROVIDER_DISPLAY_NAMES,
   type ServerProvider,
 } from "@kcode/contracts";
 import * as Option from "effect/Option";
@@ -446,10 +448,14 @@ export function ProvidersSection(props: { readonly environmentId: EnvironmentId 
       {config.providers
         .filter((provider) => provider.enabled)
         .map((provider) => {
-          const name = provider.displayName ?? provider.driver;
+          const name =
+            provider.displayName ?? PROVIDER_DISPLAY_NAMES[provider.driver] ?? provider.driver;
+          const directApi = isDirectApiProviderDriver(provider.driver);
+          const unknownVersion = directApi ? m(msg("Configured")) : m(msg("Version unknown"));
+          const missingProvider = directApi ? m(msg("Not configured")) : m(msg("Not installed"));
           const installed = provider.installed
-            ? (provider.version ?? m(msg("Version unknown")))
-            : m(msg("Not installed"));
+            ? (provider.version ?? unknownVersion)
+            : missingProvider;
           const latest = provider.versionAdvisory?.latestVersion;
           const update = provider.updateState;
           const providerUpdating = updatingProviders.has(provider.instanceId);
