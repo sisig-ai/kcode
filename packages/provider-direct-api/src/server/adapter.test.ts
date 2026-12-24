@@ -3297,4 +3297,40 @@ describe("DirectApiAdapter MCP, images, compaction and fork", () => {
       yield* Deferred.succeed(gate, undefined);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
+
+  it.effect("interrupting an empty manual compaction during MCP startup ends interrupted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-compact-start-" });
+      const threadId = ThreadId.make("thread:compact-mcp-start");
+      yield* configureMcp({ threadId });
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const fake = yield* makeFake();
+      const openMcp = openMcpFake((input) =>
+        input.kcode
+          ? Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(gate);
+              return makeMcpConnection({ tools: [mcpTool("ping", { readOnly: true })] });
+            })
+          : Effect.succeed(makeMcpConnection()),
+      );
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const thread = yield* harness.ensureThread();
+      const compactTurn = yield* thread.compact();
+      yield* Deferred.await(started);
+      yield* compactTurn.interrupt();
+      const terminal = yield* compactTurn.awaitTerminal();
+      assert.equal(terminal.status, "interrupted");
+      assert.equal(fake.requests.length, 0);
+      assert.isNull(thread.currentProviderThread().nativeConversationHeadRef);
+      yield* Deferred.succeed(gate, undefined);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
 });

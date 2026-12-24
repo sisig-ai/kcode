@@ -1246,6 +1246,15 @@ export const runCompaction = Effect.fn("DirectApiLoop.runCompaction")(function* 
     if (view.entries.length === 0 || onlySummary) {
       const id = yield* freshCompactionId;
       yield* input.onEvent({ type: "compaction_started", id, trigger: "manual", beforeTokens });
+      if (yield* Deferred.isDone(input.interrupt)) {
+        yield* input.onEvent({
+          type: "compaction_finished",
+          id,
+          status: "interrupted",
+          beforeTokens,
+        });
+        return { status: "interrupted" as const, entries: repairHistory(history) };
+      }
       yield* input.onEvent({
         type: "compaction_finished",
         id,

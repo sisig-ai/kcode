@@ -166,6 +166,42 @@ describe("makeStreamRedactor", () => {
       assert.include(output, "[REDACTED]");
     }
   });
+
+  it("redacts a multi-line secret through every split with LF and CRLF output", () => {
+    const secret = "PRIVATE-KEY-LINE-1\nPRIVATE-KEY-LINE-2";
+    const secretLines = ["PRIVATE-KEY-LINE-1", "PRIVATE-KEY-LINE-2"];
+    for (const lineBreak of ["\n", "\r\n"]) {
+      const line = `before ${secret.replaceAll("\n", lineBreak)} after`;
+      for (let split = 0; split <= line.length; split += 1) {
+        const redactor = makeStreamRedactor(makeRedactor([secret]));
+        const output =
+          redactor.push(line.slice(0, split)) + redactor.push(line.slice(split)) + redactor.flush();
+        for (const secretLine of secretLines) {
+          assert.notInclude(output, secretLine, `split ${split} leaked ${secretLine}`);
+        }
+      }
+    }
+  });
+
+  it("redacts PEM-like body lines while keeping header and footer readable", () => {
+    const header = "-----BEGIN MADE UP KEY-----";
+    const body = ["MADEUPBODYLINE001", "MADEUPBODYLINE002"];
+    const footer = "-----END MADE UP KEY-----";
+    const secret = [header, ...body, footer].join("\n");
+
+    const redactor = makeStreamRedactor(makeRedactor([secret]));
+    const output =
+      [header, ...body, footer].map((line) => redactor.push(`${line}\n`)).join("") +
+      redactor.flush();
+    assert.include(output, header);
+    assert.include(output, footer);
+    for (const bodyLine of body) {
+      assert.notInclude(output, bodyLine);
+    }
+
+    const alone = makeStreamRedactor(makeRedactor([secret]));
+    assert.equal(alone.push(`${body[0]}\n`) + alone.flush(), "[REDACTED]\n");
+  });
 });
 
 const assertRedactionSafe = (error: unknown, label: string) => {

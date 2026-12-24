@@ -30,6 +30,15 @@ const shouldReplaceHeaderValue = (token: string | undefined): boolean =>
 const secretVariants = (secret: string): ReadonlyArray<string> => {
   if (secret.length < MIN_SECRET_LENGTH || secret === REDACTED) return [];
   const variants = new Set<string>([secret]);
+  if (secret.includes("\n") || secret.includes("\r")) {
+    // Live output is redacted one line at a time, so each line is a variant too.
+    for (const line of secret.split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (trimmed.length >= MIN_SECRET_LENGTH && !trimmed.startsWith("-----")) {
+        variants.add(trimmed);
+      }
+    }
+  }
   const jsonEscaped = JSON.stringify(secret).slice(1, -1);
   if (jsonEscaped.length >= MIN_SECRET_LENGTH) variants.add(jsonEscaped);
   try {
@@ -46,7 +55,9 @@ const secretVariants = (secret: string): ReadonlyArray<string> => {
  * It is idempotent and runs in time linear to the input length.
  */
 export const makeRedactor = (secrets: ReadonlyArray<string>): Redact => {
-  const orderedSecrets = secrets.flatMap(secretVariants);
+  const orderedSecrets = secrets
+    .flatMap(secretVariants)
+    .sort((left, right) => right.length - left.length);
   return (text: string): string => {
     let result = text;
     for (const secret of orderedSecrets) {
