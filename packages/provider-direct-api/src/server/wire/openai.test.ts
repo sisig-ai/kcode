@@ -472,6 +472,23 @@ describe("createOpenAIDecoder", () => {
     assert.equal(decodeWith("content_filter", true), "content_filter");
   });
 
+  it("treats refusal deltas as text", () => {
+    const decoder = createOpenAIDecoder();
+    const events = [
+      ...decoder({
+        choices: [{ index: 0, delta: { content: null, refusal: "I can't " } }],
+      }),
+      ...decoder({ choices: [{ index: 0, delta: { refusal: "help." } }] }),
+      ...decoder({ choices: [{ index: 0, finish_reason: "stop", delta: {} }] }),
+      ...decoder.end(),
+    ];
+    assert.deepInclude(events, { type: "text", delta: "I can't " });
+    assert.deepInclude(events, { type: "text", delta: "help." });
+    const done = doneOf(events);
+    assert.equal(done.text, "I can't help.");
+    assert.equal(done.stopReason, "stop");
+  });
+
   it("emits done on finish_reason at EOF and on [DONE], but not on truncation", () => {
     const finished = createOpenAIDecoder();
     finished({

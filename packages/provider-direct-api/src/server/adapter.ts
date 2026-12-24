@@ -38,10 +38,7 @@ import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { formatDuration } from "@kcode/shared/orchestrationTiming";
 import { HTML_RENDER_TOOL_NAME } from "@kcode/shared/htmlRender";
-import {
-  isKCodeMcpServerName,
-  resolveKCodeMcpToolId,
-} from "@kcode/shared/kcodeMcpToolPresentation";
+import { resolveKCodeMcpToolId } from "@kcode/shared/kcodeMcpToolPresentation";
 import {
   compactKCodeMcpToolOutput,
   omitToolOutputImageData,
@@ -220,12 +217,18 @@ interface ThreadState {
   entries: ReadonlyArray<TranscriptEntry>;
 }
 
+const KCODE_MCP_SERVER_NAME = "kcode";
+
 const APPROVAL_OPTIONS: ReadonlyArray<ProviderApprovalOption> = [
   { decision: "cancel", label: "Cancel" },
   { decision: "decline", label: "Decline" },
   { decision: "acceptForSession", label: "Allow for this session" },
   { decision: "accept", label: "Approve" },
 ];
+
+const ELICITATION_OPTIONS: ReadonlyArray<ProviderApprovalOption> = APPROVAL_OPTIONS.filter(
+  (option) => option.decision !== "acceptForSession",
+);
 
 type OfferedDecision = "accept" | "acceptForSession" | "decline" | "cancel";
 
@@ -1284,18 +1287,16 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         turn: ActiveTurn,
         request: ToolElicitation,
       ): Effect.fn.Return<ToolElicitationAnswer, never> {
-        const ownRequest = isKCodeMcpServerName(request.serverName)
-          ? yield* mcpSessions.findApprovalRequest(turn.input.threadId, request.message)
-          : undefined;
+        const ownRequest =
+          request.serverName === KCODE_MCP_SERVER_NAME
+            ? yield* mcpSessions.findApprovalRequest(turn.input.threadId, request.message)
+            : undefined;
         const outcome = yield* requestApprovalWith(turn, {
           kind: "mcp-elicitation",
           prompt: request.message,
           ...(ownRequest === undefined ? { appName: request.serverName } : {}),
           ...(ownRequest?.pushHooks === undefined ? {} : { pushHooks: ownRequest.pushHooks }),
-          options:
-            ownRequest === undefined
-              ? APPROVAL_OPTIONS
-              : APPROVAL_OPTIONS.filter((option) => option.decision !== "acceptForSession"),
+          options: ELICITATION_OPTIONS,
           title: ownRequest === undefined ? request.serverName : null,
           nativeKey: "elicitation",
         }).pipe(
@@ -1309,7 +1310,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           yield* mcpSessions.answerApprovalRequests(
             turn.input.threadId,
             request.message,
-            outcome.decision === "accept" || outcome.decision === "acceptForSession",
+            outcome.decision === "accept",
           );
         }
         return outcome.decision === "cancel"
@@ -1567,7 +1568,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         if (mcpDisplay === undefined || status === "denied" || status === "interrupted") {
           return result.output;
         }
-        if (isKCodeMcpServerName(mcpDisplay.serverName)) {
+        if (mcpDisplay.serverName === KCODE_MCP_SERVER_NAME) {
           const args = parseArguments(info.call.arguments) ?? {};
           const resolvedTool = resolveKCodeMcpToolId(
             `mcp__${mcpDisplay.serverName}__${mcpDisplay.toolName}`,

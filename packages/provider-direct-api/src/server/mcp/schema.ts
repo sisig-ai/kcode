@@ -296,13 +296,27 @@ export const normalizeToolSchema = (schema: unknown): Record<string, unknown> =>
 
   const refs = { defs: false, definitions: false };
   collectNestedRefs(result, refs);
-  if (refs.defs) {
-    const defs = normalizeDefinitions(schema.$defs);
-    if (defs !== undefined) result.$defs = defs;
+  let defs: Record<string, unknown> | undefined;
+  let definitions: Record<string, unknown> | undefined;
+  let scannedDefs = false;
+  let scannedDefinitions = false;
+  let progress = true;
+  while (progress) {
+    progress = false;
+    if (refs.defs && !scannedDefs) {
+      scannedDefs = true;
+      progress = true;
+      defs = normalizeDefinitions(schema.$defs);
+      if (defs !== undefined) collectNestedRefs(defs, refs);
+    }
+    if (refs.definitions && !scannedDefinitions) {
+      scannedDefinitions = true;
+      progress = true;
+      definitions = normalizeDefinitions(schema.definitions);
+      if (definitions !== undefined) collectNestedRefs(definitions, refs);
+    }
   }
-  if (refs.definitions) {
-    const definitions = normalizeDefinitions(schema.definitions);
-    if (definitions !== undefined) result.definitions = definitions;
-  }
+  if (refs.defs && defs !== undefined) result.$defs = defs;
+  if (refs.definitions && definitions !== undefined) result.definitions = definitions;
   return result;
 };

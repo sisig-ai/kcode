@@ -104,7 +104,7 @@ export const makeImageStore: Effect.Effect<
       return {
         key: `${ATTACHMENT_KEY_PREFIX}${attachment.id}`,
         name: attachment.name,
-        mimeType: image.data.mimeType,
+        mimeType: attachment.mimeType,
         sizeBytes: image.sizeBytes,
       };
     },
@@ -153,26 +153,35 @@ export const makeImageStore: Effect.Effect<
     );
   };
 
+  let lastResolved = new Map<string, ResolvedImage>();
+
   const resolve: ImageStore["resolve"] = Effect.fn("ImageStore.resolve")(function* (
     entries: ReadonlyArray<TranscriptEntry>,
   ) {
     const resolved = new Map<string, ImageData>();
+    const nextResolved = new Map<string, ResolvedImage>();
     const seen = new Set<string>();
     let totalBytes = 0;
-    for (let entryIndex = entries.length - 1; entryIndex >= 0; entryIndex -= 1) {
+    let full = false;
+    for (let entryIndex = entries.length - 1; entryIndex >= 0 && !full; entryIndex -= 1) {
       const images = imagesOf(entries[entryIndex]!);
       for (let imageIndex = images.length - 1; imageIndex >= 0; imageIndex -= 1) {
-        if (resolved.size >= MAX_REQUEST_IMAGES) return resolved;
+        if (resolved.size >= MAX_REQUEST_IMAGES) {
+          full = true;
+          break;
+        }
         const ref = images[imageIndex]!;
         if (seen.has(ref.key)) continue;
         seen.add(ref.key);
-        const image = yield* resolveRef(ref);
+        const image = lastResolved.get(ref.key) ?? (yield* resolveRef(ref));
         if (image === undefined) continue;
         if (totalBytes + image.sizeBytes > MAX_REQUEST_IMAGE_BYTES) continue;
         resolved.set(ref.key, image.data);
+        nextResolved.set(ref.key, image);
         totalBytes += image.sizeBytes;
       }
     }
+    lastResolved = nextResolved;
     return resolved;
   });
 

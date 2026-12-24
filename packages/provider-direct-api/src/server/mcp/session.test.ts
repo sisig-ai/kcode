@@ -900,4 +900,200 @@ describe("makeMcpToolSession", () => {
       }),
     ),
   );
+
+  it.effect("redacts tool schema string values without changing names, required or $ref", () =>
+    stake(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const server: ResolvedMcpServer = {
+          name: McpServerName.make("docs"),
+          transport: {
+            type: "stdio",
+            command: "docs",
+            args: [],
+            env: [{ name: "API_TOKEN", value: "env-secret-123456", sensitive: true }],
+          },
+        };
+        yield* setConfig(sessions, { servers: [server] });
+        const builtIn = yield* makeToolRuntime;
+        const inputSchema = {
+          type: "object",
+          properties: {
+            "env-secret-123456": {
+              type: "string",
+              description: "uses env-secret-123456",
+              default: "env-secret-123456",
+              enum: ["env-secret-123456", "plain"],
+            },
+            ref: { $ref: "#/$defs/env-secret-123456" },
+          },
+          required: ["env-secret-123456"],
+          $defs: {
+            "env-secret-123456": { type: "string", description: "env-secret-123456" },
+          },
+        };
+        const session = yield* makeMcpToolSession({
+          instanceId: INSTANCE,
+          builtIn,
+          redact: (text) => text,
+          open: open((input) => {
+            if (input.kcode) return Effect.succeed(makeConnection());
+            return Effect.succeed(
+              makeConnection({
+                tools: [
+                  {
+                    name: "read",
+                    description: "Read",
+                    inputSchema,
+                    readOnly: true,
+                  },
+                ],
+              }),
+            );
+          }),
+        });
+        yield* session.refresh({ threadId: THREAD, cwd: process.cwd(), environment: ENVIRONMENT });
+        const definition = session.runtime
+          .definitions(fullAccess())
+          .find((item) => item.name === "mcp__docs__read");
+        assert.deepEqual(definition?.parameters, {
+          type: "object",
+          properties: {
+            "env-secret-123456": {
+              type: "string",
+              description: "uses [REDACTED]",
+              default: "[REDACTED]",
+              enum: ["[REDACTED]", "plain"],
+            },
+            ref: { $ref: "#/$defs/env-secret-123456" },
+          },
+          required: ["env-secret-123456"],
+          $defs: {
+            "env-secret-123456": { type: "string", description: "[REDACTED]" },
+          },
+        });
+      }),
+    ),
+  );
+
+  it.effect("drops host variables that match thread MCP secrets before starting servers", () =>
+    stake(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const server: ResolvedMcpServer = {
+          name: McpServerName.make("docs"),
+          transport: {
+            type: "stdio",
+            command: "docs",
+            args: [],
+            env: [{ name: "API_TOKEN", value: "env-secret-123456", sensitive: true }],
+          },
+        };
+        yield* setConfig(sessions, { servers: [server] });
+        const builtIn = yield* makeToolRuntime;
+        let seenEnvironment: NodeJS.ProcessEnv | undefined;
+        let seenEndpoint: McpEndpoint | undefined;
+        const session = yield* makeMcpToolSession({
+          instanceId: INSTANCE,
+          builtIn,
+          redact: (text) => text,
+          open: open((input) => {
+            if (input.kcode) return Effect.succeed(makeConnection());
+            seenEnvironment = input.environment;
+            seenEndpoint = input.endpoint;
+            return Effect.succeed(makeConnection({ tools: [tool("read")] }));
+          }),
+        });
+        yield* session.refresh({
+          threadId: THREAD,
+          cwd: process.cwd(),
+          environment: {
+            ...ENVIRONMENT,
+            HOST_COPY: "env-secret-123456",
+            SAFE: "safe-value",
+          },
+        });
+        assert.isUndefined(seenEnvironment?.HOST_COPY);
+        assert.equal(seenEnvironment?.SAFE, "safe-value");
+        assert.deepEqual(seenEndpoint?.kind === "stdio" ? seenEndpoint.env : undefined, {
+          API_TOKEN: "env-secret-123456",
+        });
+      }),
+    ),
+  );
+
+  it.effect("waits for an in-progress KCode reconnect before failing a new call", () =>
+    stake(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* setConfig(sessions);
+        const builtIn = yield* makeToolRuntime;
+        let opens = 0;
+        const reopenStarted = yield* Deferred.make<void>();
+        const releaseReopen = yield* Deferred.make<void>();
+        const called = new Array<string>();
+        const session = yield* makeMcpToolSession({
+          instanceId: INSTANCE,
+          builtIn,
+          redact: (text) => text,
+          open: open((input) => {
+            if (!input.kcode) return Effect.succeed(makeConnection());
+            opens += 1;
+            const opened = opens;
+            if (opened === 1) {
+              return Effect.succeed(
+                makeConnection({
+                  tools: [tool("ping")],
+                  callTool: () => {
+                    called.push("first:ping");
+                    return Effect.fail(
+                      connectionFailure({ detail: "unauthorized", unauthorized: true }),
+                    );
+                  },
+                }),
+              );
+            }
+            return Effect.gen(function* () {
+              yield* Deferred.succeed(reopenStarted, undefined);
+              yield* Deferred.await(releaseReopen);
+              return makeConnection({
+                tools: [tool("ping")],
+                callTool: () => {
+                  called.push("second:ping");
+                  return Effect.succeed({ text: "after reopen", isError: false, images: [] });
+                },
+              });
+            });
+          }),
+        });
+        yield* session.refresh({ threadId: THREAD, cwd: process.cwd(), environment: ENVIRONMENT });
+        const context = contextFor(session.redact);
+        const first = yield* session.runtime.prepare(
+          { id: "call-1", name: "mcp__kcode__ping", arguments: "{}" },
+          fullAccess(),
+          context,
+        );
+        assert.equal(first.decision.type, "run");
+        const firstFiber = yield* Effect.forkChild(first.run(() => Effect.void));
+        yield* Deferred.await(reopenStarted);
+        const second = yield* session.runtime.prepare(
+          { id: "call-2", name: "mcp__kcode__ping", arguments: "{}" },
+          fullAccess(),
+          context,
+        );
+        assert.equal(second.decision.type, "run");
+        const secondFiber = yield* Effect.forkChild(second.run(() => Effect.void));
+        yield* Effect.yieldNow;
+        assert.isUndefined(secondFiber.pollUnsafe(), "call must wait for the reconnect");
+        yield* Deferred.succeed(releaseReopen, undefined);
+        const results = yield* Effect.all([Fiber.join(firstFiber), Fiber.join(secondFiber)]);
+        assert.deepEqual(results, [
+          { output: "after reopen", isError: false },
+          { output: "after reopen", isError: false },
+        ]);
+        assert.equal(opens, 2);
+        assert.deepEqual(called, ["first:ping", "second:ping", "second:ping"]);
+      }),
+    ),
+  );
 });

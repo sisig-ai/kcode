@@ -269,9 +269,11 @@ export const createOpenAIDecoder = (): StreamDecoder => {
       if (typeof choice.index === "number" && choice.index !== 0) continue;
       const delta = isRecord(choice.delta) ? choice.delta : undefined;
       if (delta !== undefined) {
-        if (typeof delta.content === "string" && delta.content.length > 0) {
-          text += delta.content;
-          out.push({ type: "text", delta: delta.content });
+        for (const deltaText of [delta.content, delta.refusal]) {
+          if (typeof deltaText === "string" && deltaText.length > 0) {
+            text += deltaText;
+            out.push({ type: "text", delta: deltaText });
+          }
         }
         const reasoningDelta =
           typeof delta.reasoning_content === "string"

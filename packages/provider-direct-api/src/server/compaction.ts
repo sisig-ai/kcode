@@ -72,7 +72,7 @@ export const estimateEntriesTokens = (entries: ReadonlyArray<TranscriptEntry>): 
   return total;
 };
 
-export const estimateToolsTokens = (tools: ReadonlyArray<ToolDefinition>): number => {
+const estimateToolsTokens = (tools: ReadonlyArray<ToolDefinition>): number => {
   let total = 0;
   for (const tool of tools) {
     total +=
@@ -251,7 +251,7 @@ export const buildSummaryText = (input: BuildSummaryTextInput): string => {
         entry.role === "user",
     )
     .map((entry) => userMessageBlock(entry, redact));
-  const prefix = `${RECENT_USER_MESSAGES_HEADING}${SUMMARY_SECTION_SEPARATOR}`;
+  const prefix = `${SUMMARY_SECTION_SEPARATOR}${RECENT_USER_MESSAGES_HEADING}${SUMMARY_SECTION_SEPARATOR}`;
   const selectedNewestFirst: Array<string> = [];
   if (blocks.length > 0) {
     const newest = blocks.at(-1)!;
@@ -269,7 +269,7 @@ export const buildSummaryText = (input: BuildSummaryTextInput): string => {
   }
   let text = `${SUMMARY_HEADING}${SUMMARY_SECTION_SEPARATOR}${summary}`;
   if (selectedNewestFirst.length > 0) {
-    text += `${SUMMARY_SECTION_SEPARATOR}${prefix}${selectedNewestFirst.toReversed().join(SUMMARY_SECTION_SEPARATOR)}`;
+    text += `${prefix}${selectedNewestFirst.toReversed().join(SUMMARY_SECTION_SEPARATOR)}`;
   }
   return redact(text);
 };

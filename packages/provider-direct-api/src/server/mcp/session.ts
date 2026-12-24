@@ -234,8 +234,51 @@ const collectSecrets = (config: {
   return secrets;
 };
 
+const SCHEMA_NAME_MAP_KEYS: ReadonlySet<string> = new Set([
+  "properties",
+  "patternProperties",
+  "$defs",
+  "definitions",
+  "dependentSchemas",
+  "dependencies",
+]);
+
+const redactSchemaValue = (value: unknown, redact: Redact): unknown => {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactSchemaValue(item, redact));
+  if (!isRecord(value)) return value;
+  const result: Record<string, unknown> = {};
+  for (const [key, item] of Object.entries(value)) {
+    if (key === "$ref") {
+      result[key] = item;
+      continue;
+    }
+    if (key === "required" && Array.isArray(item)) {
+      result[key] = item;
+      continue;
+    }
+    if (SCHEMA_NAME_MAP_KEYS.has(key) && isRecord(item)) {
+      const map: Record<string, unknown> = {};
+      for (const [name, entry] of Object.entries(item)) {
+        map[name] =
+          key === "dependencies" && Array.isArray(entry) ? entry : redactSchemaValue(entry, redact);
+      }
+      result[key] = map;
+      continue;
+    }
+    result[key] = redactSchemaValue(item, redact);
+  }
+  return result;
+};
+
+const redactSchema = (schema: Record<string, unknown>, redact: Redact): Record<string, unknown> => {
+  const redacted = redactSchemaValue(schema, redact);
+  return isRecord(redacted) ? redacted : schema;
+};
+
 const buildEntries = (
   active: ReadonlyMap<string, ActiveConnection>,
+  redact: Redact,
 ): {
   readonly entries: ReadonlyArray<ToolEntry>;
   readonly byName: ReadonlyMap<string, ToolEntry>;
@@ -257,7 +300,7 @@ const buildEntries = (
         tool: tool.name,
         ...(tool.title === undefined ? {} : { title: tool.title }),
         description: tool.description,
-        parameters: normalizeToolSchema(tool.inputSchema),
+        parameters: redactSchema(normalizeToolSchema(tool.inputSchema), redact),
         readOnly: tool.readOnly,
         kcode: connection.kcode,
       });
@@ -269,7 +312,8 @@ const buildEntries = (
 const replaceActive = (
   state: SessionState,
   active: ReadonlyMap<string, ActiveConnection>,
-): SessionState => ({ ...state, active, ...buildEntries(active) });
+  redact: Redact,
+): SessionState => ({ ...state, active, ...buildEntries(active, redact) });
 
 const policyInputFor = (entry: {
   readonly server: string;
@@ -421,7 +465,7 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
       }
       const active = new Map(state.active);
       active.delete(name);
-      return [current, replaceActive(state, active)] as const;
+      return [current, replaceActive(state, active, redact)] as const;
     });
     if (removed !== undefined) {
       if (markNeedsRefresh) yield* Ref.set(needsRefreshRef, true);
@@ -451,7 +495,7 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
       }
       const next = { ...current, tools };
       const activeMap = new Map(state.active).set(active.name, next);
-      return [next, replaceActive(state, activeMap)] as const;
+      return [next, replaceActive(state, activeMap, redact)] as const;
     });
   });
 
@@ -498,7 +542,7 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
               failures.delete(target.name);
               return [
                 true,
-                { ...replaceActive(state, active), pending: pendingMap, failures },
+                { ...replaceActive(state, active, redact), pending: pendingMap, failures },
               ] as const;
             });
             if (changed) handedOff = true;
@@ -618,7 +662,7 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
                 if (state.pending.has(KCODE_SERVER_NAME)) return [false, state] as const;
                 const active = new Map(state.active).set(KCODE_SERVER_NAME, entry);
                 const failures = new Map(state.failures);
-                return [true, { ...replaceActive(state, active), failures }] as const;
+                return [true, { ...replaceActive(state, active, redact), failures }] as const;
               });
               if (changed) {
                 handedOff = true;
@@ -646,9 +690,16 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
   ): Effect.fn.Return<McpToolStatus, never> {
     const config = yield* mcpSessions.read(refreshInput.threadId);
     if (config !== undefined) addSecrets(collectSecrets(config));
+    const safeEnvironment: NodeJS.ProcessEnv = {};
+    for (const [name, value] of Object.entries(refreshInput.environment)) {
+      if (value === undefined) continue;
+      if (value.length > 0 && redact(value) !== value) continue;
+      safeEnvironment[name] = value;
+    }
+    const safeInput: RefreshInput = { ...refreshInput, environment: safeEnvironment };
     const targets = buildTargets(config);
     const refreshContext: RefreshContext = {
-      ...refreshInput,
+      ...safeInput,
       ...(config?.gatewaySignInRequired === undefined
         ? {}
         : { gatewaySignInRequired: config.gatewaySignInRequired }),
@@ -658,7 +709,7 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
     yield* Ref.update(stateRef, (state) => ({
       ...state,
       capabilities: new Set(config?.capabilities ?? []),
-      lastRefresh: refreshInput,
+      lastRefresh: safeInput,
     }));
 
     const removedActive = yield* Ref.modify(stateRef, (state) => {
@@ -672,7 +723,7 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
         }
       }
       if (removed.length === 0) return [removed, state] as const;
-      return [removed, replaceActive(state, active)] as const;
+      return [removed, replaceActive(state, active, redact)] as const;
     });
     for (const connection of removedActive) {
       yield* Scope.close(connection.scope, Exit.void).pipe(Effect.ignore);
@@ -813,7 +864,12 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
           ...(elicit === undefined ? {} : { elicit }),
         });
 
-      const active = (yield* Ref.get(stateRef)).active.get(entry.server);
+      let active = (yield* Ref.get(stateRef)).active.get(entry.server);
+      if (active === undefined && entry.kcode) {
+        active = yield* reconnectLock.withPermits(1)(
+          Ref.get(stateRef).pipe(Effect.map((state) => state.active.get(entry.server))),
+        );
+      }
       if (active === undefined) {
         return errorResult(
           context.redact(`${entry.server} did not answer: the server is not connected.`),

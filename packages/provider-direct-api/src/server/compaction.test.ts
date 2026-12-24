@@ -241,6 +241,20 @@ describe("buildSummaryText", () => {
     assert.isAtMost(estimateTokens(section), 10);
   });
 
+  it("counts the separator before recent user messages in the section budget", () => {
+    const text = buildSummaryText({
+      modelSummary: "handover",
+      entries: [user("abcdefghij")],
+      contextWindow: 100,
+    });
+    const sectionStart = text.indexOf(`\n\n${RECENT_USER_MESSAGES_HEADING}`);
+    assert.isAtLeast(sectionStart, 0);
+    const section = text.slice(sectionStart);
+    assert.isAtMost(estimateTokens(section), 10);
+    assert.include(section, "abcdef");
+    assert.notInclude(section, "abcdefgh");
+  });
+
   it("orders included user messages oldest to newest and keeps an oversized newest message cut to the budget", () => {
     const entries = [user("first"), user("second"), user("third")];
     const text = buildSummaryText({

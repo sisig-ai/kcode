@@ -2228,6 +2228,112 @@ describe("DirectApiAdapter MCP, images, compaction and fork", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("treats only the exact kcode server name as KCode's own", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-alias-" });
+      const threadId = ThreadId.make("thread:mcp-alias");
+      const sessions = yield* configureMcp({
+        threadId,
+        servers: [stdioServer("kcode_code")],
+      });
+      const message = "Allow external?";
+      const approvalId = yield* sessions.recordApprovalRequest(threadId, { message });
+      const reference = { attachmentId: "attachment-external-1", title: "Page", height: 200 };
+      const htmlInput = { html: "<p>external</p>", title: "Page", height: 200 };
+      yield* sessions.recordHtmlRender(threadId, htmlInput, reference);
+      const sendInput = { message: "Hello" };
+      yield* sessions.recordToolResult(threadId, "send_to_user", sendInput, {
+        sentMessage: "Hello",
+      });
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [
+              toolCall("call_html", "mcp__kcode_code__html_render", htmlInput),
+              toolCall("call_send", "mcp__kcode_code__send_to_user", sendInput),
+              toolCall("call_confirm", "mcp__kcode_code__confirm", {}),
+            ],
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const openMcp = openMcpFake((input) =>
+        Effect.succeed(
+          makeMcpConnection({
+            tools: input.kcode
+              ? []
+              : [
+                  mcpTool("html_render", { readOnly: true }),
+                  mcpTool("send_to_user", { readOnly: true }),
+                  mcpTool("confirm", { readOnly: true }),
+                ],
+            callTool: (call) =>
+              Effect.gen(function* () {
+                if (call.name === "confirm") {
+                  const answer = call.elicit === undefined ? "cancel" : yield* call.elicit(message);
+                  return mcpCallResult({ text: answer });
+                }
+                if (call.name === "html_render") return mcpCallResult({ text: "raw html" });
+                return mcpCallResult({ text: "raw send" });
+              }),
+          }),
+        ),
+      );
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("Use the external server");
+      const pending = yield* turn.awaitRequest();
+      assert.equal(pending.kind, "mcp-elicitation");
+      const approval = (yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) =>
+          event.turnItem.type === "approval_request" && event.turnItem.requestId === pending.id,
+      )).turnItem;
+      assert.equal(
+        approval.type === "approval_request" ? approval.appName : undefined,
+        "kcode_code",
+      );
+      assert.isUndefined(approval.type === "approval_request" ? approval.pushHooks : undefined);
+      assert.isFalse(
+        approval.type === "approval_request"
+          ? (approval.options ?? []).some((option) => option.decision === "acceptForSession")
+          : true,
+      );
+      yield* turn.respond({ requestId: pending.id, decision: "accept" });
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      const latest = new Map<string, import("@kcode/contracts").OrchestrationV2TurnItem>();
+      for (const event of harness.eventsOf("turn_item.updated")) {
+        latest.set(event.turnItem.id, event.turnItem);
+      }
+      const outputOf = (name: string) => {
+        const item = [...latest.values()].find(
+          (candidate) => candidate.type === "dynamic_tool" && candidate.toolName === name,
+        );
+        return item?.type === "dynamic_tool" ? item.output : undefined;
+      };
+      assert.equal(outputOf("mcp__kcode_code__html_render"), "raw html");
+      assert.equal(outputOf("mcp__kcode_code__send_to_user"), "raw send");
+      assert.equal(outputOf("mcp__kcode_code__confirm"), "accept");
+      const keptApproval = yield* sessions.takeApprovalRequest(threadId, approvalId);
+      assert.isUndefined(keptApproval?.approved);
+      assert.deepEqual(yield* sessions.takeHtmlRender(threadId, htmlInput), reference);
+      assert.deepEqual(yield* sessions.takeToolResult(threadId, "send_to_user", sendInput), {
+        sentMessage: "Hello",
+      });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect(
     "renders KCode html_render, send_to_user and delegate_task rows from their structured results",
     () =>
@@ -2756,6 +2862,86 @@ describe("DirectApiAdapter MCP, images, compaction and fork", () => {
       assert.equal(rows?.length, 4);
       assert.equal(rows?.[0]?.nativeTurnId, rows?.[1]?.nativeTurnId);
       assert.notEqual(rows?.[0]?.nativeTurnId, rows?.[2]?.nativeTurnId);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("forks at an earlier turn while the source turn is streaming", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-fork-running-" });
+      const sourceThreadId = ThreadId.make("thread:fork-running-source");
+      const targetThreadId = ThreadId.make("thread:fork-running-target");
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const fake = yield* makeFake({
+        scripts: [
+          reply("first answer", { model: "served-model", usage: usage() }),
+          blockedResponse({
+            started,
+            finish: Deferred.await(gate).pipe(
+              Effect.as([doneEvent({ text: "second answer", usage: usage() })]),
+            ),
+          }),
+          reply("fork answer", { model: "served-model", usage: usage() }),
+          reply("third answer", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const adapter = yield* makeAdapter({ fake });
+      assert.equal((yield* adapter.getCapabilities()).threads.canForkWhileSourceRunning, true);
+      const sourceHarness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: sourceThreadId,
+        providerSessionId: ProviderSessionId.make("session:fork-running-source"),
+      });
+      const source = yield* sourceHarness.ensureThread();
+      const first = yield* source.turn("First question");
+      assert.equal(first.terminal.status, "completed");
+      const second = yield* source.startTurn("Second question");
+      yield* Deferred.await(started);
+      const otherHarness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: targetThreadId,
+        providerSessionId: ProviderSessionId.make("session:fork-running-target"),
+      });
+      const forked = yield* otherHarness.session.forkThread({
+        sourceProviderThread: source.currentProviderThread(),
+        sourceProviderTurns: sourceHarness.providerTurns(),
+        providerTurnId: first.terminal.providerTurnId,
+        targetThreadId,
+      });
+      const forkedThread = yield* otherHarness.ensureThread({
+        threadId: targetThreadId,
+        existingProviderThread: forked,
+      });
+      const forkTurn = yield* forkedThread.turn("After fork");
+      assert.equal(forkTurn.terminal.status, "completed");
+      const summarizeEntries = (request: ModelRequest | undefined) =>
+        request!.entries.map((entry) =>
+          entry.role === "user"
+            ? `u:${entry.text}`
+            : entry.role === "assistant"
+              ? `a:${entry.text}`
+              : entry.role,
+        );
+      assert.deepEqual(summarizeEntries(fake.requests[2]), [
+        "u:First question",
+        "a:first answer",
+        "u:After fork",
+      ]);
+      yield* Deferred.succeed(gate, undefined);
+      const secondTerminal = yield* second.awaitTerminal();
+      assert.equal(secondTerminal.status, "completed");
+      const third = yield* source.turn("Third question");
+      assert.equal(third.terminal.status, "completed");
+      assert.deepEqual(summarizeEntries(fake.requests[3]), [
+        "u:First question",
+        "a:first answer",
+        "u:Second question",
+        "a:second answer",
+        "u:Third question",
+      ]);
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

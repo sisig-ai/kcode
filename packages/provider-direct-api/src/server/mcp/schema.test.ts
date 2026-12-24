@@ -140,6 +140,23 @@ describe("normalizeToolSchema", () => {
     );
   });
 
+  it("keeps maps referenced through another definitions map", () => {
+    assert.deepEqual(
+      normalizeToolSchema({
+        type: "object",
+        properties: { a: { $ref: "#/definitions/A" } },
+        definitions: { A: { type: "string", $ref: "#/$defs/B" } },
+        $defs: { B: { type: "number", description: "B" } },
+      }),
+      {
+        type: "object",
+        properties: { a: { $ref: "#/definitions/A" } },
+        definitions: { A: { type: "string", $ref: "#/$defs/B" } },
+        $defs: { B: { type: "number", description: "B" } },
+      },
+    );
+  });
+
   it("merges root anyOf and oneOf properties and intersects required names", () => {
     const branches = [
       {

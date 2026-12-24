@@ -46,14 +46,20 @@ describe("direct API image store", () => {
         });
         const path = host.resolveAttachmentPath(attachment);
         expect(path).not.toBeNull();
-        yield* fs.writeFile(path!, bytesWithHeader(JPEG_HEADER, 120));
+        const bytes = bytesWithHeader(JPEG_HEADER, 120);
+        yield* fs.writeFile(path!, bytes);
         const store = yield* makeImageStore;
         const ref = yield* store.fromAttachment(attachment);
         expect(ref).toEqual({
           key: "attachment:att-jpeg",
           name: "photo.png",
-          mimeType: "image/jpeg",
+          mimeType: "image/png",
           sizeBytes: 120,
+        });
+        const resolved = yield* store.resolve([{ role: "user", text: "look", images: [ref!] }]);
+        expect(resolved.get(ref!.key)).toEqual({
+          mimeType: "image/jpeg",
+          base64: Buffer.from(bytes).toString("base64"),
         });
       }),
     );
@@ -212,6 +218,44 @@ describe("direct API image store", () => {
         ]);
         expect([...resolved.keys()]).toEqual([ref!.key]);
         expect(resolved.get(ref!.key)).toEqual(imageData(bytes));
+      }),
+    );
+
+    it.effect("reuses attachment images from the previous resolve without reading them again", () =>
+      Effect.gen(function* () {
+        const host = yield* ProviderHost.ProviderHost;
+        const fs = yield* FileSystem.FileSystem;
+        let reads = 0;
+        const counting = FileSystem.FileSystem.of({
+          ...fs,
+          readFile: (path) => {
+            reads += 1;
+            return fs.readFile(path);
+          },
+        });
+        const store = yield* makeImageStore.pipe(
+          Effect.provideService(FileSystem.FileSystem, counting),
+        );
+        const attachment = ChatImageAttachment.make({
+          type: "image",
+          id: ChatAttachmentId.make("att-cache"),
+          name: "cached.png",
+          mimeType: "image/png",
+          sizeBytes: 64,
+        });
+        const bytes = bytesWithHeader(PNG_HEADER, 64, 9);
+        yield* fs.writeFile(host.resolveAttachmentPath(attachment)!, bytes);
+        const ref = yield* store.fromAttachment(attachment);
+        expect(ref).toBeDefined();
+        const entries: ReadonlyArray<TranscriptEntry> = [
+          { role: "user", text: "look", images: [ref!] },
+        ];
+        const first = yield* store.resolve(entries);
+        expect(reads).toBe(2);
+        expect(first.get(ref!.key)).toEqual(imageData(bytes));
+        const second = yield* store.resolve(entries);
+        expect(reads).toBe(2);
+        expect(second.get(ref!.key)).toEqual(imageData(bytes));
       }),
     );
   });
