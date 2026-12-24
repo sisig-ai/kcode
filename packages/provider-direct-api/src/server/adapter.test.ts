@@ -5,9 +5,12 @@ import {
   EnvironmentId,
   McpServerName,
   MessageId,
+  NodeId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
+  RunAttemptId,
+  RunId,
   ThreadId,
   type OrchestrationV2ProviderThread,
   type ResolvedMcpServer,
@@ -2862,6 +2865,160 @@ describe("DirectApiAdapter MCP, images, compaction and fork", () => {
       assert.equal(rows?.length, 4);
       assert.equal(rows?.[0]?.nativeTurnId, rows?.[1]?.nativeTurnId);
       assert.notEqual(rows?.[0]?.nativeTurnId, rows?.[2]?.nativeTurnId);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("adopts the planned row after a fork, refuses mismatches, and resumes it", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-fork-adopt-" });
+      const sourceThreadId = ThreadId.make("thread:fork-adopt-source");
+      const targetThreadId = ThreadId.make("thread:fork-adopt-target");
+      const idAllocator = yield* IdAllocator.IdAllocatorV2;
+      const now = yield* DateTime.now;
+      const modelSelection = { instanceId: INSTANCE, model: "requested-model" };
+      const policy = {
+        runtimeMode: "approval-required" as const,
+        interactionMode: "default" as const,
+        cwd,
+      };
+      const fake = yield* makeFake({
+        scripts: [
+          reply("first answer", { model: "served-model", usage: usage() }),
+          reply("fork answer", { model: "served-model", usage: usage() }),
+          reply("resumed answer", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const adapter = yield* makeAdapter({ fake });
+      const sourceHarness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: sourceThreadId,
+      });
+      const source = yield* sourceHarness.ensureThread();
+      const first = yield* source.turn("First question");
+      assert.equal(first.terminal.status, "completed");
+
+      const targetHarness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: targetThreadId,
+      });
+      const forked = yield* targetHarness.session.forkThread({
+        sourceProviderThread: source.currentProviderThread(),
+        sourceProviderTurns: sourceHarness.providerTurns(),
+        providerTurnId: first.terminal.providerTurnId,
+        targetThreadId,
+      });
+      const plannedId = idAllocator.derive.providerThread({
+        driver: DRIVER,
+        providerInstanceId: INSTANCE,
+        nativeThreadId: "planned:fork-adopt",
+      });
+      assert.notEqual(plannedId, forked.id);
+      const planned: OrchestrationV2ProviderThread = { ...forked, id: plannedId };
+      const turnInput = {
+        appThread: AdapterHarness.appThread({
+          threadId: targetThreadId,
+          modelSelection,
+          now,
+          worktreePath: cwd,
+          activeProviderThreadId: plannedId,
+        }),
+        threadId: targetThreadId,
+        runId: RunId.make("run:fork-adopt:1"),
+        runOrdinal: 1,
+        providerTurnOrdinal: 1,
+        attemptId: RunAttemptId.make("attempt:fork-adopt:1"),
+        rootNodeId: NodeId.make("node:fork-adopt:1"),
+        providerThread: planned,
+        message: AdapterHarness.turnMessage("After fork", {
+          messageId: MessageId.make("message:fork-adopt:1"),
+        }),
+        modelSelection,
+        runtimePolicy: policy,
+      };
+
+      const wrongNative = yield* Effect.exit(
+        targetHarness.session.startTurn({
+          ...turnInput,
+          providerThread: {
+            ...planned,
+            nativeThreadRef: {
+              driver: DRIVER,
+              nativeId: "different-native",
+              strength: "strong",
+            },
+          },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(wrongNative));
+      const wrongAppThread = yield* Effect.exit(
+        targetHarness.session.startTurn({
+          ...turnInput,
+          providerThread: { ...planned, appThreadId: ThreadId.make("thread:other") },
+        }),
+      );
+      assert.isTrue(Exit.isFailure(wrongAppThread));
+
+      yield* targetHarness.session.startTurn(turnInput);
+      const terminal = yield* targetHarness.awaitTerminal({
+        runOrdinal: 1,
+        providerThread: planned,
+      });
+      assert.equal(terminal.status, "completed");
+      for (const event of targetHarness.events()) {
+        assert.notInclude(JSON.stringify(event), forked.id);
+        if ("providerThreadId" in event && event.providerThreadId !== undefined) {
+          assert.equal(event.providerThreadId, plannedId);
+        }
+        if (event.type === "provider_thread.updated") {
+          assert.equal(event.providerThread.id, plannedId);
+        }
+        if (event.type === "provider_turn.updated") {
+          assert.equal(event.providerTurn.providerThreadId, plannedId);
+        }
+        if (event.type === "turn_item.updated") {
+          assert.equal(event.turnItem.providerThreadId, plannedId);
+        }
+      }
+      assert.equal(fake.requests.length, 2);
+
+      const resumedHarness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: targetThreadId,
+      });
+      const resumed = yield* resumedHarness.session.resumeThread({
+        providerThread: planned,
+        threadId: targetThreadId,
+        modelSelection: resumedHarness.defaultModelSelection,
+        runtimePolicy: resumedHarness.defaultRuntimePolicy,
+      });
+      assert.equal(resumed.id, plannedId);
+      const resumedThread = yield* resumedHarness.ensureThread({
+        threadId: targetThreadId,
+        existingProviderThread: resumed,
+      });
+      const next = yield* resumedThread.turn("Resumed question");
+      assert.equal(next.terminal.status, "completed");
+      assert.equal(fake.requests.length, 3);
+      assert.deepEqual(
+        fake.requests[2]!.entries.map((entry) =>
+          entry.role === "user"
+            ? `u:${entry.text}`
+            : entry.role === "assistant"
+              ? `a:${entry.text}`
+              : entry.role,
+        ),
+        [
+          "u:First question",
+          "a:first answer",
+          "u:After fork",
+          "a:fork answer",
+          "u:Resumed question",
+        ],
+      );
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 

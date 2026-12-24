@@ -1293,28 +1293,35 @@ describe("DirectApiLoop", () => {
       }),
   );
 
-  it.effect("includes the previous summary in the next summary input", () =>
+  it.effect("two compactions in a row keep the first summary's facts in the next input", () =>
     Effect.gen(function* () {
-      const result = yield* runCompact({
+      const first = yield* runCompact({
         entries: [
-          { role: "summary", text: "OLD-SUMMARY" },
+          { role: "user", text: "older question" },
           { role: "user", text: "newer goal" },
         ],
+        scripts: [reply("FIRST-FACT: src/main.ts exports run")],
+      });
+      assert.equal(first.outcome.status, "completed");
+      const firstStored = first.persisted[0]!;
+      assert.equal(firstStored.role, "summary");
+      const second = yield* runCompact({
+        entries: [firstStored, { role: "user", text: "next goal" }],
         scripts: [reply("NEW-SUMMARY")],
       });
-      assert.equal(result.outcome.status, "completed");
-      const message = result.fake.requests[0]!.entries[0]!;
+      assert.equal(second.outcome.status, "completed");
+      const message = second.fake.requests[0]!.entries[0]!;
       assert.equal(message.role, "user");
       if (message.role === "user") {
         assert.include(message.text, "## Earlier summary");
-        assert.include(message.text, "OLD-SUMMARY");
-        assert.include(message.text, "newer goal");
+        assert.include(message.text, "FIRST-FACT: src/main.ts exports run");
+        assert.include(message.text, "next goal");
       }
-      const stored = result.persisted[0]!;
-      assert.equal(stored.role, "summary");
-      if (stored.role === "summary") {
-        assert.include(stored.text, "NEW-SUMMARY");
-        assert.include(stored.text, "newer goal");
+      const secondStored = second.persisted[0]!;
+      assert.equal(secondStored.role, "summary");
+      if (secondStored.role === "summary") {
+        assert.include(secondStored.text, "NEW-SUMMARY");
+        assert.include(secondStored.text, "next goal");
       }
     }),
   );

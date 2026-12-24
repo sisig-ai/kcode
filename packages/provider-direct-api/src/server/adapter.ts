@@ -581,21 +581,63 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         threadId,
       });
 
-      const validateProviderThread = (
+      const providerThreadIdentityError = (
         candidate: OrchestrationV2ProviderThread,
+      ): string | undefined =>
+        candidate.driver !== driver || candidate.providerInstanceId !== options.instanceId
+          ? "Provider thread belongs to another provider instance."
+          : undefined;
+
+      type AttachedProviderThreadMatch =
+        | { readonly kind: "matched" }
+        | { readonly kind: "no-native" }
+        | { readonly kind: "different-native" }
+        | { readonly kind: "error"; readonly detail: string };
+
+      const matchAttachedProviderThread = (
+        candidate: OrchestrationV2ProviderThread,
+        expectedAppThreadId?: ThreadId,
+      ): AttachedProviderThreadMatch => {
+        const identity = providerThreadIdentityError(candidate);
+        if (identity !== undefined) return { kind: "error", detail: identity };
+        const attached = threadState;
+        if (attached === undefined) {
+          return { kind: "error", detail: "No provider thread is attached to this session." };
+        }
+        if (candidate.appThreadId !== null && candidate.appThreadId !== attached.threadId) {
+          return { kind: "error", detail: "Provider thread belongs to another app thread." };
+        }
+        if (expectedAppThreadId !== undefined && expectedAppThreadId !== attached.threadId) {
+          return { kind: "error", detail: "Provider thread belongs to another app thread." };
+        }
+        const candidateNativeId = candidate.nativeThreadRef?.nativeId;
+        if (
+          candidateNativeId === undefined ||
+          candidateNativeId === null ||
+          candidateNativeId.length === 0
+        ) {
+          return { kind: "no-native" };
+        }
+        if (candidateNativeId !== attached.nativeThreadId) {
+          return { kind: "different-native" };
+        }
+        return { kind: "matched" };
+      };
+
+      // The native id plus the app thread identify an attached thread; a caller's row id and
+      // fields win because the orchestrator plans the row it persists.
+      const adoptAttachedProviderThread = (
+        candidate: OrchestrationV2ProviderThread,
+        expectedAppThreadId?: ThreadId,
       ): string | undefined => {
-        if (candidate.driver !== driver || candidate.providerInstanceId !== options.instanceId) {
-          return "Provider thread belongs to another provider instance.";
-        }
-        if (threadState === undefined) return "No provider thread is attached to this session.";
-        if (candidate.id !== threadState.providerThread.id) {
-          return "Provider thread is not attached to this session.";
-        }
-        if (candidate.nativeThreadRef?.nativeId !== threadState.nativeThreadId) {
+        const match = matchAttachedProviderThread(candidate, expectedAppThreadId);
+        if (match.kind === "error") return match.detail;
+        if (match.kind !== "matched") {
           return "Provider thread native id does not match this session.";
         }
-        if (candidate.appThreadId !== null && candidate.appThreadId !== threadState.threadId) {
-          return "Provider thread belongs to another app thread.";
+        const attached = threadState;
+        if (attached !== undefined && attached.providerThread !== candidate) {
+          threadState = { ...attached, providerThread: candidate };
         }
         return undefined;
       };
@@ -2159,8 +2201,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         mode: "turn" | "compact",
       ) {
         if (closed) return yield* protocolError("Provider session is closed.");
-        const thread = threadState;
-        if (thread === undefined) {
+        if (threadState === undefined) {
           return yield* protocolError("No provider thread is attached to this session.");
         }
         if (active !== undefined || startReserved) {
@@ -2170,8 +2211,9 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             reason: "previous_turn_active",
           });
         }
-        const mismatch = validateProviderThread(turnInput.providerThread);
+        const mismatch = adoptAttachedProviderThread(turnInput.providerThread, turnInput.threadId);
         if (mismatch !== undefined) return yield* protocolError(mismatch);
+        const thread = threadState!;
 
         startReserved = true;
         const ready = yield* Effect.gen(function* () {
@@ -2469,30 +2511,50 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         const forceNewNativeThread = args.forceNewNativeThread === true;
         const turnActive = active !== undefined || startReserved;
         if (existing !== undefined) {
-          if (existing.driver !== driver || existing.providerInstanceId !== options.instanceId) {
-            return yield* Effect.fail("Provider thread belongs to another provider instance.");
+          const identity = providerThreadIdentityError(existing);
+          if (identity !== undefined) return yield* Effect.fail(identity);
+          if (existing.appThreadId !== null && existing.appThreadId !== args.threadId) {
+            return yield* Effect.fail("Provider thread belongs to another app thread.");
           }
-          if (threadState !== undefined && threadState.providerThread.id !== existing.id) {
-            return yield* Effect.fail("This provider session already hosts another thread.");
-          }
-          const attached =
-            threadState !== undefined && threadState.providerThread.id === existing.id
-              ? threadState
-              : undefined;
           const existingNativeId = existing.nativeThreadRef?.nativeId;
           const hasNativeId = typeof existingNativeId === "string" && existingNativeId.length > 0;
-          if (forceNewNativeThread) {
-            if (turnActive) {
-              return yield* Effect.fail(
-                "Cannot replace the provider thread while a turn is active.",
-              );
+          if (threadState !== undefined) {
+            const attached = threadState;
+            if (attached.threadId !== args.threadId) {
+              return yield* Effect.fail("This provider session already hosts another thread.");
             }
-            const created = yield* mintThreadState(args, existing);
-            return created.providerThread;
-          }
-          if (attached !== undefined) {
-            if (!hasNativeId) return attached.providerThread;
-            if (attached.nativeThreadId === existingNativeId) return attached.providerThread;
+            const match = matchAttachedProviderThread(existing, args.threadId);
+            if (match.kind === "error") return yield* Effect.fail(match.detail);
+            if (match.kind === "matched") {
+              if (forceNewNativeThread) {
+                if (turnActive) {
+                  return yield* Effect.fail(
+                    "Cannot replace the provider thread while a turn is active.",
+                  );
+                }
+                const created = yield* mintThreadState(args, existing);
+                return created.providerThread;
+              }
+              if (attached.providerThread !== existing) {
+                threadState = { ...attached, providerThread: existing };
+              }
+              return existing;
+            }
+            if (existing.id !== attached.providerThread.id) {
+              return yield* Effect.fail("This provider session already hosts another thread.");
+            }
+            if (match.kind === "no-native" && !forceNewNativeThread) {
+              return attached.providerThread;
+            }
+            if (forceNewNativeThread) {
+              if (turnActive) {
+                return yield* Effect.fail(
+                  "Cannot replace the provider thread while a turn is active.",
+                );
+              }
+              const created = yield* mintThreadState(args, existing);
+              return created.providerThread;
+            }
             if (turnActive) {
               return yield* Effect.fail(
                 "Cannot replace the provider thread while a turn is active.",
@@ -2506,6 +2568,15 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
               providerThread: loaded.providerThread,
             });
             return loaded.providerThread;
+          }
+          if (forceNewNativeThread) {
+            if (turnActive) {
+              return yield* Effect.fail(
+                "Cannot replace the provider thread while a turn is active.",
+              );
+            }
+            const created = yield* mintThreadState(args, existing);
+            return created.providerThread;
           }
           if (!hasNativeId) {
             if (turnActive) {
@@ -2550,21 +2621,15 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         providerThread: OrchestrationV2ProviderThread,
         threadId: ThreadId,
       ): Effect.fn.Return<OrchestrationV2ProviderThread, string> {
-        if (
-          threadState !== undefined &&
-          threadState.providerThread.id === providerThread.id &&
-          threadState.nativeThreadId === providerThread.nativeThreadRef?.nativeId
-        ) {
+        if (threadState !== undefined) {
+          const mismatch = adoptAttachedProviderThread(providerThread, threadId);
+          if (mismatch !== undefined) return yield* Effect.fail(mismatch);
           return threadState.providerThread;
         }
-        if (
-          providerThread.driver !== driver ||
-          providerThread.providerInstanceId !== options.instanceId
-        ) {
-          return yield* Effect.fail("Provider thread belongs to another provider instance.");
-        }
-        if (threadState !== undefined && threadState.providerThread.id !== providerThread.id) {
-          return yield* Effect.fail("This provider session already hosts another thread.");
+        const identity = providerThreadIdentityError(providerThread);
+        if (identity !== undefined) return yield* Effect.fail(identity);
+        if (providerThread.appThreadId !== null && providerThread.appThreadId !== threadId) {
+          return yield* Effect.fail("Provider thread belongs to another app thread.");
         }
         if (active !== undefined || startReserved) {
           return yield* Effect.fail("Cannot replace the provider thread while a turn is active.");
@@ -2651,7 +2716,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             if (threadState === undefined) {
               return yield* protocolError("No provider thread is attached to this session.");
             }
-            const mismatch = validateProviderThread(args.providerThread);
+            const mismatch = adoptAttachedProviderThread(args.providerThread, args.threadId);
             if (mismatch !== undefined) return yield* protocolError(mismatch);
             if (
               turn === undefined ||
@@ -2807,14 +2872,13 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         ),
         readThreadSnapshot: Effect.fn("DirectApiAdapter.readThreadSnapshot")(
           function* (args) {
+            const threadId = args.providerThread.appThreadId ?? input.threadId;
             if (threadState === undefined) {
-              yield* attachThread(
-                args.providerThread,
-                args.providerThread.appThreadId ?? input.threadId,
-              );
+              yield* attachThread(args.providerThread, threadId);
+            } else {
+              const mismatch = adoptAttachedProviderThread(args.providerThread, threadId);
+              if (mismatch !== undefined) return yield* protocolError(mismatch);
             }
-            const mismatch = validateProviderThread(args.providerThread);
-            if (mismatch !== undefined) return yield* protocolError(mismatch);
             return yield* buildSnapshot(threadState!);
           },
           (effect, args) =>
@@ -2834,14 +2898,13 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             if (active !== undefined) {
               return yield* protocolError("Cannot roll back while a turn is active.");
             }
+            const threadId = args.providerThread.appThreadId ?? input.threadId;
             if (threadState === undefined) {
-              yield* attachThread(
-                args.providerThread,
-                args.providerThread.appThreadId ?? input.threadId,
-              );
+              yield* attachThread(args.providerThread, threadId);
+            } else {
+              const mismatch = adoptAttachedProviderThread(args.providerThread, threadId);
+              if (mismatch !== undefined) return yield* protocolError(mismatch);
             }
-            const mismatch = validateProviderThread(args.providerThread);
-            if (mismatch !== undefined) return yield* protocolError(mismatch);
             const state = threadState!;
             if (args.target.type === "thread_start") {
               yield* providerHost.transcripts
@@ -3006,11 +3069,6 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
                 key: targetKey,
                 entries: decoded.success,
               };
-              yield* emit({
-                type: "provider_thread.updated",
-                driver,
-                providerThread,
-              });
             }
             return providerThread;
           },

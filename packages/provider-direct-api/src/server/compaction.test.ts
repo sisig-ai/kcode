@@ -60,7 +60,7 @@ describe("summarize", () => {
       const fake = yield* makeFakeDirectApi({
         scripts: [reply("The handover.", { usage: usage(40, 12) })],
       });
-      const longOutput = "a".repeat(3_000);
+      const longOutput = `HEAD-${"a".repeat(6_000)}-TAIL-FACT`;
       const entries: ReadonlyArray<TranscriptEntry> = [
         user("Please fix the bug."),
         {
@@ -99,9 +99,94 @@ describe("summarize", () => {
       assert.include(message.text, "## Assistant");
       assert.include(message.text, "Tool call shell:");
       assert.include(message.text, "## Tool result: shell");
-      assert.notInclude(message.text, "a".repeat(2_001));
+      assert.include(message.text, "HEAD-");
+      assert.include(message.text, "-TAIL-FACT");
+      assert.notInclude(message.text, "a".repeat(4_001));
       assert.notInclude(message.text, "x".repeat(2_001));
-      assert.include(message.text, "[... cut ...]");
+      assert.include(
+        message.text,
+        "characters left out of this copy; the agent saw the full output ...]",
+      );
+      assert.include(
+        message.text,
+        "characters left out of this copy; the agent saw the full arguments ...]",
+      );
+      assert.match(
+        message.text,
+        /\[\.\.\. [\d,]+ characters left out of this copy; the agent saw the full output \.\.\.\]/,
+      );
+    }),
+  );
+
+  it.effect("renders a 35 KB output with its last line and the copy-only mark", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeDirectApi({ scripts: [reply("The handover.")] });
+      const lastLine = "FINAL-LINE-FACT: the value is 42";
+      const output = `FIRST-LINE\n${"m".repeat(35_000 - lastLine.length - 12)}\n${lastLine}`;
+      const entries: ReadonlyArray<TranscriptEntry> = [
+        user("Find the final value."),
+        {
+          role: "tool",
+          toolCallId: "call_1",
+          toolName: "read_file",
+          output,
+          isError: false,
+        },
+      ];
+      yield* summarize({
+        client: fake.client,
+        model: "m",
+        entries,
+        contextWindow: 128_000,
+        redact: identity,
+      });
+      const message = fake.requests[0]!.entries[0]!;
+      if (message.role !== "user") return assert.fail("expected a user message");
+      assert.include(message.text, "FIRST-LINE");
+      assert.include(message.text, lastLine);
+      const mark = message.text.match(
+        /\[\.\.\. ([\d,]+) characters left out of this copy; the agent saw the full output \.\.\.\]/,
+      );
+      assert.isNotNull(mark);
+      assert.isAbove(message.text.indexOf(lastLine), message.text.indexOf(mark![0]));
+      assert.isBelow(message.text.indexOf("FIRST-LINE"), message.text.indexOf(mark![0]));
+      const renderedOutput = message.text.slice(
+        message.text.indexOf("## Tool result: read_file\n") + "## Tool result: read_file\n".length,
+      );
+      assert.isAtMost(renderedOutput.length, 4_000);
+    }),
+  );
+
+  it.effect("keeps the first summary facts in the input of a second compaction", () =>
+    Effect.gen(function* () {
+      const first = yield* makeFakeDirectApi({
+        scripts: [reply("FIRST-SUMMARY-FACT: the build passes with --open")],
+      });
+      const firstSummary = yield* summarize({
+        client: first.client,
+        model: "m",
+        entries: [user("Run the build.")],
+        contextWindow: 128_000,
+        redact: identity,
+      });
+      const storedSummary = buildSummaryText({
+        modelSummary: firstSummary.text,
+        entries: [user("Run the build.")],
+        contextWindow: 128_000,
+      });
+      const second = yield* makeFakeDirectApi({ scripts: [reply("Second summary.")] });
+      yield* summarize({
+        client: second.client,
+        model: "m",
+        entries: [{ role: "summary", text: storedSummary }, user("Fix the lint error.")],
+        contextWindow: 128_000,
+        redact: identity,
+      });
+      const message = second.requests[0]!.entries[0]!;
+      if (message.role !== "user") return assert.fail("expected a user message");
+      assert.include(message.text, "## Earlier summary");
+      assert.include(message.text, "FIRST-SUMMARY-FACT: the build passes with --open");
+      assert.include(message.text, "Fix the lint error.");
     }),
   );
 
@@ -126,12 +211,15 @@ describe("summarize", () => {
       assert.isAtMost(message.text.length, 2_400);
       assert.include(message.text, "START-MARKER");
       assert.include(message.text, "END-MARKER");
-      assert.include(message.text, "[... history omitted ...]");
+      assert.include(
+        message.text,
+        "[... earlier history omitted from this handover copy only; the agent saw the full conversation ...]",
+      );
       assert.notInclude(message.text, "MIDDLE-MARKER");
       assert.isAtLeast(message.text.indexOf("START-MARKER"), 0);
       assert.isAbove(
         message.text.indexOf("END-MARKER"),
-        message.text.indexOf("[... history omitted ...]"),
+        message.text.indexOf("[... earlier history omitted from this handover copy only"),
       );
     }),
   );
