@@ -63,9 +63,9 @@ import * as ProviderRegistryMock from "./testUtils/providerRegistryMock.ts";
 
 export const FAKE_API_KEY = "fw_TESTKEY000000000000000000";
 export const MODEL_NAME = "fake-model";
-export const TEST_ENVIRONMENT_ID = EnvironmentId.make("environment:direct-api-mcp-test");
+const TEST_ENVIRONMENT_ID = EnvironmentId.make("environment:direct-api-mcp-test");
 export const DIRECT_API_INSTANCE = ProviderInstanceId.make("direct-api-mcp-test");
-export const DIRECT_API_DRIVER = ProviderDriverKind.make("openaiCompatibleApi");
+const DIRECT_API_DRIVER = ProviderDriverKind.make("openaiCompatibleApi");
 
 export interface ModelToolCall {
   readonly id: string;
