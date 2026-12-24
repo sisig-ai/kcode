@@ -42,7 +42,11 @@ import {
   isKCodeMcpServerName,
   resolveKCodeMcpToolId,
 } from "@kcode/shared/kcodeMcpToolPresentation";
-import { compactKCodeMcpToolOutput } from "@kcode/shared/toolOutput";
+import {
+  compactKCodeMcpToolOutput,
+  omitToolOutputImageData,
+  toolOutputImages,
+} from "@kcode/shared/toolOutput";
 
 import { providerMessageTextWithAttachmentPaths } from "@kcode/provider-core/server/attachmentPrompt";
 import {
@@ -204,6 +208,7 @@ interface ActiveTurn {
   outputTokens: number;
   cachedInputTokens: number;
   reasoningTokens: number;
+  recoveredImageChars: number;
   finished: boolean;
 }
 
@@ -258,6 +263,45 @@ const redactJsonValue = (value: unknown, redact: Redact): unknown => {
         redact(key),
         redactJsonValue(item, redact),
       ]),
+    );
+  }
+  return value;
+};
+
+const MAX_RECOVERED_IMAGE_CHARS_PER_TURN = 32 * 1024 * 1024;
+
+const withinRecoveredImageBudget = (
+  turn: Pick<ActiveTurn, "recoveredImageChars">,
+  output: unknown,
+): unknown => {
+  const chars = toolOutputImages(output).reduce(
+    (total, image) => total + (image.data?.length ?? 0),
+    0,
+  );
+  if (chars === 0) return output;
+  if (turn.recoveredImageChars + chars > MAX_RECOVERED_IMAGE_CHARS_PER_TURN) {
+    return omitToolOutputImageData(output);
+  }
+  turn.recoveredImageChars += chars;
+  return output;
+};
+
+const redactRecoveredJsonValue = (value: unknown, redact: Redact): unknown => {
+  if (typeof value === "string") return redact(value);
+  if (Array.isArray(value)) return value.map((item) => redactRecoveredJsonValue(item, redact));
+  if (typeof value === "object" && value !== null) {
+    const record = value as Record<string, unknown>;
+    const isImagePayload =
+      (record.type === "image" && typeof record.mimeType === "string") ||
+      (record.type === "base64" && typeof record.media_type === "string");
+    return Object.fromEntries(
+      Object.entries(record).map(([key, item]) => {
+        const keepImageData = isImagePayload && key === "data" && typeof item === "string";
+        return [
+          keepImageData ? key : redact(key),
+          keepImageData ? item : redactRecoveredJsonValue(item, redact),
+        ];
+      }),
     );
   }
   return value;
@@ -1537,7 +1581,9 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
               resolvedTool ?? mcpDisplay.toolName,
               args,
             );
-            if (recovered !== undefined) return redactJsonValue(recovered, redact);
+            if (recovered !== undefined) {
+              return redactRecoveredJsonValue(withinRecoveredImageBudget(turn, recovered), redact);
+            }
           }
           const compact = compactKCodeMcpToolOutput(
             resolvedTool ?? mcpDisplay.toolName,
@@ -2170,6 +2216,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             outputTokens: 0,
             cachedInputTokens: 0,
             reasoningTokens: 0,
+            recoveredImageChars: 0,
             finished: false,
           };
           active = created;
@@ -2259,16 +2306,16 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
                   .pipe(Effect.map((status) => ({ _tag: "done" as const, status }))),
                 Deferred.await(turn.interrupt).pipe(Effect.as({ _tag: "interrupted" as const })),
               );
-              if (refreshed._tag === "interrupted") {
-                yield* finishTurn(turn, { status: "interrupted" });
-                return;
-              }
+              const mcpStatus: McpToolStatus =
+                refreshed._tag === "interrupted"
+                  ? { kcode: false, browser: false, device: false, failedServers: [] }
+                  : refreshed.status;
               const prepared = yield* turnText(
                 turn,
                 turnInput,
                 turn.readablePaths,
                 turnCwd,
-                refreshed.status,
+                mcpStatus,
               );
               const beforeStep = () =>
                 mcp.needsRefresh.pipe(

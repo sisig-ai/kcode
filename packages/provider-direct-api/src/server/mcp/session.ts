@@ -122,9 +122,11 @@ interface PendingConnection {
   readonly token: object;
   readonly done: Deferred.Deferred<void>;
   readonly fiber: Fiber.Fiber<void, never>;
+  readonly wait: boolean;
 }
 
 interface ServerFailure {
+  readonly configKey: string;
   readonly detail: string;
   readonly unauthorized: boolean;
   readonly closed: boolean;
@@ -509,11 +511,13 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
       }
       const failure: ServerFailure = Result.isFailure(outcome)
         ? {
+            configKey: target.configKey,
             detail: outcome.failure.detail,
             unauthorized: outcome.failure.unauthorized,
             closed: outcome.failure.closed,
           }
         : {
+            configKey: target.configKey,
             detail: "The server did not answer in time.",
             unauthorized: false,
             closed: false,
@@ -541,6 +545,7 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
   const startTarget = Effect.fn("mcp.startTarget")(function* (
     target: TargetServer,
     refreshInput: RefreshContext,
+    wait: boolean,
   ) {
     const token = {};
     const done = yield* Deferred.make<void>();
@@ -558,6 +563,7 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
           token,
           done,
           fiber,
+          wait,
         };
         yield* Ref.update(stateRef, (state) => {
           if (state.pending.has(target.name) || state.active.has(target.name)) return state;
@@ -710,12 +716,15 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
       if (stateBeforeStart.active.has(target.name) || stateBeforeStart.pending.has(target.name)) {
         continue;
       }
-      yield* startTarget(target, refreshContext);
+      const failed = stateBeforeStart.failures.get(target.name);
+      const retryOfFailure =
+        target.name !== KCODE_SERVER_NAME && failed?.configKey === target.configKey;
+      yield* startTarget(target, refreshContext, !retryOfFailure);
     }
 
-    const pendingDone = [...(yield* Ref.get(stateRef)).pending.values()].map(
-      (connection) => connection.done,
-    );
+    const pendingDone = [...(yield* Ref.get(stateRef)).pending.values()]
+      .filter((connection) => connection.wait)
+      .map((connection) => connection.done);
     if (pendingDone.length > 0) {
       yield* Effect.timeoutOption(
         Effect.forEach(pendingDone, (done) => Deferred.await(done), {

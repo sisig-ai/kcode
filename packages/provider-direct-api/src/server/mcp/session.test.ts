@@ -360,6 +360,90 @@ describe("makeMcpToolSession", () => {
     ),
   );
 
+  it.effect("starts a failed server again without waiting, and waits for a changed server", () =>
+    stake(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        const server = (command: string): ResolvedMcpServer => ({
+          name: McpServerName.make("flaky"),
+          transport: { type: "stdio", command, args: [], env: [] },
+        });
+        yield* setConfig(sessions, { servers: [server("flaky-v1")] });
+        const builtIn = yield* makeToolRuntime;
+        let opens = 0;
+        const retryStarted = yield* Deferred.make<void>();
+        const releaseRetry = yield* Deferred.make<void>();
+        const changedStarted = yield* Deferred.make<void>();
+        const session = yield* makeMcpToolSession({
+          instanceId: INSTANCE,
+          builtIn,
+          redact: (text) => text,
+          open: open((input) => {
+            if (input.kcode) {
+              return Effect.succeed(makeConnection({ tools: [tool("ping")] }));
+            }
+            opens += 1;
+            if (opens === 1) {
+              return Effect.fail(connectionFailure({ detail: "connection refused" }));
+            }
+            if (opens === 2) {
+              return Effect.gen(function* () {
+                yield* Deferred.succeed(retryStarted, undefined);
+                yield* Deferred.await(releaseRetry);
+                return makeConnection({ tools: [tool("retry")] });
+              });
+            }
+            return Effect.gen(function* () {
+              yield* Deferred.succeed(changedStarted, undefined);
+              yield* Effect.sleep("1 second");
+              return makeConnection({ tools: [tool("changed")] });
+            });
+          }),
+        });
+        const refreshInput = {
+          threadId: THREAD,
+          cwd: process.cwd(),
+          environment: ENVIRONMENT,
+        };
+        assert.deepEqual(yield* session.refresh(refreshInput), {
+          kcode: true,
+          browser: true,
+          device: true,
+          failedServers: ["flaky"],
+        });
+        assert.equal(opens, 1);
+
+        const retryFiber = yield* Effect.forkChild(session.refresh(refreshInput));
+        yield* Deferred.await(retryStarted);
+        yield* TestClock.adjust("1 millis");
+        assert.isDefined(retryFiber.pollUnsafe(), "refresh must not wait for a retried server");
+        assert.deepEqual(yield* Fiber.join(retryFiber), {
+          kcode: true,
+          browser: true,
+          device: true,
+          failedServers: ["flaky"],
+        });
+
+        yield* Deferred.succeed(releaseRetry, undefined);
+        yield* setConfig(sessions, { servers: [server("flaky-v2")] });
+        const changedFiber = yield* Effect.forkChild(session.refresh(refreshInput));
+        yield* Deferred.await(changedStarted);
+        yield* TestClock.adjust("1 second");
+        assert.deepEqual(yield* Fiber.join(changedFiber), {
+          kcode: true,
+          browser: true,
+          device: true,
+          failedServers: [],
+        });
+        assert.equal(opens, 3);
+        assert.include(
+          session.runtime.definitions(fullAccess()).map((definition) => definition.name),
+          "mcp__flaky__changed",
+        );
+      }),
+    ),
+  );
+
   it.effect("keeps unchanged connections, and closes changed and removed servers", () =>
     stake(
       Effect.gen(function* () {
@@ -470,6 +554,9 @@ describe("makeMcpToolSession", () => {
         );
 
         healthy = true;
+        const retryStatus = yield* session.refresh(refreshInput);
+        assert.deepEqual(retryStatus.failedServers, ["broken"]);
+        yield* Effect.yieldNow;
         const okStatus = yield* session.refresh(refreshInput);
         assert.deepEqual(okStatus.failedServers, []);
         assert.deepEqual(yield* sessions.startupFailures, []);
@@ -664,6 +751,7 @@ describe("makeMcpToolSession", () => {
 
         healthy = true;
         yield* session.refresh(refreshInput);
+        yield* Effect.yieldNow;
         assert.isFalse(yield* session.needsRefresh);
         assert.deepEqual(yield* sessions.startupFailures, []);
       }),

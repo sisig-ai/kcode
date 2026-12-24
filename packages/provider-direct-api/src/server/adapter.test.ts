@@ -1963,6 +1963,51 @@ describe("DirectApiAdapter MCP, images, compaction and fork", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("persists the user message when an MCP refresh is interrupted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-refresh-stop-" });
+      const threadId = ThreadId.make("thread:mcp-refresh-stop");
+      yield* configureMcp({ threadId, servers: [stdioServer("slow")] });
+      const started = yield* Deferred.make<void>();
+      const never = yield* Deferred.make<void>();
+      const openMcp = openMcpFake((input) =>
+        input.kcode
+          ? Effect.succeed(makeMcpConnection({ tools: [mcpTool("ping", { readOnly: true })] }))
+          : Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(never);
+              return makeMcpConnection({ tools: [mcpTool("late")] });
+            }),
+      );
+      const fake = yield* makeFake({
+        scripts: [reply("After stop", { model: "served-model", usage: usage() })],
+      });
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("First message");
+      yield* Deferred.await(started);
+      yield* turn.interrupt();
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "interrupted");
+      assert.equal(fake.requests.length, 0);
+
+      yield* configureMcp({ threadId, servers: [] });
+      const next = yield* thread.turn("Second message");
+      assert.equal(next.terminal.status, "completed");
+      assert.equal(fake.requests.length, 1);
+      assert.deepEqual(fake.requests[0]!.entries, [
+        { role: "user", text: "First message" },
+        { role: "user", text: "Second message" },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("refuses coordinator built-in shell and edit tools while a KCode MCP tool runs", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;
@@ -2276,6 +2321,93 @@ describe("DirectApiAdapter MCP, images, compaction and fork", () => {
           threadId: "child-thread",
         });
       }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("drops recovered image data past the per-turn budget and keeps its text", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-recovered-" });
+      const threadId = ThreadId.make("thread:mcp-recovered-images");
+      const sessions = yield* configureMcp({ threadId });
+      const imageData = "A".repeat(17 * 1024 * 1024);
+      const recorded = (label: string) => ({
+        content: [
+          { type: "text", text: label },
+          { type: "image", mimeType: "image/png", data: imageData },
+        ],
+        structuredContent: { label },
+      });
+      const isRecord = (value: unknown): value is Record<string, unknown> =>
+        typeof value === "object" && value !== null && !Array.isArray(value);
+      const propertyOf = (value: unknown, key: string): unknown =>
+        isRecord(value) ? value[key] : undefined;
+      const contentOf = (output: unknown): ReadonlyArray<unknown> => {
+        const content = propertyOf(output, "content");
+        return Array.isArray(content) ? content : [];
+      };
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [
+              toolCall("call_shot_1", "mcp__kcode__preview_snapshot", { name: "first" }),
+              toolCall("call_shot_2", "mcp__kcode__preview_snapshot", { name: "second" }),
+            ],
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const openMcp = openMcpFake((input) =>
+        Effect.succeed(
+          makeMcpConnection({
+            tools: input.kcode ? [mcpTool("preview_snapshot", { readOnly: false })] : [],
+            callTool: ({ name, arguments: args }) =>
+              Effect.gen(function* () {
+                const label = propertyOf(args, "name") === "first" ? "first shot" : "second shot";
+                yield* sessions.recordToolResult(threadId, name, args, recorded(label));
+                return mcpCallResult({ text: "snapshot taken" });
+              }),
+          }),
+        ),
+      );
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const thread = yield* harness.ensureThread();
+      const { terminal } = yield* thread.turn("Take two snapshots");
+      assert.equal(terminal.status, "completed");
+      const latest = new Map<string, import("@kcode/contracts").OrchestrationV2TurnItem>();
+      for (const event of harness.eventsOf("turn_item.updated")) {
+        latest.set(event.turnItem.id, event.turnItem);
+      }
+      const rows = [...latest.values()].flatMap((item) => {
+        if (item.type !== "dynamic_tool" || item.toolName !== "mcp__kcode__preview_snapshot") {
+          return [];
+        }
+        return [{ name: propertyOf(item.input, "name"), output: item.output }];
+      });
+      const outputNamed = (name: string) => rows.find((row) => row.name === name)?.output;
+
+      const firstOutput = outputNamed("first");
+      const firstContent = contentOf(firstOutput);
+      assert.equal(propertyOf(firstContent[0], "text"), "first shot");
+      const firstData = propertyOf(firstContent[1], "data");
+      assert.equal(typeof firstData === "string" ? firstData.length : 0, imageData.length);
+      assert.deepEqual(propertyOf(firstOutput, "structuredContent"), { label: "first shot" });
+
+      const secondOutput = outputNamed("second");
+      const secondContent = contentOf(secondOutput);
+      assert.equal(propertyOf(secondContent[0], "text"), "second shot");
+      assert.isUndefined(propertyOf(secondContent[1], "data"));
+      assert.equal(propertyOf(secondContent[1], "mimeType"), "image/png");
+      assert.deepEqual(propertyOf(secondOutput, "structuredContent"), { label: "second shot" });
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("sends user and steer images to the model", () =>
