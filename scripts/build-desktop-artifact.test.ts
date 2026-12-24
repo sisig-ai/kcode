@@ -16,6 +16,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 import { fromYaml } from "@kcode/shared/schemaYaml";
 
 import {
+  actoolVersionSupportsIconComposer,
   buildDesktopBundles,
   BundleNotSelfContainedError,
   BuildCommandFailedError,
@@ -237,20 +238,72 @@ const makeLinuxPackagedAppFixture = Effect.fn("test.makeLinuxPackagedAppFixture"
 );
 
 it.layer(NodeServices.layer)("build-desktop-artifact", (it) => {
-  it("resolves production and nightly desktop icon assets including mac .icns", () => {
+  it("resolves production and nightly desktop icon assets including mac Icon Composer projects", () => {
     assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.1.32"), {
       macIconPng: "assets/prod/black-macos-1024.png",
       macIconIcns: "assets/prod/black-macos.icns",
+      macIconComposer: "assets/prod/app-icon.icon",
       linuxIconPng: "assets/prod/black-universal-1024.png",
       windowsIconIco: "assets/prod/kcode-black-windows.ico",
     });
     assert.deepStrictEqual(resolveDesktopBuildIconAssets("0.1.33-nightly.20261223.1"), {
       macIconPng: "assets/nightly/nightly-macos-1024.png",
       macIconIcns: "assets/nightly/nightly-macos.icns",
+      macIconComposer: "assets/nightly/app-icon.icon",
       linuxIconPng: "assets/nightly/nightly-universal-1024.png",
       windowsIconIco: "assets/nightly/nightly-windows.ico",
     });
   });
+
+  it("only enables Icon Composer for actool 26 and newer", () => {
+    const versionPlist = (version: string) =>
+      `<?xml version="1.0" encoding="UTF-8"?>
+<plist version="1.0"><dict><key>com.apple.actool.version</key><dict><key>short-bundle-version</key><string>${version}</string></dict></dict></plist>`;
+    assert.isTrue(actoolVersionSupportsIconComposer(versionPlist("26.0.0")));
+    assert.isTrue(actoolVersionSupportsIconComposer(versionPlist("27.3")));
+    assert.isFalse(actoolVersionSupportsIconComposer(versionPlist("25.3")));
+    assert.isFalse(actoolVersionSupportsIconComposer("not a plist"));
+  });
+
+  it.effect("uses Icon Composer when supported and keeps the full checked-in ICNS fallback", () =>
+    Effect.gen(function* () {
+      const path = yield* Path.Path;
+      const repoRoot = path.resolve(import.meta.dirname, "..");
+      const configFor = (useMacIconComposer: boolean) =>
+        createBuildConfig(
+          "mac",
+          "dmg",
+          "0.1.33",
+          false,
+          false,
+          undefined,
+          undefined,
+          false,
+          undefined,
+          [],
+          useMacIconComposer,
+        );
+      const fallback = yield* configFor(false);
+      assert.equal((fallback.mac as { icon: string }).icon, "icon.icns");
+      assert.isFalse(
+        (fallback.extraResources as ReadonlyArray<{ to?: string }>).some(
+          (resource) => resource.to === "icon.icns",
+        ),
+      );
+
+      const composer = yield* configFor(true);
+      assert.equal(
+        (composer.mac as { icon: string }).icon,
+        path.join(repoRoot, "assets/prod/app-icon.icon"),
+      );
+      assert.isTrue(
+        (composer.extraResources as ReadonlyArray<{ from?: string; to?: string }>).some(
+          (resource) =>
+            resource.from === "apps/desktop/resources/icon.icns" && resource.to === "icon.icns",
+        ),
+      );
+    }),
+  );
 
   it.effect(
     "builds web, server and desktop with the resolved version, restores changed manifests and preserves edits to matching ones",

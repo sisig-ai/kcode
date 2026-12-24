@@ -437,23 +437,26 @@ export function buildBrandStaticVectorTexts(
     );
 
   const productionTextSvg = buildTextSvg(BRAND_CHANNEL_COLORS.production);
-  outputs.set("assets/prod/app-icon.icon/Assets/text.svg", productionTextSvg);
   outputs.set(
-    "assets/dev/app-icon.icon/Assets/text.svg",
+    `${BRAND_ASSET_PATHS.productionIconComposerProject}/Assets/text.svg`,
+    productionTextSvg,
+  );
+  outputs.set(
+    `${BRAND_ASSET_PATHS.developmentIconComposerProject}/Assets/text.svg`,
     buildTextSvg(BRAND_CHANNEL_COLORS.development),
   );
   outputs.set(
-    "assets/nightly/app-icon.icon/Assets/text.svg",
+    `${BRAND_ASSET_PATHS.nightlyIconComposerProject}/Assets/text.svg`,
     buildTextSvg(BRAND_CHANNEL_COLORS.nightly),
   );
   outputs.set("apps/mobile-nitro/ios/ReactNitro/AppIcon.icon/Assets/text.svg", productionTextSvg);
 
   outputs.set(
-    "assets/dev/app-icon.icon/Assets/background.svg",
+    `${BRAND_ASSET_PATHS.developmentIconComposerProject}/Assets/background.svg`,
     frameTileAsBackgroundSvg(sources.tiles.development.svg),
   );
   outputs.set(
-    "assets/nightly/app-icon.icon/Assets/background.svg",
+    `${BRAND_ASSET_PATHS.nightlyIconComposerProject}/Assets/background.svg`,
     frameTileAsBackgroundSvg(sources.tiles.nightly.svg),
   );
 
@@ -521,4 +524,100 @@ export function buildBrandStaticVectorTexts(
   );
 
   return outputs;
+}
+
+interface DesktopIconComposerChannel {
+  readonly fill: Readonly<Record<string, string>>;
+  readonly glass: boolean;
+  readonly shadowOpacity: number;
+  readonly translucency: { readonly enabled: boolean; readonly value: number };
+  readonly background?: {
+    readonly hidden?: boolean;
+    readonly translation: readonly [number, number];
+  };
+}
+
+const DESKTOP_ICON_COMPOSER_CHANNELS: Record<WebAssetBrand, DesktopIconComposerChannel> = {
+  production: {
+    fill: { solid: "display-p3:0.02353,0.03529,0.06667,1.00000" },
+    glass: false,
+    shadowOpacity: 0.5,
+    translucency: { enabled: false, value: 0.5 },
+  },
+  development: {
+    fill: { solid: "display-p3:0.00000,0.00000,0.00000,1.00000" },
+    glass: true,
+    shadowOpacity: 0.6,
+    translucency: { enabled: true, value: 0.2 },
+    background: { translation: [0, 0] },
+  },
+  nightly: {
+    fill: { "automatic-gradient": "display-p3:0.00000,0.00000,0.00000,1.00000" },
+    glass: true,
+    shadowOpacity: 0.6,
+    translucency: { enabled: true, value: 0.2 },
+    background: { hidden: false, translation: [0, -2.171875] },
+  },
+};
+
+function buildDesktopIconComposerProject(brand: WebAssetBrand) {
+  const channel = DESKTOP_ICON_COMPOSER_CHANNELS[brand];
+  const layer = (
+    imageName: string,
+    name: string,
+    scale: number,
+    translation: readonly [number, number],
+    hidden?: boolean,
+  ) => ({
+    ...(channel.glass ? { glass: true } : {}),
+    ...(hidden === undefined ? {} : { hidden }),
+    "image-name": imageName,
+    name,
+    position: { scale, "translation-in-points": translation },
+  });
+  const layers = [
+    layer("text.svg", "Text", 8, [0, 0]),
+    ...(channel.background
+      ? [
+          layer(
+            "background.svg",
+            "Background",
+            8.1,
+            channel.background.translation,
+            channel.background.hidden,
+          ),
+        ]
+      : []),
+  ];
+  return {
+    fill: channel.fill,
+    groups: [
+      {
+        layers,
+        shadow: { kind: "neutral", opacity: channel.shadowOpacity },
+        translucency: channel.translucency,
+      },
+    ],
+    "supported-platforms": { circles: ["watchOS"], squares: "shared" },
+  };
+}
+
+function formatIconComposerProject(project: unknown): string {
+  return JSON.stringify(project, null, 2).replace(
+    /\[\n((?:\s+(?:"(?:[^"\\]|\\.)*"|-?\d+(?:\.\d+)?),?\n)+)\s*\]/gu,
+    (_, body: string) =>
+      `[${body
+        .split(",\n")
+        .map((item) => item.trim())
+        .join(", ")}]`,
+  );
+}
+
+export function buildDesktopIconComposerProjectTexts(): Map<string, string> {
+  return new Map(
+    (["development", "nightly", "production"] as const).map((brand) => [
+      `${BRAND_ASSET_PATHS[`${brand}IconComposerProject`]}/icon.json`,
+      `${formatIconComposerProject(buildDesktopIconComposerProject(brand))}\n`,
+    ]),
+  );
 }

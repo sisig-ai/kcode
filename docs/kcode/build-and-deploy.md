@@ -6,7 +6,7 @@ Personal build/deploy runbook for the fork. All commands run from the repo root.
 
 - Node 26.13.1, `vp` (vite-plus), pnpm 12.14.0 (`engines.node` and `packageManager` in `package.json`)
 - Rust toolchain (for `native/resource-monitor`): `rustup default stable`
-- `xcrun` ships with Xcode CLT; `sips` and `hdiutil` are stock; the `.icns` files are checked in, so the DMG build does not call `iconutil`
+- `xcrun` ships with Xcode CLT; `sips` and `hdiutil` are stock. When Xcode 26 or newer provides `actool`, macOS packaging compiles the channel's `app-icon.icon` Composer project for the native macOS 26 icon and still bundles the checked-in full-resolution `.icns` for older macOS; without `actool` 26 it falls back to the `.icns` alone. Neither path calls `iconutil`
 
 ## Desktop app (macOS, unsigned, personal use)
 

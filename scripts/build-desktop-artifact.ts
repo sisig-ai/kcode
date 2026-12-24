@@ -67,6 +67,7 @@ import { ChildProcess, ChildProcessSpawner } from "effect/process";
 const LINUX_ICON_SIZES = [16, 22, 24, 32, 48, 64, 128, 256, 512] as const;
 const DESKTOP_APP_ID = "com.kcode.kcode";
 const APPLE_TEAM_ID_PATTERN = /^[A-Z0-9]{10}$/u;
+const MAC_ICON_ICNS_RESOURCE_NAME = "icon.icns";
 
 const BuildPlatform = Schema.Literals(["mac", "linux", "win"]);
 const BuildArch = Schema.Literals(["arm64", "x64", "universal"]);
@@ -132,6 +133,7 @@ export const readWorkspaceConfig = Effect.fn("readWorkspaceConfig")(function* ()
 interface DesktopBuildIconAssets {
   readonly macIconPng: string;
   readonly macIconIcns: string;
+  readonly macIconComposer: string;
   readonly linuxIconPng: string;
   readonly windowsIconIco: string;
 }
@@ -1147,6 +1149,11 @@ export const LINUX_REQUIRED_RESOURCE_EXECUTABLES = [
 export const MAC_APPLE_SPEECH_EXTRA_RESOURCES = [
   { from: "apps/desktop/prod-resources/apple-speech", to: "apple-speech" },
 ] as const;
+// Actool's 26.0 deployment target emits a low-resolution ICNS; replace it with the full checked-in fallback.
+const MAC_FULL_ICNS_EXTRA_RESOURCE = {
+  from: "apps/desktop/resources/icon.icns",
+  to: "icon.icns",
+} as const;
 
 export interface MacPasskeySigningConfiguration {
   readonly appId: string;
@@ -2620,7 +2627,6 @@ const stageMacIcons = Effect.fn("build-desktop-artifact.stageMacIcons")(function
       sourcePath: sourceIcns,
     });
   }
-
   const iconPngPath = path.join(stageResourcesDir, "icon.png");
   const iconIcnsPath = path.join(stageResourcesDir, "icon.icns");
 
@@ -2839,6 +2845,7 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
     return {
       macIconPng: BRAND_ASSET_PATHS.nightlyMacIconPng,
       macIconIcns: BRAND_ASSET_PATHS.nightlyMacIconIcns,
+      macIconComposer: BRAND_ASSET_PATHS.nightlyIconComposerProject,
       linuxIconPng: BRAND_ASSET_PATHS.nightlyLinuxIconPng,
       windowsIconIco: BRAND_ASSET_PATHS.nightlyWindowsIconIco,
     };
@@ -2847,10 +2854,39 @@ export function resolveDesktopBuildIconAssets(version: string): DesktopBuildIcon
   return {
     macIconPng: BRAND_ASSET_PATHS.productionMacIconPng,
     macIconIcns: BRAND_ASSET_PATHS.productionMacIconIcns,
+    macIconComposer: BRAND_ASSET_PATHS.productionIconComposerProject,
     linuxIconPng: BRAND_ASSET_PATHS.productionLinuxIconPng,
     windowsIconIco: BRAND_ASSET_PATHS.productionWindowsIconIco,
   };
 }
+
+export function actoolVersionSupportsIconComposer(output: string): boolean {
+  let metadata: unknown;
+  try {
+    metadata = Plist.parse(output);
+  } catch {
+    return false;
+  }
+  if (typeof metadata !== "object" || metadata === null) return false;
+  const actool = (metadata as Record<string, unknown>)["com.apple.actool.version"];
+  if (typeof actool !== "object" || actool === null) return false;
+  const version = (actool as Record<string, unknown>)["short-bundle-version"];
+  if (typeof version !== "string") return false;
+  const match = /^(\d+)(?:\.(\d+))?(?:\.(\d+))?/u.exec(version.trim());
+  return match !== null && Number(match[1]) >= 26;
+}
+
+const resolveMacIconComposerSupport = Effect.fn(
+  "build-desktop-artifact.resolveMacIconComposerSupport",
+)(function* () {
+  const hostPlatform = yield* HostProcess.Platform;
+  if (hostPlatform !== "darwin") return false;
+  const result = yield* spawnAndCollectOutput(ChildProcess.make("actool", ["--version"])).pipe(
+    Effect.orElseSucceed(() => undefined),
+  );
+  if (result === undefined || result.exitCode !== 0) return false;
+  return actoolVersionSupportsIconComposer(`${result.stdout}\n${result.stderr}`);
+});
 
 export function resolveMockUpdateServerUrl(mockUpdateServerPort: number | undefined): string {
   return `http://localhost:${mockUpdateServerPort ?? 3000}`;
@@ -2889,6 +2925,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
   wslRuntimeBundled = false,
   arch?: typeof BuildArch.Type,
   officeUnpack: readonly string[] = [],
+  useMacIconComposer = false,
 ) {
   const buildConfig: Record<string, unknown> = {
     afterPack: (yield* Path.Path).join(yield* RepoRoot, "scripts/prepare-server-compile-cache.cjs"),
@@ -2931,6 +2968,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       ...(platform === "linux" ? LINUX_CAPTURE_EXTRA_RESOURCES : []),
       ...(platform === "linux" ? LINUX_BROWSER_SECRET_EXTRA_RESOURCES : []),
       ...(platform === "mac" ? MAC_APPLE_SPEECH_EXTRA_RESOURCES : []),
+      ...(platform === "mac" && useMacIconComposer ? [MAC_FULL_ICNS_EXTRA_RESOURCE] : []),
       ...(platform === "win" ? WINDOWS_SERVER_EXTRA_RESOURCES : []),
       ...(platform === "win" && wslRuntimeBundled ? WSL_RUNTIME_EXTRA_RESOURCES : []),
     ],
@@ -2958,7 +2996,9 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
     buildConfig.afterPack = path.join(repoRoot, "scripts/macos-after-pack.ts");
     buildConfig.mac = {
       target: target === "dmg" ? [target, "zip"] : [target],
-      icon: "icon.icns",
+      icon: useMacIconComposer
+        ? path.join(repoRoot, resolveDesktopBuildIconAssets(version).macIconComposer)
+        : MAC_ICON_ICNS_RESOURCE_NAME,
       category: "public.app-category.developer-tools",
       extendInfo: {
         // macOS 26 offers Messages/Mail codes in every text field unless opted out.
@@ -3121,7 +3161,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
 const assertPlatformBuildResources = Effect.fn("assertPlatformBuildResources")(function* (
   platform: typeof BuildPlatform.Type,
   stageResourcesDir: string,
-  iconAssets: DesktopBuildIconAssets,
+  iconAssets: Omit<DesktopBuildIconAssets, "macIconComposer">,
   verbose: boolean,
 ) {
   if (platform === "mac") {
@@ -4087,6 +4127,13 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     verbose: options.verbose,
   });
 
+  const useMacIconComposer =
+    options.platform === "mac" ? yield* resolveMacIconComposerSupport() : false;
+  if (options.platform === "mac") {
+    yield* Effect.log(
+      `[desktop-artifact] macOS icon: ${useMacIconComposer ? "Icon Composer with full ICNS fallback" : "checked-in ICNS fallback"}.`,
+    );
+  }
   yield* assertPlatformBuildResources(
     options.platform,
     stageResourcesDir,
@@ -4191,6 +4238,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
       bundlesWslRuntime({ platform: options.platform, runtimeArchivePath: options.wslRuntime }),
       options.arch,
       options.platform === "mac" ? yield* macOfficeUnpackPatterns(repoRoot, stageAppDir) : [],
+      useMacIconComposer,
     ),
     dependencies: stageDependencies,
     devDependencies: {

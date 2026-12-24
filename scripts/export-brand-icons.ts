@@ -19,6 +19,7 @@ import {
   PRODUCTION_PUBLIC_ICON_OVERRIDES,
   WHITE_MARK_COLORS,
   buildBrandStaticVectorTexts,
+  buildDesktopIconComposerProjectTexts,
   composeAndroidMarkSvg,
   composeBrandIconSvg,
   composeBrandMacosShadowSvg,
@@ -407,7 +408,10 @@ const buildGeneratedAssets = Effect.fn("iconExport.buildGeneratedAssets")(functi
     ),
   );
 
-  for (const [relativePath, text] of buildBrandStaticVectorTexts(sources)) {
+  for (const [relativePath, text] of [
+    ...buildBrandStaticVectorTexts(sources),
+    ...buildDesktopIconComposerProjectTexts(),
+  ]) {
     generated.set(relativePath, Buffer.from(text.endsWith("\n") ? text : `${text}\n`));
   }
 
