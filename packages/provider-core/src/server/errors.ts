@@ -26,3 +26,15 @@ export class ProviderCredentialError extends Schema.TaggedError<ProviderCredenti
     return `Could not ${this.operation} stored provider credentials.`;
   }
 }
+
+export class ProviderTranscriptError extends Schema.TaggedError<ProviderTranscriptError>()(
+  "ProviderTranscriptError",
+  {
+    operation: Schema.Literals(["load", "create", "append", "truncate"]),
+    cause: Schema.Defect(),
+  },
+) {
+  override get message(): string {
+    return `Could not ${this.operation} provider transcripts.`;
+  }
+}

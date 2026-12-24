@@ -3,6 +3,7 @@ import {
   noCompatibilityPolicy,
   type ProviderCompatibilityLookup,
 } from "@kcode/provider-core/server/compatibility";
+import { ProviderTranscriptError } from "@kcode/provider-core/server/errors";
 import * as ProviderHost from "@kcode/provider-core/server/ProviderHost";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
@@ -47,6 +48,9 @@ export const layer = (
       }
       const settings = yield* Ref.make(options.settings ?? DEFAULT_SERVER_SETTINGS);
       const credentials = new Map<string, Uint8Array>();
+      const transcripts = new Map<string, Array<ProviderHost.ProviderTranscriptRow>>();
+      const transcriptKey = (key: ProviderHost.ProviderTranscriptKey) =>
+        `${key.providerInstanceId}\0${key.nativeThreadId}`;
       const host = ProviderHost.ProviderHost.of({
         compatibility: options.compatibility ?? noCompatibilityPolicy,
         paths: {
@@ -77,6 +81,65 @@ export const layer = (
             };
           });
         }),
+        transcripts: {
+          load: Effect.fn("ProviderHost.transcripts.load")(function (key) {
+            return Effect.sync(() => {
+              const rows = transcripts.get(transcriptKey(key));
+              return rows === undefined ? null : [...rows];
+            });
+          }),
+          create: Effect.fn("ProviderHost.transcripts.create")(function (key) {
+            return Effect.sync(() => {
+              const id = transcriptKey(key);
+              if (!transcripts.has(id)) transcripts.set(id, []);
+            });
+          }),
+          append: Effect.fn("ProviderHost.transcripts.append")(function (key, rows) {
+            return Effect.gen(function* () {
+              const id = transcriptKey(key);
+              const current = transcripts.get(id);
+              if (current === undefined) {
+                return yield* new ProviderTranscriptError({
+                  operation: "append",
+                  cause: new Error("The provider transcript does not exist."),
+                });
+              }
+              transcripts.set(id, [...current, ...rows]);
+            });
+          }),
+          truncateAfterTurn: Effect.fn("ProviderHost.transcripts.truncateAfterTurn")(
+            function (key, nativeTurnId) {
+              return Effect.gen(function* () {
+                const id = transcriptKey(key);
+                const current = transcripts.get(id);
+                if (nativeTurnId === null) {
+                  if (current !== undefined) transcripts.set(id, []);
+                  return;
+                }
+                if (current === undefined) {
+                  return yield* new ProviderTranscriptError({
+                    operation: "truncate",
+                    cause: new Error(`The provider transcript has no turn ${nativeTurnId}.`),
+                  });
+                }
+                let last = -1;
+                for (let index = current.length - 1; index >= 0; index -= 1) {
+                  if (current[index]?.nativeTurnId === nativeTurnId) {
+                    last = index;
+                    break;
+                  }
+                }
+                if (last === -1) {
+                  return yield* new ProviderTranscriptError({
+                    operation: "truncate",
+                    cause: new Error(`The provider transcript has no turn ${nativeTurnId}.`),
+                  });
+                }
+                transcripts.set(id, current.slice(0, last + 1));
+              });
+            },
+          ),
+        },
       });
       return Context.make(ProviderHost.ProviderHost, host).pipe(
         Context.add(TestProviderHostSettings, {

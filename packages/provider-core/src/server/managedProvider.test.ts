@@ -123,6 +123,12 @@ function layerProviderHost(input: {
       ...(input.awaitServerReady ? { awaitServerReady: input.awaitServerReady } : {}),
       resolveAttachmentPath: () => null,
       credentials: () => Effect.die("unused"),
+      transcripts: {
+        load: () => Effect.succeed(null),
+        create: () => Effect.void,
+        append: () => Effect.void,
+        truncateAfterTurn: () => Effect.void,
+      },
     }),
   );
 }

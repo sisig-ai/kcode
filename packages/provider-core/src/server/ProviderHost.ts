@@ -11,7 +11,35 @@ import type * as Scope from "effect/Scope";
 import type * as Stream from "effect/Stream";
 
 import type { ProviderCompatibilityLookup } from "./compatibility.ts";
-import type { ProviderCredentialError } from "./errors.ts";
+import type { ProviderCredentialError, ProviderTranscriptError } from "./errors.ts";
+
+export interface ProviderTranscriptRow {
+  readonly nativeTurnId: string;
+  readonly payload: unknown; // JSON value
+}
+
+export interface ProviderTranscriptKey {
+  readonly providerInstanceId: string;
+  readonly nativeThreadId: string;
+  readonly threadId: string;
+}
+
+export interface ProviderTranscripts {
+  /** Rows in order; null when this native thread was never created here. */
+  readonly load: (
+    key: ProviderTranscriptKey,
+  ) => Effect.Effect<ReadonlyArray<ProviderTranscriptRow> | null, ProviderTranscriptError>;
+  readonly create: (key: ProviderTranscriptKey) => Effect.Effect<void, ProviderTranscriptError>;
+  readonly append: (
+    key: ProviderTranscriptKey,
+    rows: ReadonlyArray<ProviderTranscriptRow>,
+  ) => Effect.Effect<void, ProviderTranscriptError>;
+  /** Keeps rows up to and including the last row of `nativeTurnId`; null keeps none. */
+  readonly truncateAfterTurn: (
+    key: ProviderTranscriptKey,
+    nativeTurnId: string | null,
+  ) => Effect.Effect<void, ProviderTranscriptError>;
+}
 
 export interface ProviderHostPaths {
   readonly cwd: string;
@@ -63,5 +91,6 @@ export class ProviderHost extends Context.Service<
     ) => Effect.Effect<ProviderCredentials>;
     /** A driver declares its minimum version in the policy and asks here, not in a constant. */
     readonly compatibility: ProviderCompatibilityLookup;
+    readonly transcripts: ProviderTranscripts;
   }
 >()("@kcode/provider-core/server/ProviderHost") {}

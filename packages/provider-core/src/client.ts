@@ -32,6 +32,12 @@ export interface ProviderIconGradient {
   readonly stops: ReadonlyArray<{ readonly offset: number; readonly color: string }>;
 }
 
+export interface ProviderConfigPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly config: Readonly<Record<string, unknown>>;
+}
+
 export interface ProviderClientDefinition {
   readonly driverKind: ProviderDriverKind;
   readonly label: string;
@@ -48,6 +54,8 @@ export interface ProviderClientDefinition {
   readonly acpRegistryAgentIds?: ReadonlyArray<string>;
   /** `true` when a command sharing a skill's name runs natively, so composers offer it over the skill. */
   readonly nativeCommandsShadowSkills?: boolean;
+  /** Ready-made settings Add provider can fill in. */
+  readonly presets?: ReadonlyArray<ProviderConfigPreset>;
 }
 
 export function defineProviderClient<const Definition extends ProviderClientDefinition>(

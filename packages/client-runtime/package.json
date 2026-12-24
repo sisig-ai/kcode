@@ -953,6 +953,7 @@
     "@kcode/provider-acp-registry": "workspace:*",
     "@kcode/provider-core": "workspace:*",
     "@kcode/provider-cursor": "workspace:*",
+    "@kcode/provider-direct-api": "workspace:*",
     "@kcode/provider-fx": "workspace:*",
     "@kcode/provider-kiro": "workspace:*",
     "@kcode/provider-muse": "workspace:*",
