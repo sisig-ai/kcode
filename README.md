@@ -1,16 +1,28 @@
-<h1 align="center">
+<p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./assets/brand/lockup-dark.svg" />
     <source media="(prefers-color-scheme: light)" srcset="./assets/brand/lockup-light.svg" />
     <img src="./assets/brand/lockup-light.svg" height="56" alt="KCode" />
   </picture>
-</h1>
+</p>
 
-<p align="center">A minimal GUI for the coding agents on your machine, with no telemetry.</p>
+<h1 align="center">Your Agentic Operating System.</h1>
 
 <p align="center">
-  <a href="#install">Install</a> ·
-  <a href="./docs/README.md">Docs</a> ·
+  A centralized control plane for autonomous coding agents, across every machine you work on.<br />
+  Maestro coordinates the fleet. Suites carry the long goals. A cited wiki, memories, and Artifacts keep what your agents learn.
+</p>
+
+<p align="center">
+  <a href="./LICENSE"><img src="https://img.shields.io/badge/license-MIT-3D6BFF?style=flat-square&labelColor=060911" alt="License: MIT" /></a>
+  <a href="./docs/kcode/telemetry-removal.md"><img src="https://img.shields.io/badge/telemetry-zero-3D6BFF?style=flat-square&labelColor=060911" alt="Telemetry: zero" /></a>
+  <a href="#clients"><img src="https://img.shields.io/badge/clients-desktop%20%C2%B7%20web%20%C2%B7%20mobile-3D6BFF?style=flat-square&labelColor=060911" alt="Clients: desktop, web, and mobile" /></a>
+</p>
+
+<p align="center">
+  <a href="#quick-start">Quick start</a> ·
+  <a href="#capabilities">Capabilities</a> ·
+  <a href="./docs/user/README.md">User guide</a> ·
   <a href="./CONTRIBUTING.md">Contributing</a>
 </p>
 
@@ -18,38 +30,78 @@
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="./.github/readme/hero-dark.webp" />
     <source media="(prefers-color-scheme: light)" srcset="./.github/readme/hero-light.webp" />
-    <img src="./.github/readme/hero-light.webp" width="100%" alt="KCode with a Suite, projects, and a finished coding thread beside its diff" />
+    <img src="./.github/readme/hero-light.webp" width="100%" alt="KCode with Suites and projects in the sidebar, a finished coding thread, and its diff" />
   </picture>
 </p>
 
-KCode is a fork of [T3 Code](https://github.com/pingdotgg/t3code), a minimal GUI for coding agents. It tracks upstream closely and carries the changes listed below. KCode is an independent fork and is not affiliated with or endorsed by the upstream project.
+## How it works
 
-KCode runs the coding agents on your machine and gives them one fast interface. Start a thread at your desk, then approve the next step from your phone.
+Each machine that holds your code runs a KCode server. The server drives the agents installed there, using the subscriptions you already have. Link the servers together, and you can direct work on all of them from one place.
 
-It works with Claude Code, Codex, OpenCode, Grok Build, Antigravity, Kiro, Pi, Muse Code, fx, and any [ACP](./docs/user/providers-acp.md) agent. If an agent is set up on your computer, KCode can drive it.
+```mermaid
+flowchart LR
+  clients["Desktop · Web · Mobile"] --> home
+  subgraph home["Your KCode server"]
+    maestro["Maestro"] --> suites["Suites"]
+    suites <--> knowledge["Wiki · Memories · Artifacts"]
+  end
+  home --> local["Agents on this machine"]
+  home <--> linked["Linked KCode servers"]
+  linked --> remote["Agents on other machines"]
+```
 
-## What this fork changes
+## Capabilities
 
-- **No telemetry.** Every code path that collected or transmitted usage, diagnostic, or identifying data has been removed: the PostHog analytics client, the telemetry identity, all OpenTelemetry/OTLP export, and the cloud relay tracing. What remains is local-only, such as the process monitor in the Diagnostics view and local logs. See the [removal inventory](./docs/kcode/telemetry-removal.md).
-- **Maestro.** A built-in chief-of-staff agent in its own panel on desktop, web, and mobile. It runs your coding agents across threads, projects, and linked machines: it starts and steers threads, reads their progress back with links, and remembers durable preferences. It never touches code itself — it has no shell and no file edits, so every change arrives through a thread you can inspect.
-- **Its own name and state.** The binary is `kcode`, packages are `@kcode/*`, state lives in `~/.kcode` (`KCODE_HOME`), project config is `kcode.json`, and the bundle id is `com.kcode.kcode`. It never reads or writes `~/.t3`, so it can sit beside an upstream install on the same machine.
-- **Updates come from upstream over git, not an update server.** The [`/update-from-upstream` skill](./.agents/skills/update-from-upstream/SKILL.md) merges upstream, re-applies the rebrand and the telemetry removal, and verifies the result.
+### Clients
 
-## What you get
+| Client      | What it gives you                                                                                                                                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Desktop** | A macOS, Windows, and Linux app with the server built in.                                                                                                                                                            |
+| **Web**     | The same workspace, served by your own server on port `3773`. The browser needs a route to that one server, which [proxies your linked machines](./docs/user/remote-access.md#open-the-web-app-from-another-device). |
+| **Mobile**  | A native app for iPhone, iPad, and Android with threads, Maestro, Suites, and project knowledge. The Kanban board and Suite wiki are on desktop and web.                                                             |
 
-- **Your subscriptions.** KCode does not resell tokens. It drives the agents you are already signed in to.
-- **Every agent in one place.** Change models in the middle of a thread. Let Claude hand a task to Codex.
-- **Desktop, web, and phone.** One server, and every client shows the same threads.
-- **Remote ready.** Run agents on any machine. Connect over your local network, Tailscale, or KCode Connect ([remote access](./docs/user/remote-access.md)).
-- **Git built in.** Each thread can work in its own worktree. Review the diff, then commit, push, and open a pull request without leaving the app.
-- **Fast.** Performance is a product requirement here, not an afterthought.
-- **Open.** The source code is MIT licensed. If you don't like something, fork it under your own branding (see [License and trademarks](#license-and-trademarks)).
+Connect over your local network, Tailscale, or SSH. See [remote access](./docs/user/remote-access.md).
 
-## Install
+### Maestro and Suites
 
-KCode is built and run from source. This fork does not publish installers, store builds, or packages, and it has no update server; new versions arrive by merging upstream, as described above.
+**Maestro** is the coordinator for everything you run. It starts, steers, and reads threads across projects and linked machines, and it remembers how you like to work. It has no shell and cannot edit files, so every change arrives through a thread you can inspect.
 
-You need Git and [Vite+](https://viteplus.dev/guide/), which provides the Node version pinned in `package.json`. Desktop builds also need a Rust toolchain for the resource monitor.
+**[Suites](./docs/user/suites.md)** are for goals that outlast one conversation. Each Suite has a coordinator agent, member threads, and its own shared record.
+
+- **Commitments** track what the Suite promised and the rule that says when it is done. The Suite agent closes one only with evidence.
+- **Kanban** gives each piece of work a card with a permanent key, such as `PK-001`. **Nudge** sends a card to the Suite agent to move it along.
+- **Background checks** wake the agent only when something needs attention, within a daily limit and your quiet hours. A background check cannot approve, merge, or push.
+- **[Transplant](./docs/user/suite-transplant.md)** moves a Suite to another linked machine with its memory, Artifacts, and history.
+
+### Knowledge
+
+What your agents learn stays available to the next one. Every Suite has its own knowledge, and so can every [project](./docs/user/project-knowledge.md).
+
+| Layer         | What it does                                                                                                                               |
+| ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
+| **LLM Wiki**  | Compiles memories, Artifacts, and finished work into linked pages. Each sentence cites the exact words it came from.                       |
+| **Memories**  | Short facts and decisions, each marked with who stands behind it. Agents can propose a change to your decisions but cannot overwrite them. |
+| **Artifacts** | Shared Markdown documents with a revision for every save.                                                                                  |
+| **Search**    | Finds all of it by meaning as well as by keyword, using an embedding model that runs on your machine.                                      |
+| **Snapshots** | Pack a project's memory, Artifacts, and wiki into one JSON file, then import it on another machine.                                        |
+
+The [wiki](./docs/user/suite-wiki.md) reads only new and changed sources and composes pages in parallel. It can compile and apply itself every day. Pages that touch your recorded decisions, or whose sources disagree, wait for your review, and you can undo a run.
+
+### Agents
+
+Run different agents side by side, switch models in the middle of a thread, or let one agent [delegate](./docs/user/subagents.md) to a swarm of others. A delegate can work in its own Git worktree or on a linked machine.
+
+[Claude Code](./docs/user/providers-claude.md) · [Codex](./docs/user/providers-codex.md) · [Antigravity (Gemini)](./docs/user/providers-antigravity.md) · [OpenCode](./docs/user/providers-opencode.md) · [Pi](./docs/user/providers-pi.md) · [Grok Build](./docs/user/providers-grok.md) · [Kiro](./docs/user/providers-kiro.md) · [Muse Code](./docs/user/providers-muse.md) · [fx](./docs/user/providers-fx.md) · any [ACP](./docs/user/providers-acp.md) agent
+
+KCode does not resell tokens. You sign in to each agent with your own account.
+
+### Local first, zero telemetry
+
+Threads, Suites, and knowledge live in SQLite databases on your machines, under `~/.kcode`. KCode has no analytics client and no telemetry export. Code and prompts go from your machine to the agent provider you chose. The [removal inventory](./docs/kcode/telemetry-removal.md) lists what was taken out and what remains local.
+
+## Quick start
+
+KCode is built from source. You need Git and [Vite+](https://viteplus.dev/guide/), which provides the pinned Node version.
 
 ```bash
 git clone https://github.com/sisig-ai/kcode.git
@@ -58,11 +110,11 @@ vp i
 vp run dev
 ```
 
-Open the pairing URL that the dev runner prints. For a container setup instead, see the [dev container](./docs/operations/01_devcontainer.md).
+Open the pairing URL that the dev runner prints. You also need one signed-in agent on that machine, for example `claude auth login` or `codex login`. [Provider setup](./docs/user/install.md#providers) covers the rest.
 
-### Desktop app
+### Desktop
 
-Build a local, unsigned app for your platform:
+Desktop builds also need a Rust toolchain. They are unsigned and land in `release/`.
 
 ```bash
 vp run dist:desktop:dmg    # macOS
@@ -70,37 +122,37 @@ vp run dist:desktop:win    # Windows
 vp run dist:desktop:linux  # Linux
 ```
 
-Artifacts land in `release/`. The [build and deploy runbook](./docs/kcode/build-and-deploy.md) covers the platform prerequisites, installing the macOS app, and running the server or CLI on a remote Linux host.
+### Web
 
-### Mobile app
+Build the server and web app, then start them on port `3773`:
 
-The iOS and Android clients are built from this repository, not installed from a store. Start with [mobile development](./docs/internals/13_mobile-development.md); the runbook has the [iOS simulator recipe](./docs/kcode/build-and-deploy.md#ios-app-simulator-build-personal-use). Then connect the client to your server over [remote access](./docs/user/remote-access.md).
+```bash
+vp run build:desktop
+vp run start
+```
 
-### Sign in to an agent
+### Mobile
 
-KCode needs one agent that is installed and signed in on the machine running the server. For example, install [Claude Code](https://claude.com/product/claude-code) and run `claude auth login`, or install [Codex CLI](https://developers.openai.com/codex/cli) and run `codex login`. [Provider setup](./docs/user/install.md#providers) has the steps for each agent.
+Build the iOS and Android apps from [`apps/mobile`](./apps/mobile/README.md), then pair the app with your server.
 
-## Documentation
+The [build and deploy runbook](./docs/kcode/build-and-deploy.md) covers platform prerequisites and remote Linux hosts.
 
-- [User guide](./docs/user/README.md)
-- [CLI reference (`kcode`)](./docs/user/cli.md)
-- [Remote access from a phone or another machine](./docs/user/remote-access.md)
-- [Permission modes](./docs/user/permission-modes.md)
-- [Source control](./docs/user/source-control.md)
-- [Connect outside agents over MCP](./docs/user/outside-agents.md)
-- [Subagents and delegation](./docs/user/subagents.md)
-- [FAQ](./docs/user/faq.md)
+## Development
 
-[All docs](./docs/README.md) has the full list.
+```bash
+vp run dev:desktop       # Electron app with hot reload
+vp test run <files>      # focused tests
+vp run check:changed     # format, lint, types, and nearby tests for your branch
+```
 
-## Contributing
+Start with the [development runbook](./docs/operations/00_development.md) and the [architecture overview](./docs/internals/01_architecture.md). Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you open a pull request: bug fixes are welcome, new features are not. [All documentation](./docs/README.md) is in this repository.
 
-KCode is maintained for personal use, and it follows the [contribution policy](./CONTRIBUTING.md) it inherited from upstream: bug fixes are welcome, new features are not. Read [CONTRIBUTING.md](./CONTRIBUTING.md) before you report a bug or open a pull request.
+## License
 
-To work on the code, use the [development runbook](./docs/operations/00_development.md#first-checkout); the [architecture overview](./docs/internals/01_architecture.md) explains how it fits together.
+The source code is available under the [MIT License](./LICENSE). Names, logos, and icons are covered by the [trademark policy](./TRADEMARK.md).
 
-## License and trademarks
+## Acknowledgments
 
-The source code in this repository is licensed under the [MIT License](./LICENSE), with the copyright held as stated in that file. KCode is an independent fork; it is not affiliated with, endorsed by, or maintained by the upstream project or its trademark holders.
+KCode began as a fork of [T3 Code](https://github.com/pingdotgg/t3code) and still merges its stable releases. Thank you to its maintainers and contributors. KCode is an independent project and is not affiliated with or endorsed by them.
 
-The MIT license covers the source code only. Names, wordmarks, logos, and application icons are covered by [TRADEMARK.md](./TRADEMARK.md); a redistributed fork must use its own branding and say clearly that it is unofficial.
+It also builds on [Effect](https://effect.website), [Electron](https://www.electronjs.org), [React](https://react.dev), [Expo](https://expo.dev), [Vite+](https://viteplus.dev), and many other open source projects. Their notices are in [third-party-licenses](./third-party-licenses).
