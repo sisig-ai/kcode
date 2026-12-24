@@ -1,5 +1,5 @@
 import { describe, expect, it } from "@effect/vitest";
-import { type CustomModelSetting } from "@kcode/contracts";
+import { ProviderInstanceId, type CustomModelSetting } from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientError from "effect/http/HttpClientError";
@@ -10,8 +10,17 @@ import * as Ref from "effect/Ref";
 import * as Schema from "effect/Schema";
 
 import { AnthropicCompatibleSettings, OpenAICompatibleSettings } from "../settings.ts";
+import { createModelSelection } from "@kcode/shared/model";
+import { COMPACT_SLASH_COMMAND } from "@kcode/provider-core/server/snapshotProbe";
+
+import { DEFAULT_CONTEXT_WINDOW } from "./compaction.ts";
 import { resolveDirectApiConnection } from "./connection.ts";
-import { checkDirectApiProviderStatus, buildInitialDirectApiProviderSnapshot } from "./status.ts";
+import {
+  checkDirectApiProviderStatus,
+  buildInitialDirectApiProviderSnapshot,
+  directApiEffort,
+  resolveContextWindow,
+} from "./status.ts";
 import type { DirectApiProtocol } from "./types.ts";
 import { makeDirectApiClient } from "./wire/client.ts";
 import { makeRedactor } from "./wire/redact.ts";
@@ -204,7 +213,27 @@ describe("direct API provider status", () => {
         "full-access",
       ]);
       expect(snapshot.supportsTextGeneration).toBe(true);
+      expect(snapshot.slashCommands).toEqual([COMPACT_SLASH_COMMAND]);
       expect(snapshot.models).toHaveLength(200);
+      for (const model of snapshot.models) {
+        expect(model.capabilities?.optionDescriptors).toEqual([
+          {
+            id: "reasoningEffort",
+            label: "Reasoning",
+            type: "select",
+            currentValue: "default",
+            options: [
+              { id: "default", label: "Provider default", isDefault: true },
+              { id: "none", label: "Off" },
+              { id: "low", label: "Low" },
+              { id: "medium", label: "Medium" },
+              { id: "high", label: "High" },
+              { id: "xhigh", label: "Extra high" },
+              { id: "max", label: "Max" },
+            ],
+          },
+        ]);
+      }
       expect(snapshot.models[0]?.slug).toBe("m000");
       expect(snapshot.models[199]?.slug).toBe("m199");
       expect(snapshot.models.every((model) => model.isCustom === false)).toBe(true);
@@ -229,8 +258,65 @@ describe("direct API provider status", () => {
         ["auto", "Nexus Auto", true],
         ["extra", "extra", true],
       ]);
+      for (const model of snapshot.models) {
+        expect(model.capabilities?.optionDescriptors?.[0]?.id).toBe("reasoningEffort");
+      }
     }),
   );
+
+  it("maps the reasoning option to an effort and ignores defaults and unknown values", () => {
+    const instanceId = ProviderInstanceId.make("direct-api-status");
+    const effort = (value?: string) =>
+      directApiEffort(
+        createModelSelection(
+          instanceId,
+          "model-a",
+          value === undefined ? undefined : [{ id: "reasoningEffort", value }],
+        ),
+      );
+    expect(effort()).toBeUndefined();
+    expect(effort("default")).toBeUndefined();
+    expect(effort("unknown")).toBeUndefined();
+    expect(effort("none")).toBe("none");
+    expect(effort("low")).toBe("low");
+    expect(effort("medium")).toBe("medium");
+    expect(effort("high")).toBe("high");
+    expect(effort("xhigh")).toBe("xhigh");
+    expect(effort("max")).toBe("max");
+  });
+
+  it("prefers the configured context window, then the reported one, then the default", () => {
+    const reported = new Map([["model-a", 200_000]]);
+    const base = { baseUrl: "https://api.test/v1" };
+    expect(
+      resolveContextWindow({
+        settings: settingsOf("openai", { ...base, contextWindow: "64000" }),
+        contextWindows: reported,
+        model: "model-a",
+      }),
+    ).toBe(64_000);
+    expect(
+      resolveContextWindow({
+        settings: settingsOf("openai", base),
+        contextWindows: reported,
+        model: "model-a",
+      }),
+    ).toBe(200_000);
+    expect(
+      resolveContextWindow({
+        settings: settingsOf("openai", base),
+        contextWindows: reported,
+        model: "model-b",
+      }),
+    ).toBe(DEFAULT_CONTEXT_WINDOW);
+    expect(
+      resolveContextWindow({
+        settings: { contextWindow: "not-a-number" },
+        contextWindows: reported,
+        model: "model-a",
+      }),
+    ).toBe(200_000);
+  });
 
   it.effect("treats a missing models endpoint as ready with unknown auth", () =>
     Effect.gen(function* () {

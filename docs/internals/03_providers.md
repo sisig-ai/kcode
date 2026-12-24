@@ -33,6 +33,16 @@ permission against the server's tool policy, and the adapter checks the same pol
 execution, so a model cannot widen a permission. Their conversations live in the per-machine
 provider transcript store because the endpoint keeps no server-side sessions.
 
+- **Deferred KCode tools.** The loop lists a core set of KCode MCP tools plus `tool_search`. A
+  `tool_search` call runs before its result is returned so the loop relists the tools the server
+  now exposes. Tool lists are cached otherwise so prompt caching stays effective.
+- **MCP permissions.** The loop decides MCP tool permissions with the same policy tables as
+  built-in tools. KCode's own server scopes its tools by mode; other servers ask in modes that
+  approve each call, and a read-only sandbox denies them.
+- **Compaction is an appended summary entry.** Compaction never deletes transcript rows. A summary
+  entry replaces the earlier messages when the model is called, so rollback and fork keep a
+  consistent history.
+
 ## Choose the integration shape
 
 The generic ACP integration excludes per-agent branches, private vendor RPC or HTTP calls, and

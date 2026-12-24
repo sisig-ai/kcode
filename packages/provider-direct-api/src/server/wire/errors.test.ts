@@ -66,7 +66,7 @@ describe("errorFromResponse", () => {
 
   it("maps 413 and context wording to context_overflow", () => {
     const expected =
-      "This conversation no longer fits the model's context window. Start a new thread, or pick a model with a larger window.";
+      "This conversation no longer fits the model's context window, even after compacting it. Start a new thread, or pick a model with a larger window.";
     for (const [status, body] of [
       [413, { error: { message: "too large" } }],
       [400, { error: { message: "x", code: "context_length_exceeded" } }],
@@ -164,6 +164,45 @@ describe("errorFromResponse", () => {
     });
     assert.equal(quota.kind, "quota");
     assert.isFalse(quota.retryable);
+  });
+
+  it("recognizes a failed Responses event and maps its error code", () => {
+    const failed = {
+      type: "response.failed",
+      response: {
+        status: "failed",
+        error: { code: "invalid_request_error", message: "bad field" },
+      },
+    };
+    assert.isTrue(isErrorBody(failed));
+    const invalid = makeError(200, failed);
+    assert.equal(invalid.kind, "invalid_request");
+    assert.include(invalid.detail, "bad field");
+
+    const limited = makeError(200, {
+      type: "response.failed",
+      response: { error: { code: "rate_limit_exceeded", message: "slow down" } },
+    });
+    assert.equal(limited.kind, "rate_limit");
+    assert.isTrue(limited.retryable);
+
+    const overflow = makeError(200, {
+      type: "response.failed",
+      response: { error: { code: "context_length_exceeded", message: "too long" } },
+    });
+    assert.equal(overflow.kind, "context_overflow");
+
+    const key = "fw_TESTKEY000000000000000000";
+    const redacted = makeError(
+      200,
+      {
+        type: "response.failed",
+        response: { error: { code: "invalid_request_error", message: `bad ${key}` } },
+      },
+      { redact: makeRedactor([key]) },
+    );
+    assert.notInclude(redacted.detail, key);
+    assert.isFalse(isErrorBody({ type: "response.completed", response: { error: null } }));
   });
 
   it("maps 2xx error objects by their code or type", () => {

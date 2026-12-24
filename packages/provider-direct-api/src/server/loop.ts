@@ -1,12 +1,22 @@
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Random from "effect/Random";
+import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
-import { INTERRUPTED_TOOL_OUTPUT, repairHistory } from "./history.ts";
+import {
+  buildSummaryText,
+  compactionThreshold,
+  estimateEntriesTokens,
+  estimateViewTokens,
+  summarize,
+} from "./compaction.ts";
+import { INTERRUPTED_TOOL_OUTPUT, modelView, repairHistory } from "./history.ts";
 import {
   DirectApiError,
   type DirectApiClient,
+  type ImageData,
+  type ImageRef,
   type ModelRequest,
   type PreparedToolCall,
   type ReasoningBlock,
@@ -42,6 +52,7 @@ export interface LoopApprovalRequest {
   readonly tool: LoopToolInfo;
   readonly kind: "command" | "file-change" | "mcp-elicitation";
   readonly prompt: string;
+  readonly appName?: string;
 }
 
 export type LoopApprovalDecision = "accept" | "acceptForSession" | "decline" | "cancel";
@@ -54,6 +65,7 @@ export interface LoopApprovalResult {
 export interface LoopSteer {
   readonly id: string;
   readonly text: string;
+  readonly images?: ReadonlyArray<ImageRef>;
 }
 
 export interface TurnSteering {
@@ -88,11 +100,28 @@ export const makeTurnSteering = (): TurnSteering => {
 
 export type LoopStepStatus = "completed" | "failed" | "interrupted";
 
+export type LoopCompactionTrigger = "auto" | "overflow" | "manual";
+
 export type LoopEvent =
   | { readonly type: "step_started"; readonly step: number }
   | { readonly type: "model"; readonly model: string }
   | { readonly type: "text"; readonly text: string }
   | { readonly type: "reasoning"; readonly text: string }
+  | {
+      readonly type: "compaction_started";
+      readonly id: string;
+      readonly trigger: LoopCompactionTrigger;
+      readonly beforeTokens: number;
+    }
+  | {
+      readonly type: "compaction_finished";
+      readonly id: string;
+      readonly status: "completed" | "failed" | "interrupted";
+      readonly summary?: string;
+      readonly beforeTokens: number;
+      readonly afterTokens?: number;
+      readonly usage?: TokenUsage;
+    }
   | {
       readonly type: "step_completed";
       readonly step: number;
@@ -127,7 +156,8 @@ export interface RunTurnInput {
   readonly system: string;
   readonly entries: ReadonlyArray<TranscriptEntry>;
   readonly userText: string;
-  readonly tools: ReadonlyArray<ToolDefinition>;
+  readonly userImages?: ReadonlyArray<ImageRef>;
+  readonly effort?: string;
   readonly policy: ToolPolicyInput;
   readonly toolContext: ToolContext;
   readonly toolRuntime: ToolRuntime;
@@ -138,12 +168,17 @@ export interface RunTurnInput {
   readonly sessionGrants: Set<string>;
   readonly steering: TurnSteering;
   readonly interrupt: Deferred.Deferred<void>;
+  readonly resolveImages: (
+    entries: ReadonlyArray<TranscriptEntry>,
+  ) => Effect.Effect<ReadonlyMap<string, ImageData>>;
+  readonly contextWindow: (servedModel: string | undefined) => number;
   readonly persist: (
     entries: ReadonlyArray<TranscriptEntry>,
   ) => Effect.Effect<void, DirectApiError>;
   readonly onEvent: (event: LoopEvent) => Effect.Effect<void>;
   readonly requestApproval: (request: LoopApprovalRequest) => Effect.Effect<LoopApprovalResult>;
   readonly logNative?: (method: string, payload: unknown) => Effect.Effect<void>;
+  readonly beforeStep?: () => Effect.Effect<void>;
 }
 
 export interface TurnOutcome {
@@ -184,28 +219,52 @@ const emptyReplyFailure = () => failure("protocol", "The model returned an empty
 const redactReasoningBlocks = (
   blocks: ReadonlyArray<ReasoningBlock>,
   redact: Redact,
-): ReadonlyArray<ReasoningBlock> =>
-  blocks.map((block) =>
-    block.type === "thinking"
-      ? {
-          type: "thinking" as const,
-          text: redact(block.text),
-          ...(block.signature === undefined ? {} : { signature: redact(block.signature) }),
-        }
-      : { type: "redacted" as const, data: redact(block.data) },
-  );
+): ReadonlyArray<ReasoningBlock> => {
+  const result: Array<ReasoningBlock> = [];
+  for (const block of blocks) {
+    if (block.type === "thinking") {
+      if (block.signature !== undefined && redact(block.signature) !== block.signature) continue;
+      result.push({
+        type: "thinking",
+        text: redact(block.text),
+        ...(block.signature === undefined ? {} : { signature: block.signature }),
+      });
+    } else if (block.type === "redacted") {
+      if (redact(block.data) !== block.data) continue;
+      result.push({ type: "redacted", data: block.data });
+    } else {
+      if (redact(block.data) !== block.data) continue;
+      result.push({
+        type: "encrypted",
+        id: block.id,
+        data: block.data,
+        text: redact(block.text),
+      });
+    }
+  }
+  return result;
+};
 
 const partialReasoningBlocks = (text: string): ReadonlyArray<ReasoningBlock> =>
   text.length > 0 ? [{ type: "thinking", text }] : [];
 
 const thinkingTextOf = (blocks: ReadonlyArray<ReasoningBlock> | undefined): string =>
   (blocks ?? [])
-    .filter(
-      (block): block is Extract<ReasoningBlock, { readonly type: "thinking" }> =>
-        block.type === "thinking",
-    )
-    .map((block) => block.text)
+    .map((block) => {
+      if (block.type === "thinking" || block.type === "encrypted") return block.text;
+      return "";
+    })
     .join("");
+
+const redactImageRef = (ref: ImageRef, redact: Redact): ImageRef => ({
+  key: ref.key,
+  name: redact(ref.name),
+  mimeType: ref.mimeType,
+  sizeBytes: ref.sizeBytes,
+});
+
+const redactImages = (images: ReadonlyArray<ImageRef>, redact: Redact): ReadonlyArray<ImageRef> =>
+  images.map((image) => redactImageRef(image, redact));
 
 const redactToolResult = (result: ToolResult, redact: Redact): ToolResult => ({
   output: redact(result.output),
@@ -232,6 +291,7 @@ const redactToolResult = (result: ToolResult, redact: Redact): ToolResult => ({
         })),
       }),
   ...(result.planMarkdown === undefined ? {} : { planMarkdown: redact(result.planMarkdown) }),
+  ...(result.images === undefined ? {} : { images: redactImages(result.images, redact) }),
 });
 
 const interruptedToolResult = (): ToolResult => ({
@@ -253,7 +313,21 @@ const sanitizeToolInfo = (
     name: redact(prepared.call.name),
     arguments: redact(prepared.call.arguments),
   },
-  display: { kind: prepared.display.kind, subject: redact(prepared.display.subject) },
+  display: {
+    kind: prepared.display.kind,
+    subject: redact(prepared.display.subject),
+    ...(prepared.display.mcp === undefined
+      ? {}
+      : {
+          mcp: {
+            serverName: redact(prepared.display.mcp.serverName),
+            toolName: redact(prepared.display.mcp.toolName),
+            ...(prepared.display.mcp.title === undefined
+              ? {}
+              : { title: redact(prepared.display.mcp.title) }),
+          },
+        }),
+  },
   decision:
     prepared.decision.type === "deny"
       ? { type: "deny", reason: redact(prepared.decision.reason) }
@@ -262,6 +336,9 @@ const sanitizeToolInfo = (
             type: "ask",
             kind: prepared.decision.kind,
             prompt: redact(prepared.decision.prompt),
+            ...(prepared.decision.appName === undefined
+              ? {}
+              : { appName: redact(prepared.decision.appName) }),
           }
         : { type: "run" },
   parallelSafe: prepared.parallelSafe,
@@ -281,6 +358,13 @@ const freshCallId = Effect.gen(function* () {
     Array.from({ length: 12 }, () => Random.nextIntBetween(0, 256, { halfOpen: true })),
   );
   return `call_${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
+});
+
+const freshCompactionId = Effect.gen(function* () {
+  const bytes = yield* Effect.all(
+    Array.from({ length: 8 }, () => Random.nextIntBetween(0, 256, { halfOpen: true })),
+  );
+  return `compaction_${bytes.map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 });
 
 const normalizeToolCalls = Effect.fnUntraced(function* (
@@ -325,6 +409,88 @@ const raceInterrupt = Effect.fnUntraced(function* <A, E, R>(
 
 type DoneEvent = Extract<WireEvent, { readonly type: "done" }>;
 
+type CompactionInput = Pick<
+  RunTurnInput,
+  "model" | "system" | "client" | "redact" | "interrupt" | "persist" | "onEvent"
+>;
+
+type CompactionResult =
+  | { readonly _tag: "completed"; readonly usage: TokenUsage | undefined }
+  | { readonly _tag: "failed"; readonly error: DirectApiError }
+  | { readonly _tag: "interrupted" };
+
+const performCompaction = Effect.fnUntraced(function* (params: {
+  readonly input: CompactionInput;
+  readonly history: Array<TranscriptEntry>;
+  readonly viewEntries: ReadonlyArray<TranscriptEntry>;
+  readonly tools: ReadonlyArray<ToolDefinition>;
+  readonly contextWindow: number;
+  readonly trigger: LoopCompactionTrigger;
+  readonly beforeTokens: number;
+}): Effect.fn.Return<CompactionResult, never> {
+  const { input, history, viewEntries, tools, contextWindow, trigger, beforeTokens } = params;
+  const id = yield* freshCompactionId;
+  yield* input.onEvent({ type: "compaction_started", id, trigger, beforeTokens });
+  const summarized = yield* raceInterrupt(
+    summarize({
+      client: input.client,
+      model: input.model,
+      entries: viewEntries,
+      contextWindow,
+      redact: input.redact,
+    }),
+    input.interrupt,
+  );
+  if (summarized._tag === "interrupted") {
+    yield* input.onEvent({ type: "compaction_finished", id, status: "interrupted", beforeTokens });
+    return { _tag: "interrupted" as const };
+  }
+  if (summarized._tag === "error") {
+    yield* input.onEvent({ type: "compaction_finished", id, status: "failed", beforeTokens });
+    return { _tag: "failed" as const, error: summarized.error };
+  }
+  const { text: modelSummary, usage } = summarized.value;
+  const summaryText = buildSummaryText({
+    modelSummary,
+    entries: viewEntries,
+    contextWindow,
+    redact: input.redact,
+  });
+  const afterTokens = estimateViewTokens({
+    system: input.system,
+    tools,
+    entries: [{ role: "summary", text: summaryText }],
+  });
+  const entry: TranscriptEntry = {
+    role: "summary",
+    text: summaryText,
+    beforeTokens,
+    afterTokens,
+  };
+  const persisted = yield* Effect.result(input.persist([entry]));
+  if (Result.isFailure(persisted)) {
+    yield* input.onEvent({
+      type: "compaction_finished",
+      id,
+      status: "failed",
+      beforeTokens,
+      ...(usage === undefined ? {} : { usage }),
+    });
+    return { _tag: "failed" as const, error: persisted.failure };
+  }
+  history.push(entry);
+  yield* input.onEvent({
+    type: "compaction_finished",
+    id,
+    status: "completed",
+    summary: modelSummary,
+    beforeTokens,
+    afterTokens,
+    ...(usage === undefined ? {} : { usage }),
+  });
+  return { _tag: "completed" as const, usage };
+});
+
 export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
   input: RunTurnInput,
 ): Effect.fn.Return<TurnOutcome, never> {
@@ -363,369 +529,457 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
 
   const run = Effect.gen(function* () {
     const currentTurnStart = history.length;
-    yield* appendEntries([{ role: "user", text: input.redact(input.userText) }]);
+    yield* appendEntries([
+      {
+        role: "user",
+        text: input.redact(input.userText),
+        ...(input.userImages === undefined || input.userImages.length === 0
+          ? {}
+          : { images: redactImages(input.userImages, input.redact) }),
+      },
+    ]);
     let step = 1;
     let servedModel: string | undefined;
+    let reportedTokens: number | undefined;
+    let reportedIndex = 0;
+    let autoCompactionBlocked = false;
 
-    while (true) {
+    const estimate = (
+      tools: ReadonlyArray<ToolDefinition>,
+      entries: ReadonlyArray<TranscriptEntry>,
+    ): number =>
+      reportedTokens === undefined
+        ? estimateViewTokens({ system: input.system, tools, entries })
+        : reportedTokens + estimateEntriesTokens(history.slice(reportedIndex));
+
+    turns: while (true) {
       if (yield* Deferred.isDone(input.interrupt)) {
         return yield* finishInterrupted();
       }
       if (step > input.maxSteps) {
         return yield* finishFailure(stepLimitFailure(input.maxSteps));
       }
-
-      yield* input.onEvent({ type: "step_started", step });
-      const request: ModelRequest = {
-        model: input.model,
-        system: input.system,
-        entries: [...history],
-        currentTurnStart,
-        tools: input.tools,
-        maxOutputTokens: input.maxOutputTokens,
-      };
-      yield* logNative("direct_api.request", request);
-
-      let rawText = "";
-      let rawReasoning = "";
-      let doneEvent: DoneEvent | undefined;
-
-      const consume = input.client
-        .stream(request, (retry) =>
-          Effect.gen(function* () {
-            yield* logNative("direct_api.retry", retry);
-            yield* input.onEvent({ type: "retry", step, retry });
-          }),
-        )
-        .pipe(
-          Stream.runForEach((event) =>
-            Effect.gen(function* () {
-              yield* logNative(`direct_api.event.${event.type}`, event);
-              switch (event.type) {
-                case "model":
-                  servedModel = input.redact(event.model);
-                  yield* input.onEvent({ type: "model", model: servedModel });
-                  break;
-                case "text":
-                  rawText += event.delta;
-                  yield* input.onEvent({ type: "text", text: rawText });
-                  break;
-                case "reasoning":
-                  rawReasoning += event.delta;
-                  yield* input.onEvent({ type: "reasoning", text: rawReasoning });
-                  break;
-                case "done":
-                  doneEvent = event;
-                  break;
-              }
-            }),
-          ),
-        );
-
-      const raced = yield* raceInterrupt(consume, input.interrupt);
-
-      if (raced._tag === "error") {
-        const text = input.redact(rawText);
-        const reasoningText = input.redact(rawReasoning);
-        yield* input.onEvent({
-          type: "step_completed",
-          step,
-          text,
-          reasoning: partialReasoningBlocks(reasoningText),
-          stopReason: "unknown",
-          usage: undefined,
-          model: servedModel,
-          status: "failed",
-        });
-        return yield* finishFailure(raced.error);
+      if (input.beforeStep !== undefined) {
+        const before = yield* raceInterrupt(input.beforeStep(), input.interrupt);
+        if (before._tag === "interrupted") return yield* finishInterrupted();
       }
 
-      if (raced._tag === "interrupted") {
-        const text = input.redact(rawText.length > 0 ? rawText : (doneEvent?.text ?? ""));
-        const reasoningRaw =
-          rawReasoning.length > 0 ? rawReasoning : thinkingTextOf(doneEvent?.reasoning);
-        const reasoning = partialReasoningBlocks(input.redact(reasoningRaw));
+      const tools = input.toolRuntime.definitions(input.policy);
+      const contextWindow = input.contextWindow(servedModel);
+      if (!autoCompactionBlocked) {
+        const view = modelView(history);
+        const beforeTokens = estimate(tools, view.entries);
+        const viewHasSummary = view.entries.length > 0 && view.entries[0]!.role === "summary";
+        const entriesAfterSummary = viewHasSummary ? view.entries.slice(1) : view.entries;
+        if (
+          beforeTokens >= compactionThreshold(contextWindow) &&
+          estimateEntriesTokens(entriesAfterSummary) > (contextWindow * 10) / 100
+        ) {
+          const compacted = yield* performCompaction({
+            input,
+            history,
+            viewEntries: view.entries,
+            tools,
+            contextWindow,
+            trigger: "auto",
+            beforeTokens,
+          });
+          if (compacted._tag === "interrupted") return yield* finishInterrupted();
+          if (compacted._tag === "completed") {
+            reportedTokens = undefined;
+          } else {
+            autoCompactionBlocked = true;
+          }
+        }
+      }
+
+      yield* input.onEvent({ type: "step_started", step });
+      let retriedOverflow = false;
+      let planProduced = false;
+
+      attempts: while (true) {
+        const view = modelView(history);
+        const images = yield* input.resolveImages(view.entries);
+        const request: ModelRequest = {
+          model: input.model,
+          system: input.system,
+          entries: view.entries,
+          currentTurnStart: Math.max(0, currentTurnStart - view.start),
+          tools,
+          maxOutputTokens: input.maxOutputTokens,
+          ...(input.effort === undefined ? {} : { effort: input.effort }),
+          images,
+        };
+        yield* logNative("direct_api.request", request);
+
+        let rawText = "";
+        let rawReasoning = "";
+        let doneEvent: DoneEvent | undefined;
+
+        const consume = input.client
+          .stream(request, (retry) =>
+            Effect.gen(function* () {
+              yield* logNative("direct_api.retry", retry);
+              yield* input.onEvent({ type: "retry", step, retry });
+            }),
+          )
+          .pipe(
+            Stream.runForEach((event) =>
+              Effect.gen(function* () {
+                yield* logNative(`direct_api.event.${event.type}`, event);
+                switch (event.type) {
+                  case "model":
+                    servedModel = input.redact(event.model);
+                    yield* input.onEvent({ type: "model", model: servedModel });
+                    break;
+                  case "text":
+                    rawText += event.delta;
+                    yield* input.onEvent({ type: "text", text: rawText });
+                    break;
+                  case "reasoning":
+                    rawReasoning += event.delta;
+                    yield* input.onEvent({ type: "reasoning", text: rawReasoning });
+                    break;
+                  case "done":
+                    doneEvent = event;
+                    break;
+                }
+              }),
+            ),
+          );
+
+        const raced = yield* raceInterrupt(consume, input.interrupt);
+
+        if (raced._tag === "error") {
+          const error = raced.error;
+          const errorWindow = input.contextWindow(servedModel);
+          const errorEstimate = estimate(tools, view.entries);
+          const recoverable =
+            !retriedOverflow &&
+            (error.kind === "context_overflow" ||
+              (error.kind === "invalid_request" && errorEstimate > (errorWindow * 60) / 100));
+          if (recoverable) {
+            retriedOverflow = true;
+            const compacted = yield* performCompaction({
+              input,
+              history,
+              viewEntries: view.entries,
+              tools,
+              contextWindow: errorWindow,
+              trigger: "overflow",
+              beforeTokens: errorEstimate,
+            });
+            if (compacted._tag === "completed") {
+              reportedTokens = undefined;
+              continue attempts;
+            }
+            const text = input.redact(rawText);
+            const reasoningText = input.redact(rawReasoning);
+            yield* input.onEvent({
+              type: "step_completed",
+              step,
+              text,
+              reasoning: partialReasoningBlocks(reasoningText),
+              stopReason: "unknown",
+              usage: undefined,
+              model: servedModel,
+              status: compacted._tag === "interrupted" ? "interrupted" : "failed",
+            });
+            if (compacted._tag === "interrupted") return yield* finishInterrupted();
+            return yield* finishFailure(error);
+          }
+          const text = input.redact(rawText);
+          const reasoningText = input.redact(rawReasoning);
+          yield* input.onEvent({
+            type: "step_completed",
+            step,
+            text,
+            reasoning: partialReasoningBlocks(reasoningText),
+            stopReason: "unknown",
+            usage: undefined,
+            model: servedModel,
+            status: "failed",
+          });
+          return yield* finishFailure(error);
+        }
+
+        if (raced._tag === "interrupted") {
+          const text = input.redact(rawText.length > 0 ? rawText : (doneEvent?.text ?? ""));
+          const reasoningRaw =
+            rawReasoning.length > 0 ? rawReasoning : thinkingTextOf(doneEvent?.reasoning);
+          const reasoning = partialReasoningBlocks(input.redact(reasoningRaw));
+          yield* input.onEvent({
+            type: "step_completed",
+            step,
+            text,
+            reasoning,
+            stopReason: "unknown",
+            usage: undefined,
+            model: servedModel,
+            status: "interrupted",
+          });
+          if (text.length > 0 || reasoning.length > 0) {
+            yield* appendEntries([
+              {
+                role: "assistant",
+                text,
+                ...(reasoning.length > 0 ? { reasoning } : {}),
+                toolCalls: [],
+                model: servedModel ?? input.model,
+              },
+            ]);
+          }
+          return yield* finishInterrupted();
+        }
+
+        if (doneEvent === undefined) {
+          const text = input.redact(rawText);
+          const reasoningText = input.redact(rawReasoning);
+          yield* input.onEvent({
+            type: "step_completed",
+            step,
+            text,
+            reasoning: partialReasoningBlocks(reasoningText),
+            stopReason: "unknown",
+            usage: undefined,
+            model: servedModel,
+            status: "failed",
+          });
+          return yield* finishFailure(
+            failure("protocol", "The model stream ended before the reply finished."),
+          );
+        }
+
+        const done = doneEvent;
+        const finalText = input.redact(done.text);
+        const finalReasoning = redactReasoningBlocks(done.reasoning, input.redact);
+        const modelForEntry = servedModel ?? input.model;
+        const dropCalls = done.stopReason === "length" || done.stopReason === "content_filter";
+        const normalizedCalls = dropCalls
+          ? []
+          : yield* normalizeToolCalls(done.toolCalls, usedCallIds, input.redact);
+        const emptyReply =
+          normalizedCalls.length === 0 && finalText.trim().length === 0 && !dropCalls;
+        const persistAssistant =
+          !emptyReply &&
+          (finalText.length > 0 || finalReasoning.length > 0 || normalizedCalls.length > 0);
+
         yield* input.onEvent({
           type: "step_completed",
           step,
-          text,
-          reasoning,
-          stopReason: "unknown",
-          usage: undefined,
+          text: finalText,
+          reasoning: finalReasoning,
+          stopReason: done.stopReason,
+          usage: done.usage,
           model: servedModel,
-          status: "interrupted",
+          status: dropCalls || emptyReply ? "failed" : "completed",
         });
-        if (text.length > 0 || reasoning.length > 0) {
+
+        if (persistAssistant) {
           yield* appendEntries([
             {
               role: "assistant",
-              text,
-              ...(reasoning.length > 0 ? { reasoning } : {}),
-              toolCalls: [],
-              model: servedModel ?? input.model,
+              text: finalText,
+              ...(finalReasoning.length > 0 ? { reasoning: finalReasoning } : {}),
+              toolCalls: normalizedCalls.map((call) => ({
+                id: call.id,
+                name: input.redact(call.name),
+                arguments: input.redact(call.arguments),
+              })),
+              model: modelForEntry,
             },
           ]);
+          if (done.usage !== undefined) {
+            reportedTokens = done.usage.inputTokens + done.usage.outputTokens;
+            reportedIndex = history.length;
+          }
         }
-        return yield* finishInterrupted();
-      }
 
-      if (doneEvent === undefined) {
-        const text = input.redact(rawText);
-        const reasoningText = input.redact(rawReasoning);
-        yield* input.onEvent({
-          type: "step_completed",
-          step,
-          text,
-          reasoning: partialReasoningBlocks(reasoningText),
-          stopReason: "unknown",
-          usage: undefined,
-          model: servedModel,
-          status: "failed",
-        });
-        return yield* finishFailure(
-          failure("protocol", "The model stream ended before the reply finished."),
-        );
-      }
+        if (done.stopReason === "length") return yield* finishFailure(outputLimitFailure());
+        if (done.stopReason === "content_filter")
+          return yield* finishFailure(contentFilterFailure());
+        if (emptyReply) return yield* finishFailure(emptyReplyFailure());
 
-      const done = doneEvent;
-      const finalText = input.redact(done.text);
-      const finalReasoning = redactReasoningBlocks(done.reasoning, input.redact);
-      const modelForEntry = servedModel ?? input.model;
-      const dropCalls = done.stopReason === "length" || done.stopReason === "content_filter";
-      const normalizedCalls = dropCalls
-        ? []
-        : yield* normalizeToolCalls(done.toolCalls, usedCallIds, input.redact);
-      const emptyReply =
-        normalizedCalls.length === 0 && finalText.trim().length === 0 && !dropCalls;
-      const persistAssistant =
-        !emptyReply &&
-        (finalText.length > 0 || finalReasoning.length > 0 || normalizedCalls.length > 0);
-
-      yield* input.onEvent({
-        type: "step_completed",
-        step,
-        text: finalText,
-        reasoning: finalReasoning,
-        stopReason: done.stopReason,
-        usage: done.usage,
-        model: servedModel,
-        status: dropCalls || emptyReply ? "failed" : "completed",
-      });
-
-      if (persistAssistant) {
-        yield* appendEntries([
-          {
-            role: "assistant",
-            text: finalText,
-            ...(finalReasoning.length > 0 ? { reasoning: finalReasoning } : {}),
-            toolCalls: normalizedCalls.map((call) => ({
-              id: call.id,
-              name: input.redact(call.name),
-              arguments: input.redact(call.arguments),
-            })),
-            model: modelForEntry,
-          },
-        ]);
-      }
-
-      if (done.stopReason === "length") return yield* finishFailure(outputLimitFailure());
-      if (done.stopReason === "content_filter") return yield* finishFailure(contentFilterFailure());
-      if (emptyReply) return yield* finishFailure(emptyReplyFailure());
-
-      if (normalizedCalls.length === 0) {
-        const steers = input.steering.take(true);
-        if (steers.length === 0) {
-          return {
-            status: "completed" as const,
-            entries: repairHistory(history),
-          };
-        }
-        if (step >= input.maxSteps) {
+        if (normalizedCalls.length === 0) {
+          const steers = input.steering.take(true);
+          if (steers.length === 0) {
+            return {
+              status: "completed" as const,
+              entries: repairHistory(history),
+            };
+          }
+          if (step >= input.maxSteps) {
+            for (const steer of steers) {
+              yield* input.onEvent({ type: "steer_cancelled", id: steer.id });
+            }
+            return yield* finishFailure(stepLimitFailure(input.maxSteps));
+          }
+          const steerEntries: Array<TranscriptEntry> = steers.map((steer) => ({
+            role: "user",
+            text: input.redact(steer.text),
+            ...(steer.images === undefined || steer.images.length === 0
+              ? {}
+              : { images: redactImages(steer.images, input.redact) }),
+          }));
           for (const steer of steers) {
-            yield* input.onEvent({ type: "steer_cancelled", id: steer.id });
+            yield* input.onEvent({ type: "steer_consumed", id: steer.id });
           }
-          return yield* finishFailure(stepLimitFailure(input.maxSteps));
+          yield* appendEntries(steerEntries);
+          step += 1;
+          continue turns;
         }
-        const steerEntries: Array<TranscriptEntry> = steers.map((steer) => ({
-          role: "user",
-          text: input.redact(steer.text),
-        }));
-        for (const steer of steers) {
-          yield* input.onEvent({ type: "steer_consumed", id: steer.id });
-        }
-        yield* appendEntries(steerEntries);
-        step += 1;
-        continue;
-      }
 
-      const preparedList: Array<PreparedToolCall> = yield* Effect.forEach(normalizedCalls, (call) =>
-        input.toolRuntime.prepare(call, input.policy, input.toolContext),
-      );
-      const infos = normalizedCalls.map((_, index) =>
-        sanitizeToolInfo(step, index, preparedList[index]!, input.redact),
-      );
-      const results = new Array<ToolResult | undefined>(normalizedCalls.length).fill(undefined);
-      const toolStatuses = new Array<LoopToolStatus | undefined>(normalizedCalls.length).fill(
-        undefined,
-      );
-      const toolEntryFor = (index: number, result: ToolResult): TranscriptEntry => ({
-        role: "tool",
-        toolCallId: normalizedCalls[index]!.id,
-        toolName: input.redact(normalizedCalls[index]!.name),
-        output: result.output,
-        isError: result.isError,
-      });
+        const preparedList: Array<PreparedToolCall> = yield* Effect.forEach(
+          normalizedCalls,
+          (call) => input.toolRuntime.prepare(call, input.policy, input.toolContext),
+        );
+        const infos = normalizedCalls.map((_, index) =>
+          sanitizeToolInfo(step, index, preparedList[index]!, input.redact),
+        );
+        const results = new Array<ToolResult | undefined>(normalizedCalls.length).fill(undefined);
+        const toolStatuses = new Array<LoopToolStatus | undefined>(normalizedCalls.length).fill(
+          undefined,
+        );
+        const toolEntryFor = (index: number, result: ToolResult): TranscriptEntry => ({
+          role: "tool",
+          toolCallId: normalizedCalls[index]!.id,
+          toolName: input.redact(normalizedCalls[index]!.name),
+          output: result.output,
+          isError: result.isError,
+          ...(result.images === undefined ? {} : { images: result.images }),
+        });
 
-      let planProduced = false;
-      let index = 0;
-      while (index < normalizedCalls.length) {
-        const canParallel = (candidate: number): boolean => {
-          const prepared = preparedList[candidate]!;
-          return prepared.parallelSafe && prepared.decision.type === "run";
-        };
+        let index = 0;
+        while (index < normalizedCalls.length) {
+          const canParallel = (candidate: number): boolean => {
+            const prepared = preparedList[candidate]!;
+            return prepared.parallelSafe && prepared.decision.type === "run";
+          };
 
-        if (canParallel(index)) {
-          const group: Array<number> = [];
-          while (index < normalizedCalls.length && canParallel(index)) {
-            group.push(index);
-            index += 1;
-          }
-          for (const groupIndex of group) {
-            yield* input.onEvent({
-              type: "tool_started",
-              step,
-              index: groupIndex,
-              tool: infos[groupIndex]!,
-              awaitingApproval: false,
-            });
-          }
-          const runnable = new Array<PreparedToolCall | undefined>(normalizedCalls.length).fill(
-            undefined,
-          );
-          for (const groupIndex of group) {
-            const recheck = yield* input.toolRuntime.prepare(
-              normalizedCalls[groupIndex]!,
-              input.policy,
-              input.toolContext,
-            );
-            if (recheck.decision.type === "run") {
-              runnable[groupIndex] = recheck;
-            } else {
-              const reason =
-                recheck.decision.type === "deny"
-                  ? recheck.decision.reason
-                  : "This tool now needs approval.";
-              const result = redactToolResult(
-                { isError: true, output: `Denied: ${input.redact(reason)}` },
-                input.redact,
-              );
-              results[groupIndex] = result;
-              toolStatuses[groupIndex] = "denied";
+          if (canParallel(index)) {
+            const group: Array<number> = [];
+            while (index < normalizedCalls.length && canParallel(index)) {
+              group.push(index);
+              index += 1;
             }
-          }
-          const runnableIndices = group.filter((groupIndex) => runnable[groupIndex] !== undefined);
-          let groupInterrupted = false;
-          if (runnableIndices.length > 0) {
-            const runAll = Effect.forEach(
-              runnableIndices,
-              (groupIndex) =>
-                Effect.gen(function* () {
-                  const prepared = runnable[groupIndex]!;
-                  const result = yield* prepared
-                    .run((chunk) =>
-                      input.onEvent({
-                        type: "tool_output",
-                        tool: infos[groupIndex]!,
-                        chunk: input.redact(chunk),
-                      }),
-                    )
-                    .pipe(
-                      Effect.catchDefect(() =>
-                        Effect.succeed({ isError: true, output: "The tool failed to run." }),
-                      ),
-                    );
-                  results[groupIndex] = redactToolResult(result, input.redact);
-                }),
-              { concurrency: 6, discard: true },
-            );
-            const racedGroup = yield* raceInterrupt(runAll, input.interrupt);
-            groupInterrupted = racedGroup._tag === "interrupted";
-          }
-          for (const groupIndex of group) {
-            const result = results[groupIndex];
-            if (result !== undefined) {
-              const status = toolStatuses[groupIndex] ?? (result.isError ? "failed" : "completed");
+            for (const groupIndex of group) {
               yield* input.onEvent({
-                type: "tool_finished",
+                type: "tool_started",
+                step,
+                index: groupIndex,
                 tool: infos[groupIndex]!,
-                result,
-                status,
+                awaitingApproval: false,
               });
-              yield* appendEntries([toolEntryFor(groupIndex, result)]);
-              if (result.planMarkdown !== undefined) planProduced = true;
-            } else if (groupInterrupted) {
+            }
+            const runnable = new Array<PreparedToolCall | undefined>(normalizedCalls.length).fill(
+              undefined,
+            );
+            for (const groupIndex of group) {
+              const recheck = yield* input.toolRuntime.prepare(
+                normalizedCalls[groupIndex]!,
+                input.policy,
+                input.toolContext,
+              );
+              if (recheck.decision.type === "run") {
+                runnable[groupIndex] = recheck;
+              } else {
+                const reason =
+                  recheck.decision.type === "deny"
+                    ? recheck.decision.reason
+                    : "This tool now needs approval.";
+                const result = redactToolResult(
+                  { isError: true, output: `Denied: ${input.redact(reason)}` },
+                  input.redact,
+                );
+                results[groupIndex] = result;
+                toolStatuses[groupIndex] = "denied";
+              }
+            }
+            const runnableIndices = group.filter(
+              (groupIndex) => runnable[groupIndex] !== undefined,
+            );
+            let groupInterrupted = false;
+            if (runnableIndices.length > 0) {
+              const runAll = Effect.forEach(
+                runnableIndices,
+                (groupIndex) =>
+                  Effect.gen(function* () {
+                    const prepared = runnable[groupIndex]!;
+                    const result = yield* prepared
+                      .run((chunk) =>
+                        input.onEvent({
+                          type: "tool_output",
+                          tool: infos[groupIndex]!,
+                          chunk: input.redact(chunk),
+                        }),
+                      )
+                      .pipe(
+                        Effect.catchDefect(() =>
+                          Effect.succeed({ isError: true, output: "The tool failed to run." }),
+                        ),
+                      );
+                    results[groupIndex] = redactToolResult(result, input.redact);
+                  }),
+                { concurrency: 6, discard: true },
+              );
+              const racedGroup = yield* raceInterrupt(runAll, input.interrupt);
+              groupInterrupted = racedGroup._tag === "interrupted";
+            }
+            for (const groupIndex of group) {
+              const result = results[groupIndex];
+              if (result !== undefined) {
+                const status =
+                  toolStatuses[groupIndex] ?? (result.isError ? "failed" : "completed");
+                yield* input.onEvent({
+                  type: "tool_finished",
+                  tool: infos[groupIndex]!,
+                  result,
+                  status,
+                });
+                yield* appendEntries([toolEntryFor(groupIndex, result)]);
+                if (result.planMarkdown !== undefined) planProduced = true;
+              } else if (groupInterrupted) {
+                const synthetic = redactToolResult(interruptedToolResult(), input.redact);
+                yield* input.onEvent({
+                  type: "tool_finished",
+                  tool: infos[groupIndex]!,
+                  result: synthetic,
+                  status: "interrupted",
+                });
+                yield* appendEntries([toolEntryFor(groupIndex, synthetic)]);
+              } else {
+                const synthetic = redactToolResult(
+                  { isError: true, output: "The tool failed to run." },
+                  input.redact,
+                );
+                yield* input.onEvent({
+                  type: "tool_finished",
+                  tool: infos[groupIndex]!,
+                  result: synthetic,
+                  status: "failed",
+                });
+                yield* appendEntries([toolEntryFor(groupIndex, synthetic)]);
+              }
+            }
+            if (groupInterrupted) {
+              const remaining: Array<TranscriptEntry> = [];
               const synthetic = redactToolResult(interruptedToolResult(), input.redact);
-              yield* input.onEvent({
-                type: "tool_finished",
-                tool: infos[groupIndex]!,
-                result: synthetic,
-                status: "interrupted",
-              });
-              yield* appendEntries([toolEntryFor(groupIndex, synthetic)]);
-            } else {
-              const synthetic = redactToolResult(
-                { isError: true, output: "The tool failed to run." },
-                input.redact,
-              );
-              yield* input.onEvent({
-                type: "tool_finished",
-                tool: infos[groupIndex]!,
-                result: synthetic,
-                status: "failed",
-              });
-              yield* appendEntries([toolEntryFor(groupIndex, synthetic)]);
+              for (let rest = index; rest < normalizedCalls.length; rest += 1) {
+                remaining.push(toolEntryFor(rest, synthetic));
+              }
+              yield* appendEntries(remaining);
+              return yield* finishInterrupted();
             }
+            continue;
           }
-          if (groupInterrupted) {
-            const remaining: Array<TranscriptEntry> = [];
-            const synthetic = redactToolResult(interruptedToolResult(), input.redact);
-            for (let rest = index; rest < normalizedCalls.length; rest += 1) {
-              remaining.push(toolEntryFor(rest, synthetic));
-            }
-            yield* appendEntries(remaining);
-            return yield* finishInterrupted();
-          }
-          continue;
-        }
 
-        const toolIndex = index;
-        index += 1;
-        const prepared = preparedList[toolIndex]!;
-        const info = infos[toolIndex]!;
-        const decision = prepared.decision;
+          const toolIndex = index;
+          index += 1;
+          const prepared = preparedList[toolIndex]!;
+          const info = infos[toolIndex]!;
+          const decision = prepared.decision;
 
-        if (decision.type === "deny") {
-          yield* input.onEvent({
-            type: "tool_started",
-            step,
-            index: toolIndex,
-            tool: info,
-            awaitingApproval: false,
-          });
-          const result = redactToolResult(
-            { isError: true, output: `Denied: ${input.redact(decision.reason)}` },
-            input.redact,
-          );
-          results[toolIndex] = result;
-          toolStatuses[toolIndex] = "denied";
-          yield* input.onEvent({ type: "tool_finished", tool: info, result, status: "denied" });
-          yield* appendEntries([toolEntryFor(toolIndex, result)]);
-          continue;
-        }
-
-        if (decision.type === "ask") {
-          const granted = input.sessionGrants.has(prepared.sessionGrantKey);
-          if (granted) {
+          if (decision.type === "deny") {
             yield* input.onEvent({
               type: "tool_started",
               step,
@@ -733,176 +987,205 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
               tool: info,
               awaitingApproval: false,
             });
+            const result = redactToolResult(
+              { isError: true, output: `Denied: ${input.redact(decision.reason)}` },
+              input.redact,
+            );
+            results[toolIndex] = result;
+            toolStatuses[toolIndex] = "denied";
+            yield* input.onEvent({ type: "tool_finished", tool: info, result, status: "denied" });
+            yield* appendEntries([toolEntryFor(toolIndex, result)]);
+            continue;
+          }
+
+          if (decision.type === "ask") {
+            const granted = input.sessionGrants.has(prepared.sessionGrantKey);
+            if (granted) {
+              yield* input.onEvent({
+                type: "tool_started",
+                step,
+                index: toolIndex,
+                tool: info,
+                awaitingApproval: false,
+              });
+            } else {
+              yield* input.onEvent({
+                type: "tool_started",
+                step,
+                index: toolIndex,
+                tool: info,
+                awaitingApproval: true,
+              });
+              const approval = yield* raceInterrupt(
+                input.requestApproval({
+                  tool: info,
+                  kind: decision.kind,
+                  prompt: input.redact(decision.prompt),
+                  ...(decision.appName === undefined
+                    ? {}
+                    : { appName: input.redact(decision.appName) }),
+                }),
+                input.interrupt,
+              );
+              if (approval._tag === "interrupted") {
+                const synthetic = redactToolResult(interruptedToolResult(), input.redact);
+                yield* input.onEvent({
+                  type: "tool_finished",
+                  tool: info,
+                  result: synthetic,
+                  status: "interrupted",
+                });
+                const entries: Array<TranscriptEntry> = [toolEntryFor(toolIndex, synthetic)];
+                for (let rest = toolIndex + 1; rest < normalizedCalls.length; rest += 1) {
+                  entries.push(toolEntryFor(rest, synthetic));
+                }
+                yield* appendEntries(entries);
+                return yield* finishInterrupted();
+              }
+              if (approval._tag === "error") {
+                const synthetic = redactToolResult(interruptedToolResult(), input.redact);
+                yield* input.onEvent({
+                  type: "tool_finished",
+                  tool: info,
+                  result: synthetic,
+                  status: "failed",
+                });
+                const entries: Array<TranscriptEntry> = [toolEntryFor(toolIndex, synthetic)];
+                for (let rest = toolIndex + 1; rest < normalizedCalls.length; rest += 1) {
+                  entries.push(toolEntryFor(rest, synthetic));
+                }
+                yield* appendEntries(entries);
+                return yield* finishFailure(
+                  failure("protocol", "The approval request could not be completed."),
+                );
+              }
+              const outcome = approval.value;
+              if (outcome.decision === "decline") {
+                const feedback = outcome.feedback?.trim();
+                const output = `${USER_DECLINED_OUTPUT}${feedback === undefined || feedback.length === 0 ? "" : `\n\n${input.redact(feedback)}`}`;
+                const result = redactToolResult({ isError: true, output }, input.redact);
+                results[toolIndex] = result;
+                toolStatuses[toolIndex] = "denied";
+                yield* input.onEvent({
+                  type: "tool_finished",
+                  tool: info,
+                  result,
+                  status: "denied",
+                });
+                yield* appendEntries([toolEntryFor(toolIndex, result)]);
+                continue;
+              }
+              if (outcome.decision === "cancel") {
+                const synthetic = redactToolResult(interruptedToolResult(), input.redact);
+                yield* input.onEvent({
+                  type: "tool_finished",
+                  tool: info,
+                  result: synthetic,
+                  status: "interrupted",
+                });
+                const entries: Array<TranscriptEntry> = [toolEntryFor(toolIndex, synthetic)];
+                for (let rest = toolIndex + 1; rest < normalizedCalls.length; rest += 1) {
+                  entries.push(toolEntryFor(rest, synthetic));
+                }
+                yield* appendEntries(entries);
+                return yield* finishInterrupted();
+              }
+              if (outcome.decision === "acceptForSession") {
+                input.sessionGrants.add(prepared.sessionGrantKey);
+              }
+              yield* input.onEvent({ type: "tool_running", tool: info });
+            }
           } else {
             yield* input.onEvent({
               type: "tool_started",
               step,
               index: toolIndex,
               tool: info,
-              awaitingApproval: true,
+              awaitingApproval: false,
             });
-            const approval = yield* raceInterrupt(
-              input.requestApproval({
-                tool: info,
-                kind: decision.kind,
-                prompt: input.redact(decision.prompt),
-              }),
-              input.interrupt,
+          }
+
+          const recheck = yield* input.toolRuntime.prepare(
+            normalizedCalls[toolIndex]!,
+            input.policy,
+            input.toolContext,
+          );
+          const recheckDenyMatched =
+            prepared.decision.type === "ask" &&
+            recheck.decision.type === "ask" &&
+            recheck.sessionGrantKey === prepared.sessionGrantKey &&
+            recheck.decision.kind === prepared.decision.kind &&
+            recheck.decision.appName === prepared.decision.appName;
+          const recheckDeny =
+            recheck.decision.type === "deny"
+              ? recheck.decision.reason
+              : recheck.decision.type === "ask" && !recheckDenyMatched
+                ? "This tool now needs approval."
+                : undefined;
+          if (recheckDeny !== undefined) {
+            const result = redactToolResult(
+              { isError: true, output: `Denied: ${input.redact(recheckDeny)}` },
+              input.redact,
             );
-            if (approval._tag === "interrupted") {
-              const synthetic = redactToolResult(interruptedToolResult(), input.redact);
-              yield* input.onEvent({
-                type: "tool_finished",
-                tool: info,
-                result: synthetic,
-                status: "interrupted",
-              });
-              const entries: Array<TranscriptEntry> = [toolEntryFor(toolIndex, synthetic)];
-              for (let rest = toolIndex + 1; rest < normalizedCalls.length; rest += 1) {
-                entries.push(toolEntryFor(rest, synthetic));
-              }
-              yield* appendEntries(entries);
-              return yield* finishInterrupted();
-            }
-            if (approval._tag === "error") {
-              const synthetic = redactToolResult(interruptedToolResult(), input.redact);
-              yield* input.onEvent({
-                type: "tool_finished",
-                tool: info,
-                result: synthetic,
-                status: "failed",
-              });
-              const entries: Array<TranscriptEntry> = [toolEntryFor(toolIndex, synthetic)];
-              for (let rest = toolIndex + 1; rest < normalizedCalls.length; rest += 1) {
-                entries.push(toolEntryFor(rest, synthetic));
-              }
-              yield* appendEntries(entries);
-              return yield* finishFailure(
-                failure("protocol", "The approval request could not be completed."),
-              );
-            }
-            const outcome = approval.value;
-            if (outcome.decision === "decline") {
-              const feedback = outcome.feedback?.trim();
-              const output = `${USER_DECLINED_OUTPUT}${feedback === undefined || feedback.length === 0 ? "" : `\n\n${input.redact(feedback)}`}`;
-              const result = redactToolResult({ isError: true, output }, input.redact);
-              results[toolIndex] = result;
-              toolStatuses[toolIndex] = "denied";
-              yield* input.onEvent({
-                type: "tool_finished",
-                tool: info,
-                result,
-                status: "denied",
-              });
-              yield* appendEntries([toolEntryFor(toolIndex, result)]);
-              continue;
-            }
-            if (outcome.decision === "cancel") {
-              const synthetic = redactToolResult(interruptedToolResult(), input.redact);
-              yield* input.onEvent({
-                type: "tool_finished",
-                tool: info,
-                result: synthetic,
-                status: "interrupted",
-              });
-              const entries: Array<TranscriptEntry> = [toolEntryFor(toolIndex, synthetic)];
-              for (let rest = toolIndex + 1; rest < normalizedCalls.length; rest += 1) {
-                entries.push(toolEntryFor(rest, synthetic));
-              }
-              yield* appendEntries(entries);
-              return yield* finishInterrupted();
-            }
-            if (outcome.decision === "acceptForSession") {
-              input.sessionGrants.add(prepared.sessionGrantKey);
-            }
-            yield* input.onEvent({ type: "tool_running", tool: info });
+            results[toolIndex] = result;
+            toolStatuses[toolIndex] = "denied";
+            yield* input.onEvent({ type: "tool_finished", tool: info, result, status: "denied" });
+            yield* appendEntries([toolEntryFor(toolIndex, result)]);
+            continue;
           }
-        } else {
-          yield* input.onEvent({
-            type: "tool_started",
-            step,
-            index: toolIndex,
-            tool: info,
-            awaitingApproval: false,
-          });
-        }
 
-        const recheck = yield* input.toolRuntime.prepare(
-          normalizedCalls[toolIndex]!,
-          input.policy,
-          input.toolContext,
-        );
-        const recheckDeny =
-          recheck.decision.type === "deny"
-            ? recheck.decision.reason
-            : recheck.decision.type === "ask" &&
-                !(
-                  prepared.decision.type === "ask" &&
-                  recheck.sessionGrantKey === prepared.sessionGrantKey
-                )
-              ? "This tool now needs approval."
-              : undefined;
-        if (recheckDeny !== undefined) {
-          const result = redactToolResult(
-            { isError: true, output: `Denied: ${input.redact(recheckDeny)}` },
-            input.redact,
-          );
-          results[toolIndex] = result;
-          toolStatuses[toolIndex] = "denied";
-          yield* input.onEvent({ type: "tool_finished", tool: info, result, status: "denied" });
-          yield* appendEntries([toolEntryFor(toolIndex, result)]);
-          continue;
-        }
-
-        const ran = yield* raceInterrupt(
-          recheck
-            .run((chunk) =>
-              input.onEvent({
-                type: "tool_output",
-                tool: info,
-                chunk: input.redact(chunk),
-              }),
-            )
-            .pipe(
-              Effect.catchDefect(() =>
-                Effect.succeed({ isError: true, output: "The tool failed to run." }),
+          const ran = yield* raceInterrupt(
+            recheck
+              .run((chunk) =>
+                input.onEvent({
+                  type: "tool_output",
+                  tool: info,
+                  chunk: input.redact(chunk),
+                }),
+              )
+              .pipe(
+                Effect.catchDefect(() =>
+                  Effect.succeed({ isError: true, output: "The tool failed to run." }),
+                ),
               ),
-            ),
-          input.interrupt,
-        );
-        if (ran._tag === "interrupted") {
-          const synthetic = redactToolResult(interruptedToolResult(), input.redact);
-          yield* input.onEvent({
-            type: "tool_finished",
-            tool: info,
-            result: synthetic,
-            status: "interrupted",
-          });
-          const entries: Array<TranscriptEntry> = [toolEntryFor(toolIndex, synthetic)];
-          for (let rest = toolIndex + 1; rest < normalizedCalls.length; rest += 1) {
-            entries.push(toolEntryFor(rest, synthetic));
-          }
-          yield* appendEntries(entries);
-          return yield* finishInterrupted();
-        }
-        if (ran._tag === "error") {
-          const result = redactToolResult(
-            { isError: true, output: "The tool failed to run." },
-            input.redact,
+            input.interrupt,
           );
+          if (ran._tag === "interrupted") {
+            const synthetic = redactToolResult(interruptedToolResult(), input.redact);
+            yield* input.onEvent({
+              type: "tool_finished",
+              tool: info,
+              result: synthetic,
+              status: "interrupted",
+            });
+            const entries: Array<TranscriptEntry> = [toolEntryFor(toolIndex, synthetic)];
+            for (let rest = toolIndex + 1; rest < normalizedCalls.length; rest += 1) {
+              entries.push(toolEntryFor(rest, synthetic));
+            }
+            yield* appendEntries(entries);
+            return yield* finishInterrupted();
+          }
+          if (ran._tag === "error") {
+            const result = redactToolResult(
+              { isError: true, output: "The tool failed to run." },
+              input.redact,
+            );
+            results[toolIndex] = result;
+            toolStatuses[toolIndex] = "failed";
+            yield* input.onEvent({ type: "tool_finished", tool: info, result, status: "failed" });
+            yield* appendEntries([toolEntryFor(toolIndex, result)]);
+            continue;
+          }
+          const result = redactToolResult(ran.value, input.redact);
+          const status: LoopToolStatus = result.isError ? "failed" : "completed";
           results[toolIndex] = result;
-          toolStatuses[toolIndex] = "failed";
-          yield* input.onEvent({ type: "tool_finished", tool: info, result, status: "failed" });
+          toolStatuses[toolIndex] = status;
+          yield* input.onEvent({ type: "tool_finished", tool: info, result, status });
           yield* appendEntries([toolEntryFor(toolIndex, result)]);
-          continue;
+          if (result.planMarkdown !== undefined) planProduced = true;
         }
-        const result = redactToolResult(ran.value, input.redact);
-        const status: LoopToolStatus = result.isError ? "failed" : "completed";
-        results[toolIndex] = result;
-        toolStatuses[toolIndex] = status;
-        yield* input.onEvent({ type: "tool_finished", tool: info, result, status });
-        yield* appendEntries([toolEntryFor(toolIndex, result)]);
-        if (result.planMarkdown !== undefined) planProduced = true;
+
+        break attempts;
       }
 
       if (planProduced) {
@@ -917,6 +1200,9 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
         const steerEntries: Array<TranscriptEntry> = steers.map((steer) => ({
           role: "user",
           text: input.redact(steer.text),
+          ...(steer.images === undefined || steer.images.length === 0
+            ? {}
+            : { images: redactImages(steer.images, input.redact) }),
         }));
         for (const steer of steers) {
           yield* input.onEvent({ type: "steer_consumed", id: steer.id });
@@ -935,4 +1221,63 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
       }),
     ),
   );
+});
+
+export const runCompaction = Effect.fn("DirectApiLoop.runCompaction")(function* (
+  input: Omit<RunTurnInput, "userText" | "userImages">,
+): Effect.fn.Return<TurnOutcome, never> {
+  const history: Array<TranscriptEntry> = [...input.entries];
+  const cancelSteers = Effect.fnUntraced(function* () {
+    const pending = input.steering.close();
+    for (const steer of pending) {
+      yield* input.onEvent({ type: "steer_cancelled", id: steer.id });
+    }
+  });
+  const run = Effect.gen(function* () {
+    const tools = input.toolRuntime.definitions(input.policy);
+    const view = modelView(history);
+    const contextWindow = input.contextWindow(undefined);
+    const beforeTokens = estimateViewTokens({
+      system: input.system,
+      tools,
+      entries: view.entries,
+    });
+    const onlySummary = view.entries.length === 1 && view.entries[0]!.role === "summary";
+    if (view.entries.length === 0 || onlySummary) {
+      const id = yield* freshCompactionId;
+      yield* input.onEvent({ type: "compaction_started", id, trigger: "manual", beforeTokens });
+      yield* input.onEvent({
+        type: "compaction_finished",
+        id,
+        status: "completed",
+        summary: "Nothing to compact yet.",
+        beforeTokens,
+        afterTokens: beforeTokens,
+      });
+      return { status: "completed" as const, entries: repairHistory(history) };
+    }
+    const compacted = yield* performCompaction({
+      input,
+      history,
+      viewEntries: view.entries,
+      tools,
+      contextWindow,
+      trigger: "manual",
+      beforeTokens,
+    });
+    if (compacted._tag === "completed") {
+      return { status: "completed" as const, entries: repairHistory(history) };
+    }
+    if (compacted._tag === "failed") {
+      return {
+        status: "failed" as const,
+        error: compacted.error,
+        entries: repairHistory(history),
+      };
+    }
+    return { status: "interrupted" as const, entries: repairHistory(history) };
+  });
+  const outcome = yield* run;
+  yield* cancelSteers();
+  return outcome;
 });

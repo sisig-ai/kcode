@@ -102,6 +102,43 @@ const byteChunks = (text: string): ReadonlyArray<Uint8Array> => [encoder.encode(
 const sseEvent = (data: unknown): string =>
   `data: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`;
 
+const sseNamedEvent = (name: string, data: unknown): string =>
+  `event: ${name}\ndata: ${JSON.stringify(data)}\n\n`;
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const captureBody = (request: HttpClientRequest.HttpClientRequest): Record<string, unknown> => {
+  if (request.body._tag !== "Uint8Array") return {};
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(request.body.body));
+  return isRecord(parsed) ? parsed : {};
+};
+
+const anthropicSuccess = (model: string): string =>
+  [
+    sseEvent({
+      type: "message_start",
+      message: { model, usage: { input_tokens: 1, output_tokens: 0 } },
+    }),
+    sseEvent({
+      type: "content_block_start",
+      index: 0,
+      content_block: { type: "text", text: "" },
+    }),
+    sseEvent({
+      type: "content_block_delta",
+      index: 0,
+      delta: { type: "text_delta", text: "ok" },
+    }),
+    sseEvent({ type: "content_block_stop", index: 0 }),
+    sseEvent({
+      type: "message_delta",
+      delta: { stop_reason: "end_turn" },
+      usage: { output_tokens: 1 },
+    }),
+    sseEvent({ type: "message_stop" }),
+  ].join("");
+
 const OPENAI_FIXTURE = [
   sseEvent({
     id: "c1",
@@ -279,6 +316,158 @@ const ANTHROPIC_FIXTURE = [
   sseEvent({ type: "message_stop" }),
 ].join("");
 
+const RESPONSES_TWO_TOOL_FIXTURE = [
+  sseEvent({
+    type: "response.created",
+    model: "served",
+    response: { id: "resp_1", model: "served" },
+  }),
+  sseEvent({
+    type: "response.output_item.added",
+    output_index: 0,
+    item: { type: "reasoning", id: "rs_1" },
+  }),
+  sseEvent({
+    type: "response.reasoning_text.delta",
+    item_id: "rs_1",
+    output_index: 0,
+    delta: "Think",
+  }),
+  sseEvent({
+    type: "response.output_item.done",
+    output_index: 0,
+    item: {
+      type: "reasoning",
+      id: "rs_1",
+      content: [{ type: "reasoning_text", text: "Think" }],
+      summary: [],
+      encrypted_content: "enc",
+    },
+  }),
+  sseEvent({
+    type: "response.output_item.added",
+    output_index: 1,
+    item: { type: "message", id: "msg_1", role: "assistant" },
+  }),
+  sseEvent({
+    type: "response.output_text.delta",
+    item_id: "msg_1",
+    output_index: 1,
+    delta: "Hi",
+  }),
+  sseEvent({
+    type: "response.output_item.added",
+    output_index: 2,
+    item: {
+      type: "function_call",
+      id: "fc_1",
+      call_id: "call_a",
+      name: "read_file",
+      arguments: "",
+    },
+  }),
+  sseEvent({
+    type: "response.function_call_arguments.delta",
+    item_id: "fc_1",
+    output_index: 2,
+    delta: '{"path":"a"}',
+  }),
+  sseEvent({
+    type: "response.output_item.added",
+    output_index: 3,
+    item: {
+      type: "function_call",
+      id: "fc_2",
+      call_id: "call_b",
+      name: "list_files",
+      arguments: "",
+    },
+  }),
+  sseEvent({
+    type: "response.function_call_arguments.delta",
+    item_id: "fc_2",
+    output_index: 3,
+    delta: '{"path":"b"}',
+  }),
+  sseEvent({
+    type: "response.output_text.done",
+    item_id: "msg_1",
+    output_index: 1,
+    text: "Hi",
+  }),
+  sseEvent({
+    type: "response.output_item.done",
+    output_index: 2,
+    item: {
+      type: "function_call",
+      id: "fc_1",
+      call_id: "call_a",
+      name: "read_file",
+      arguments: '{"path":"a"}',
+    },
+  }),
+  sseEvent({
+    type: "response.output_item.done",
+    output_index: 3,
+    item: {
+      type: "function_call",
+      id: "fc_2",
+      call_id: "call_b",
+      name: "list_files",
+      arguments: '{"path":"b"}',
+    },
+  }),
+  sseEvent({
+    type: "response.completed",
+    model: "served",
+    response: {
+      status: "completed",
+      model: "served",
+      output: [],
+      usage: {
+        input_tokens: 10,
+        input_tokens_details: { cached_tokens: 2 },
+        output_tokens: 5,
+        output_tokens_details: { reasoning_tokens: 3 },
+      },
+    },
+  }),
+  sseEvent("[DONE]"),
+].join("");
+
+const RESPONSES_EVENT_FIXTURE = [
+  sseNamedEvent("response.created", {
+    type: "response.created",
+    response: { id: "resp_1", model: "served" },
+  }),
+  sseNamedEvent("response.output_item.added", {
+    type: "response.output_item.added",
+    output_index: 0,
+    item: { type: "message", id: "msg_1", role: "assistant" },
+  }),
+  sseNamedEvent("response.output_text.delta", {
+    type: "response.output_text.delta",
+    item_id: "msg_1",
+    output_index: 0,
+    delta: "Hello",
+  }),
+  sseNamedEvent("response.output_text.done", {
+    type: "response.output_text.done",
+    item_id: "msg_1",
+    output_index: 0,
+    text: "Hello",
+  }),
+  sseNamedEvent("response.completed", {
+    type: "response.completed",
+    response: {
+      status: "completed",
+      model: "served",
+      output: [],
+      usage: { input_tokens: 3, output_tokens: 2 },
+    },
+  }),
+].join("");
+
 const doneOf = (events: ReadonlyArray<WireEvent>) => {
   const done = events.find(
     (event): event is Extract<WireEvent, { readonly type: "done" }> => event.type === "done",
@@ -450,6 +639,431 @@ describe("direct API clients", () => {
       assert.equal(error.kind, "auth");
       assert.isFalse(error.retryable);
       assert.include(error.detail, "rejected the API key (HTTP 401)");
+    }),
+  );
+});
+
+describe("direct API Responses client", () => {
+  it.effect("streams a Responses fixture with the Responses endpoint and body", () =>
+    Effect.gen(function* () {
+      const captured: { url?: string; body?: Record<string, unknown> } = {};
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          captured.url = request.url;
+          captured.body = captureBody(request);
+          return sseResponse(request, byteChunks(RESPONSES_TWO_TOOL_FIXTURE));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "openai-responses", baseUrl: "https://api.test/v1" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      const events = yield* Stream.runCollect(client.stream(requestOf()));
+      assert.equal(captured.url, "https://api.test/v1/responses");
+      assert.equal(captured.body?.store, false);
+      assert.deepEqual(captured.body?.include, ["reasoning.encrypted_content"]);
+      assert.deepEqual(captured.body?.input, [
+        { type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] },
+      ]);
+      const done = doneOf(events);
+      assert.equal(done.text, "Hi");
+      assert.equal(done.stopReason, "tool_calls");
+      assert.deepEqual(done.reasoning, [
+        { type: "encrypted", id: "rs_1", data: "enc", text: "Think" },
+      ]);
+      assert.deepEqual(done.toolCalls, [
+        { id: "call_a", name: "read_file", arguments: '{"path":"a"}' },
+        { id: "call_b", name: "list_files", arguments: '{"path":"b"}' },
+      ]);
+      assert.deepEqual(done.usage, {
+        inputTokens: 10,
+        outputTokens: 5,
+        cachedInputTokens: 2,
+        reasoningTokens: 3,
+      });
+    }),
+  );
+
+  it.effect("decodes a Responses SSE stream split at every byte boundary", () =>
+    Effect.gen(function* () {
+      const bytes = encoder.encode(RESPONSES_TWO_TOOL_FIXTURE);
+      let chunks: ReadonlyArray<Uint8Array> = [bytes];
+      const layer = fakeLayer((request) => Effect.sync(() => sseResponse(request, chunks)));
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "openai-responses", baseUrl: "https://api.test/v1" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      for (let split = 0; split < bytes.length; split += 1) {
+        chunks = split === 0 ? [bytes] : [bytes.slice(0, split), bytes.slice(split)];
+        const events = yield* Stream.runCollect(client.stream(requestOf()));
+        const done = doneOf(events);
+        assert.equal(done.text, "Hi", `split ${split}`);
+        assert.equal(done.stopReason, "tool_calls", `split ${split}`);
+        assert.equal(done.toolCalls.length, 2, `split ${split}`);
+      }
+    }),
+  );
+
+  it.effect("decodes OpenAI event framing with no [DONE]", () =>
+    Effect.gen(function* () {
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => sseResponse(request, byteChunks(RESPONSES_EVENT_FIXTURE))),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "openai-responses", baseUrl: "https://api.test/v1" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      const events = yield* Stream.runCollect(client.stream(requestOf()));
+      const done = doneOf(events);
+      assert.equal(done.text, "Hello");
+      assert.equal(done.stopReason, "stop");
+      assert.deepEqual(done.usage, {
+        inputTokens: 3,
+        outputTokens: 2,
+        cachedInputTokens: 0,
+        reasoningTokens: 0,
+      });
+    }),
+  );
+
+  it.effect("maps a response.failed event to the errors.ts kind", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          attempts += 1;
+          return sseResponse(
+            request,
+            byteChunks(
+              sseEvent({
+                type: "response.failed",
+                response: { error: { code: "permission_denied", message: "no access" } },
+              }),
+            ),
+          );
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "openai-responses", baseUrl: "https://api.test/v1" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      const error = yield* Effect.flip(Stream.runCollect(client.stream(requestOf())));
+      assert.equal(attempts, 1);
+      assert.equal(error.kind, "permission");
+      assert.include(error.detail, "no access");
+    }),
+  );
+});
+
+describe("direct API request ladder", () => {
+  it.effect("tries Anthropic effort, budget, plain and no-image rungs in order", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          bodies.push(captureBody(request));
+          if (bodies.length < 4) {
+            return jsonResponse(request, 400, {
+              error: { message: `bad ${bodies.length}` },
+            });
+          }
+          return sseResponse(request, byteChunks(anthropicSuccess("served")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "anthropic", baseUrl: "https://api.test/inference" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      const request: ModelRequest = {
+        ...requestOf(),
+        model: "served",
+        currentTurnStart: 1,
+        effort: "high",
+        images: new Map([["attachment:a", { mimeType: "image/png", base64: "aGk=" }]]),
+        entries: [
+          {
+            role: "user",
+            text: "look",
+            images: [{ key: "attachment:a", name: "a.png", mimeType: "image/png", sizeBytes: 8 }],
+          },
+          {
+            role: "assistant",
+            text: "",
+            reasoning: [{ type: "thinking", text: "think", signature: "sig" }],
+            toolCalls: [{ id: "call_1", name: "read", arguments: "{}" }],
+          },
+        ],
+      };
+      const events = yield* Stream.runCollect(client.stream(request));
+      assert.equal(doneOf(events).stopReason, "stop");
+      assert.lengthOf(bodies, 4);
+      assert.deepEqual(bodies[0]?.thinking, { type: "adaptive" });
+      assert.deepEqual(bodies[0]?.output_config, { effort: "high" });
+      assert.deepEqual(bodies[1]?.thinking, { type: "enabled", budget_tokens: 16384 });
+      assert.isUndefined(bodies[1]?.output_config);
+      assert.isUndefined(bodies[2]?.thinking);
+      assert.isUndefined(bodies[2]?.output_config);
+      assert.include(JSON.stringify(bodies[2]?.messages), '"type":"image"');
+      assert.notInclude(JSON.stringify(bodies[2]?.messages), '"type":"thinking"');
+      assert.notInclude(JSON.stringify(bodies[3]?.messages), '"type":"image"');
+      assert.include(
+        JSON.stringify(bodies[3]?.messages),
+        "[Image a.png is not available to this model.]",
+      );
+    }),
+  );
+
+  it.effect("tries OpenAI effort, plain and no-image rungs in order", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const success = [
+        sseEvent({ model: "served", choices: [{ index: 0, delta: { content: "ok" } }] }),
+        sseEvent({ choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+        sseEvent("[DONE]"),
+      ].join("");
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          bodies.push(captureBody(request));
+          if (bodies.length < 3) {
+            return jsonResponse(request, 400, { error: { message: `bad ${bodies.length}` } });
+          }
+          return sseResponse(request, byteChunks(success));
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const request: ModelRequest = {
+        ...requestOf(),
+        effort: "low",
+        images: new Map([["attachment:a", { mimeType: "image/png", base64: "aGk=" }]]),
+        entries: [
+          {
+            role: "user",
+            text: "look",
+            images: [{ key: "attachment:a", name: "a.png", mimeType: "image/png", sizeBytes: 8 }],
+          },
+        ],
+      };
+      yield* Stream.runCollect(client.stream(request));
+      assert.lengthOf(bodies, 3);
+      assert.equal(bodies[0]?.reasoning_effort, "low");
+      assert.include(JSON.stringify(bodies[0]?.messages), '"type":"image_url"');
+      assert.isUndefined(bodies[1]?.reasoning_effort);
+      assert.include(JSON.stringify(bodies[1]?.messages), '"type":"image_url"');
+      assert.isUndefined(bodies[2]?.reasoning_effort);
+      assert.notInclude(JSON.stringify(bodies[2]?.messages), '"type":"image_url"');
+      assert.include(
+        JSON.stringify(bodies[2]?.messages),
+        "[Image a.png is not available to this model.]",
+      );
+    }),
+  );
+
+  it.effect("tries Responses include, plain and no-image rungs in order", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const success = [
+        sseEvent({ type: "response.created", response: { model: "auto" } }),
+        sseEvent({
+          type: "response.completed",
+          response: { model: "auto", status: "completed", output: [] },
+        }),
+        sseEvent("[DONE]"),
+      ].join("");
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          bodies.push(captureBody(request));
+          if (bodies.length < 3) {
+            return jsonResponse(request, 400, { error: { message: `bad ${bodies.length}` } });
+          }
+          return sseResponse(request, byteChunks(success));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "openai-responses", baseUrl: "https://api.test/v1" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      const request: ModelRequest = {
+        ...requestOf(),
+        images: new Map([["attachment:a", { mimeType: "image/png", base64: "aGk=" }]]),
+        entries: [
+          {
+            role: "user",
+            text: "look",
+            images: [{ key: "attachment:a", name: "a.png", mimeType: "image/png", sizeBytes: 8 }],
+          },
+        ],
+      };
+      yield* Stream.runCollect(client.stream(request));
+      assert.lengthOf(bodies, 3);
+      assert.deepEqual(bodies[0]?.include, ["reasoning.encrypted_content"]);
+      assert.include(JSON.stringify(bodies[0]?.input), '"type":"input_image"');
+      assert.isUndefined(bodies[1]?.include);
+      assert.include(JSON.stringify(bodies[1]?.input), '"type":"input_image"');
+      assert.isUndefined(bodies[2]?.include);
+      assert.notInclude(JSON.stringify(bodies[2]?.input), '"type":"input_image"');
+      assert.include(
+        JSON.stringify(bodies[2]?.input),
+        "[Image a.png is not available to this model.]",
+      );
+    }),
+  );
+
+  it.effect("returns a later rung's other error and the first invalid_request when all fail", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          attempts += 1;
+          if (attempts === 1) {
+            return jsonResponse(request, 400, { error: { message: "first bad" } });
+          }
+          return jsonResponse(request, 401, { error: { message: `bad key ${KEY}` } });
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const auth = yield* Effect.flip(
+        Stream.runCollect(client.stream({ ...requestOf(), effort: "low" })),
+      );
+      assert.equal(attempts, 2);
+      assert.equal(auth.kind, "auth");
+      assert.notInclude(auth.detail, KEY);
+
+      let allAttempts = 0;
+      const allLayer = fakeLayer((request) =>
+        Effect.sync(() => {
+          allAttempts += 1;
+          return jsonResponse(request, 400, { error: { message: `attempt ${allAttempts}` } });
+        }),
+      );
+      const allClient = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(allLayer));
+      const invalid = yield* Effect.flip(
+        Stream.runCollect(allClient.stream({ ...requestOf(), effort: "low" })),
+      );
+      assert.equal(allAttempts, 2);
+      assert.equal(invalid.kind, "invalid_request");
+      assert.include(invalid.detail, "attempt 1");
+    }),
+  );
+
+  it.effect("does not ladder on context_overflow", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          attempts += 1;
+          return jsonResponse(request, 400, {
+            error: { code: "context_length_exceeded", message: "too long" },
+          });
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const error = yield* Effect.flip(
+        Stream.runCollect(
+          client.stream({
+            ...requestOf(),
+            effort: "low",
+            images: new Map([["attachment:a", { mimeType: "image/png", base64: "aGk=" }]]),
+          }),
+        ),
+      );
+      assert.equal(attempts, 1);
+      assert.equal(error.kind, "context_overflow");
+      assert.equal(
+        error.detail,
+        "This conversation no longer fits the model's context window, even after compacting it. Start a new thread, or pick a model with a larger window.",
+      );
+    }),
+  );
+
+  it.effect("does not ladder after the first event", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const partial = sseEvent({
+        model: "served",
+        choices: [{ index: 0, delta: { content: "partial" } }],
+      });
+      const failure = sseEvent({
+        type: "error",
+        error: { type: "invalid_request_error", message: "bad" },
+      });
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          attempts += 1;
+          return sseResponse(request, [encoder.encode(partial), encoder.encode(failure)]);
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const error = yield* Effect.flip(
+        Stream.runCollect(client.stream({ ...requestOf(), effort: "low" })),
+      );
+      assert.equal(attempts, 1);
+      assert.equal(error.kind, "invalid_request");
+    }),
+  );
+
+  it.effect(
+    "remembers the working rung only when the served model matches the requested model",
+    () =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            const body = captureBody(request);
+            bodies.push(body);
+            const thinking = isRecord(body.thinking) ? body.thinking : undefined;
+            if (thinking?.type === "adaptive") {
+              return jsonResponse(request, 400, { error: { message: "adaptive rejected" } });
+            }
+            return sseResponse(request, byteChunks(anthropicSuccess("model-x")));
+          }),
+        );
+        const client = yield* makeDirectApiClient(
+          connectionOf({ protocol: "anthropic", baseUrl: "https://api.test/inference" }),
+          { redact: makeRedactor([KEY]) },
+        ).pipe(Effect.provide(layer));
+        const request: ModelRequest = { ...requestOf(), model: "model-x", effort: "high" };
+        yield* Stream.runCollect(client.stream(request));
+        assert.lengthOf(bodies, 2);
+        bodies.length = 0;
+        yield* Stream.runCollect(client.stream(request));
+        assert.lengthOf(bodies, 1);
+        assert.deepEqual(bodies[0]?.thinking, { type: "enabled", budget_tokens: 16384 });
+      }),
+  );
+
+  it.effect("does not remember a rung when a router serves another model", () =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          attempts += 1;
+          const body = captureBody(request);
+          const thinking = isRecord(body.thinking) ? body.thinking : undefined;
+          if (thinking?.type === "adaptive") {
+            return jsonResponse(request, 400, { error: { message: "adaptive rejected" } });
+          }
+          return sseResponse(request, byteChunks(anthropicSuccess("other-served")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "anthropic", baseUrl: "https://api.test/inference" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      const request: ModelRequest = { ...requestOf(), model: "model-z", effort: "high" };
+      yield* Stream.runCollect(client.stream(request));
+      assert.equal(attempts, 2);
+      yield* Stream.runCollect(client.stream(request));
+      assert.equal(attempts, 4);
     }),
   );
 });

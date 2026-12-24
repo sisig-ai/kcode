@@ -1,4 +1,6 @@
 import type {
+  ModelCapabilities,
+  ModelSelection,
   RuntimeMode,
   ServerProviderAuth,
   ServerProviderModel,
@@ -10,15 +12,20 @@ import * as Ref from "effect/Ref";
 import * as Result from "effect/Result";
 
 import {
+  buildSelectOptionDescriptor,
+  COMPACT_SLASH_COMMAND,
   buildServerProvider,
   providerModelsFromSettings,
   type ServerProviderDraft,
   type ServerProviderPresentation,
 } from "@kcode/provider-core/server/snapshotProbe";
+import { createModelCapabilities, getModelSelectionStringOptionValue } from "@kcode/shared/model";
 
+import { DEFAULT_CONTEXT_WINDOW } from "./compaction.ts";
 import {
   directApiBaseUrlValid,
   isDirectApiApiKeyUnresolved,
+  parseDirectApiContextWindow,
   type DirectApiSettingsShape,
 } from "./connection.ts";
 import type { DirectApiClient } from "./types.ts";
@@ -33,6 +40,46 @@ const ALL_RUNTIME_MODES: ReadonlyArray<RuntimeMode> = [
 const BASE_URL_MESSAGE = "Set the base URL in this provider's settings.";
 const API_KEY_UNREADABLE_MESSAGE =
   "Could not read the API key from its secret provider. Unlock it, then refresh.";
+const EFFORT_VALUES: ReadonlySet<string> = new Set([
+  "none",
+  "low",
+  "medium",
+  "high",
+  "xhigh",
+  "max",
+]);
+const MODEL_CAPABILITIES: ModelCapabilities = createModelCapabilities({
+  optionDescriptors: [
+    buildSelectOptionDescriptor({
+      id: "reasoningEffort",
+      label: "Reasoning",
+      options: [
+        { value: "default", label: "Provider default", isDefault: true },
+        { value: "none", label: "Off" },
+        { value: "low", label: "Low" },
+        { value: "medium", label: "Medium" },
+        { value: "high", label: "High" },
+        { value: "xhigh", label: "Extra high" },
+        { value: "max", label: "Max" },
+      ],
+    }),
+  ],
+});
+
+export const directApiEffort = (selection: ModelSelection): string | undefined => {
+  const value = getModelSelectionStringOptionValue(selection, "reasoningEffort");
+  return value !== undefined && EFFORT_VALUES.has(value) ? value : undefined;
+};
+
+export const resolveContextWindow = (input: {
+  readonly settings: Pick<DirectApiSettingsShape, "contextWindow">;
+  readonly contextWindows: ReadonlyMap<string, number>;
+  readonly model: string;
+}): number => {
+  const configured = parseDirectApiContextWindow(input.settings.contextWindow);
+  if (configured !== undefined) return configured;
+  return input.contextWindows.get(input.model) ?? DEFAULT_CONTEXT_WINDOW;
+};
 
 interface DirectApiStatusInput {
   readonly settings: DirectApiSettingsShape;
@@ -62,10 +109,15 @@ const presentationFor = (providerLabel: string): ServerProviderPresentation => (
   supportedRuntimeModes: ALL_RUNTIME_MODES,
 });
 
+const withCapabilities = (
+  models: ReadonlyArray<ServerProviderModel>,
+): ReadonlyArray<ServerProviderModel> =>
+  models.map((model) => ({ ...model, capabilities: MODEL_CAPABILITIES }));
+
 function customModels(settings: DirectApiSettingsShape): ReadonlyArray<ServerProviderModel> {
   return settings.customModels.length === 0
     ? []
-    : providerModelsFromSettings([], settings.customModels, null);
+    : withCapabilities(providerModelsFromSettings([], settings.customModels, null));
 }
 
 function modelsFor(
@@ -82,7 +134,7 @@ function modelsFor(
       slug: model.id,
       name: model.id,
       isCustom: false,
-      capabilities: null,
+      capabilities: MODEL_CAPABILITIES,
     }));
 }
 
@@ -92,6 +144,7 @@ function snapshotFor(input: SnapshotInput): ServerProviderDraft {
     enabled: input.settings.enabled,
     checkedAt: input.checkedAt,
     models: input.models,
+    slashCommands: input.settings.enabled ? [COMPACT_SLASH_COMMAND] : [],
     probe: {
       installed: input.installed,
       version: null,

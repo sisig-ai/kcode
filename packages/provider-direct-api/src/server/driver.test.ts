@@ -1,13 +1,19 @@
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import { describe, expect, it } from "@effect/vitest";
-import { DEFAULT_SERVER_SETTINGS, ProviderInstanceId } from "@kcode/contracts";
+import {
+  DEFAULT_SERVER_SETTINGS,
+  ProviderInstanceId,
+  ProviderSessionId,
+  ThreadId,
+} from "@kcode/contracts";
 import * as Effect from "effect/Effect";
 import * as HttpClient from "effect/http/HttpClient";
 import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as Layer from "effect/Layer";
 
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@kcode/provider-core/server/ProviderEventLoggers";
 import * as TestProviderHost from "@kcode/provider-testing/TestProviderHost";
 
@@ -37,6 +43,7 @@ const layerTest = Layer.mergeAll(
     ProviderEventLoggers.NoOpProviderEventLoggers,
   ),
   IdAllocator.layer,
+  McpProviderSessions.layer,
   Layer.succeed(
     HttpClient.HttpClient,
     HttpClient.make((request) => Effect.succeed(modelsResponse(request))),
@@ -92,6 +99,70 @@ describe("direct API drivers", () => {
         expect(snapshot.displayName).toBe("My Endpoint");
         expect(instance.orchestrationAdapter).toBeDefined();
         expect(instance.textGeneration).toBeDefined();
+      }),
+    );
+
+    it.effect("resolves context windows from settings and defaults", () =>
+      Effect.gen(function* () {
+        const instance = yield* OpenAICompatibleDriver.create({
+          instanceId: ProviderInstanceId.make("direct_api_openai_context"),
+          displayName: "Context Endpoint",
+          accentColor: undefined,
+          environment: [],
+          enabled: true,
+          config: {
+            ...OpenAICompatibleDriver.defaultConfig(),
+            baseUrl: "https://api.test/v1",
+            apiKey: KEY,
+            contextWindow: "200000",
+          },
+        });
+        const session = yield* Effect.scoped(
+          instance.orchestrationAdapter.openSession({
+            threadId: ThreadId.make("thread:driver-context"),
+            providerSessionId: ProviderSessionId.make("session:driver-context"),
+            modelSelection: { instanceId: instance.instanceId, model: "alpha" },
+            runtimePolicy: {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: "/machine",
+            },
+          }),
+        );
+        expect(
+          session.getModelContextWindow?.({ instanceId: instance.instanceId, model: "alpha" }),
+        ).toBe(200_000);
+
+        const defaults = yield* OpenAICompatibleDriver.create({
+          instanceId: ProviderInstanceId.make("direct_api_openai_defaults"),
+          displayName: undefined,
+          accentColor: undefined,
+          environment: [],
+          enabled: true,
+          config: {
+            ...OpenAICompatibleDriver.defaultConfig(),
+            baseUrl: "https://api.test/v1",
+            apiKey: KEY,
+          },
+        });
+        const defaultSession = yield* Effect.scoped(
+          defaults.orchestrationAdapter.openSession({
+            threadId: ThreadId.make("thread:driver-defaults"),
+            providerSessionId: ProviderSessionId.make("session:driver-defaults"),
+            modelSelection: { instanceId: defaults.instanceId, model: "alpha" },
+            runtimePolicy: {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              cwd: "/machine",
+            },
+          }),
+        );
+        expect(
+          defaultSession.getModelContextWindow?.({
+            instanceId: defaults.instanceId,
+            model: "alpha",
+          }),
+        ).toBe(128_000);
       }),
     );
 

@@ -100,6 +100,7 @@ describe("direct API text generation", () => {
       expect(result).toEqual({ title: "Fix login form" });
       expect(body?.model).toBe("auto");
       expect(body?.tools).toBeUndefined();
+      expect(body?.reasoning_effort).toBeUndefined();
       const messages = body?.messages as ReadonlyArray<{
         readonly role: string;
         readonly content: string;

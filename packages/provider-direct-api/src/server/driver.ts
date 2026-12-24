@@ -10,6 +10,7 @@ import * as HttpClient from "effect/http/HttpClient";
 import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@kcode/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@kcode/provider-core/server/ProviderHost";
 import {
@@ -41,7 +42,11 @@ import {
   resolveDirectApiConnection,
   type DirectApiSettingsShape,
 } from "./connection.ts";
-import { buildInitialDirectApiProviderSnapshot, checkDirectApiProviderStatus } from "./status.ts";
+import {
+  buildInitialDirectApiProviderSnapshot,
+  checkDirectApiProviderStatus,
+  resolveContextWindow,
+} from "./status.ts";
 import type { DirectApiProtocol } from "./types.ts";
 import { makeToolRuntime } from "./tools/runtime.ts";
 import { makeDirectApiClient } from "./wire/client.ts";
@@ -53,6 +58,7 @@ export type DirectApiDriverEnv =
   | FileSystem.FileSystem
   | Path.Path
   | HttpClient.HttpClient
+  | McpProviderSessions.McpProviderSessions
   | ProviderHost.ProviderHost
   | ProviderEventLoggers.ProviderEventLoggers;
 
@@ -159,7 +165,12 @@ const makeDirectApiDriver = <Config extends DirectApiSettingsShape>(
             maxSteps,
             maxOutputTokens,
             environment: processEnv,
-            contextWindow: (model: string) => Ref.getUnsafe(contextWindows).get(model),
+            contextWindow: (model: string) =>
+              resolveContextWindow({
+                settings,
+                contextWindows: Ref.getUnsafe(contextWindows),
+                model,
+              }),
             ...(eventLoggers.native ? { nativeEventLogger: eventLoggers.native } : {}),
           }),
       });

@@ -3,6 +3,8 @@ import { ProviderDriverKind, ProviderInstanceId } from "@kcode/contracts";
 import * as AdapterHarness from "@kcode/provider-testing/adapterHarness";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as HostProcess from "@kcode/shared/HostProcess";
 
@@ -24,6 +26,7 @@ const TEST_ENVIRONMENT: NodeJS.ProcessEnv = {
   PATH: HostProcess.Environment.defaultValue().PATH ?? "",
   HOME: HostProcess.Environment.defaultValue().HOME ?? "",
 };
+const testLayer = Layer.mergeAll(AdapterHarness.testLayer(), FetchHttpClient.layer);
 
 const scenarios = [
   {
@@ -121,6 +124,6 @@ describe("DirectApiAdapter lockdown", () => {
           }
           yield* harness.assertCanonicalInvariants();
         }
-      }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

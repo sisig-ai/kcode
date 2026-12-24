@@ -10,6 +10,7 @@ import type {
   ToolCall,
   WireEvent,
 } from "../types.ts";
+import { joinTextParts, resolveImageRefs } from "./http.ts";
 import type { SseEventData, StreamDecoder } from "./http.ts";
 
 const generateCallId = (): string => `call_${NodeCrypto.randomBytes(12).toString("hex")}`;
@@ -25,7 +26,40 @@ const parseToolInput = (argumentsText: string): Record<string, unknown> => {
   return Option.isSome(parsed) && isRecord(parsed.value) ? parsed.value : {};
 };
 
-export const buildAnthropicRequest = (request: ModelRequest): Record<string, unknown> => {
+const DEFAULT_MAX_TOKENS = 32_000;
+const EFFORT_BUDGETS: Readonly<Record<string, number>> = {
+  low: 2048,
+  medium: 8192,
+  high: 16384,
+  xhigh: 32_000,
+  max: 32_000,
+};
+
+export const anthropicEffortBudget = (request: ModelRequest): number | undefined => {
+  if (request.effort === undefined) return undefined;
+  const base = EFFORT_BUDGETS[request.effort];
+  if (base === undefined) return undefined;
+  const maxTokens = request.maxOutputTokens ?? DEFAULT_MAX_TOKENS;
+  const budget = Math.min(base, maxTokens - 1024);
+  return budget >= 1024 ? budget : undefined;
+};
+
+export interface BuildAnthropicOptions {
+  readonly thinkingBudgetTokens?: number;
+}
+
+const anthropicImageBlock = (image: {
+  readonly mimeType: string;
+  readonly base64: string;
+}): Record<string, unknown> => ({
+  type: "image",
+  source: { type: "base64", media_type: image.mimeType, data: image.base64 },
+});
+
+export const buildAnthropicRequest = (
+  request: ModelRequest,
+  options?: BuildAnthropicOptions,
+): Record<string, unknown> => {
   const messages: Array<{
     role: "user" | "assistant";
     content: Array<Record<string, unknown>>;
@@ -47,7 +81,16 @@ export const buildAnthropicRequest = (request: ModelRequest): Record<string, unk
     const entry = request.entries[index];
     if (entry === undefined) continue;
     if (entry.role === "user") {
-      pushBlocks("user", [{ type: "text", text: entry.text }]);
+      const resolved = resolveImageRefs(entry.images, request.images);
+      const text = joinTextParts(entry.text, resolved.missingText);
+      const blocks: Array<Record<string, unknown>> = [];
+      if (resolved.images.length === 0) {
+        blocks.push({ type: "text", text });
+      } else {
+        if (text.length > 0) blocks.push({ type: "text", text });
+        for (const image of resolved.images) blocks.push(anthropicImageBlock(image));
+      }
+      pushBlocks("user", blocks);
       continue;
     }
     if (entry.role === "summary") {
@@ -55,11 +98,20 @@ export const buildAnthropicRequest = (request: ModelRequest): Record<string, unk
       continue;
     }
     if (entry.role === "tool") {
+      const resolved = resolveImageRefs(entry.images, request.images);
+      const output = joinTextParts(entry.output, resolved.missingText);
+      const content: unknown =
+        resolved.images.length === 0
+          ? output
+          : [
+              ...(output.length > 0 ? [{ type: "text", text: output }] : []),
+              ...resolved.images.map(anthropicImageBlock),
+            ];
       pushBlocks("user", [
         {
           type: "tool_result",
           tool_use_id: entry.toolCallId,
-          content: entry.output,
+          content,
           ...(entry.isError ? { is_error: true } : {}),
         },
       ]);
@@ -95,7 +147,7 @@ export const buildAnthropicRequest = (request: ModelRequest): Record<string, unk
 
   const body: Record<string, unknown> = {
     model: request.model,
-    max_tokens: request.maxOutputTokens ?? 32_000,
+    max_tokens: request.maxOutputTokens ?? DEFAULT_MAX_TOKENS,
     system: request.system,
     messages,
     stream: true,
@@ -106,6 +158,16 @@ export const buildAnthropicRequest = (request: ModelRequest): Record<string, unk
       description: tool.description,
       input_schema: tool.parameters,
     }));
+  }
+  if (options?.thinkingBudgetTokens !== undefined) {
+    body.thinking = { type: "enabled", budget_tokens: options.thinkingBudgetTokens };
+  } else if (request.effort !== undefined && request.effort.length > 0) {
+    if (request.effort === "none") {
+      body.thinking = { type: "disabled" };
+    } else {
+      body.thinking = { type: "adaptive" };
+      body.output_config = { effort: request.effort };
+    }
   }
   return body;
 };

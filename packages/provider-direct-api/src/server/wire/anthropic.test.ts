@@ -1,5 +1,9 @@
 import { assert, describe, it } from "@effect/vitest";
-import { buildAnthropicRequest, createAnthropicDecoder } from "./anthropic.ts";
+import {
+  anthropicEffortBudget,
+  buildAnthropicRequest,
+  createAnthropicDecoder,
+} from "./anthropic.ts";
 import type { ModelRequest, WireEvent } from "../types.ts";
 
 const baseRequest: ModelRequest = {
@@ -163,6 +167,102 @@ describe("buildAnthropicRequest", () => {
         ],
       },
     ]);
+  });
+
+  it("builds user and tool images, unavailable refs, summary and adaptive effort", () => {
+    const image = { mimeType: "image/png", base64: "aGk=" };
+    const body = buildAnthropicRequest({
+      ...baseRequest,
+      effort: "high",
+      images: new Map([["attachment:a", image]]),
+      entries: [
+        { role: "summary", text: "Earlier work." },
+        {
+          role: "user",
+          text: "look",
+          images: [
+            { key: "attachment:a", name: "a.png", mimeType: "image/png", sizeBytes: 8 },
+            { key: "attachment:b", name: "b.png", mimeType: "image/png", sizeBytes: 8 },
+          ],
+        },
+        {
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: "call_1", name: "read_file", arguments: "{}" }],
+        },
+        {
+          role: "tool",
+          toolCallId: "call_1",
+          toolName: "read_file",
+          output: "ok",
+          isError: false,
+          images: [
+            { key: "attachment:a", name: "a.png", mimeType: "image/png", sizeBytes: 8 },
+            { key: "attachment:c", name: "c.png", mimeType: "image/png", sizeBytes: 8 },
+          ],
+        },
+      ],
+    });
+    assert.deepEqual(body.thinking, { type: "adaptive" });
+    assert.deepEqual(body.output_config, { effort: "high" });
+    assert.deepEqual(body.messages, [
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "Earlier work." },
+          { type: "text", text: "look\n[Image b.png is not available to this model.]" },
+          { type: "image", source: { type: "base64", media_type: "image/png", data: "aGk=" } },
+        ],
+      },
+      {
+        role: "assistant",
+        content: [{ type: "tool_use", id: "call_1", name: "read_file", input: {} }],
+      },
+      {
+        role: "user",
+        content: [
+          {
+            type: "tool_result",
+            tool_use_id: "call_1",
+            content: [
+              { type: "text", text: "ok\n[Image c.png is not available to this model.]" },
+              {
+                type: "image",
+                source: { type: "base64", media_type: "image/png", data: "aGk=" },
+              },
+            ],
+          },
+        ],
+      },
+    ]);
+  });
+
+  it("maps effort none to disabled thinking and caps the budget fallback", () => {
+    const disabled = buildAnthropicRequest({ ...baseRequest, effort: "none" });
+    assert.deepEqual(disabled.thinking, { type: "disabled" });
+    assert.isUndefined(disabled.output_config);
+
+    for (const effort of ["low", "medium", "high", "xhigh", "max"]) {
+      const body = buildAnthropicRequest({ ...baseRequest, effort });
+      assert.deepEqual(body.thinking, { type: "adaptive" });
+      assert.deepEqual(body.output_config, { effort });
+    }
+
+    const budget = buildAnthropicRequest(
+      { ...baseRequest, effort: "high", maxOutputTokens: 5000 },
+      { thinkingBudgetTokens: 3976 },
+    );
+    assert.deepEqual(budget.thinking, { type: "enabled", budget_tokens: 3976 });
+    assert.isUndefined(budget.output_config);
+    assert.equal(
+      anthropicEffortBudget({ ...baseRequest, effort: "high", maxOutputTokens: 5000 }),
+      3976,
+    );
+    assert.equal(
+      anthropicEffortBudget({ ...baseRequest, effort: "low", maxOutputTokens: 2000 }),
+      undefined,
+    );
+    assert.equal(anthropicEffortBudget({ ...baseRequest, effort: "none" }), undefined);
   });
 });
 

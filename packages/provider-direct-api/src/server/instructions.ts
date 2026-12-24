@@ -1,8 +1,14 @@
-import { isCoordinatorRole } from "@kcode/contracts";
+import { isCoordinatorRole, type AgentFeedbackMode } from "@kcode/contracts";
 import type { ProviderAdapterRuntimePolicy } from "@kcode/provider-core/server/ProviderAdapter";
+import {
+  KCODE_BROWSER_TOOL_INSTRUCTIONS,
+  KCODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH,
+  KCodeOrchestrationSections,
+} from "@kcode/provider-core/server/orchestrationInstructions";
 import {
   buildAgentInstructionsBlock,
   buildCoordinatorUserInstructions,
+  buildRuntimeInstructions,
   buildWorkspaceInstructions,
 } from "@kcode/provider-core/server/runtimeInstructions";
 import * as HostProcess from "@kcode/shared/HostProcess";
@@ -12,6 +18,7 @@ import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 
+import type { McpToolStatus } from "./mcp/session.ts";
 import { isReadOnlySandbox } from "./tools/policy.ts";
 
 const INSTRUCTIONS_MAX_BYTES = 32 * 1024;
@@ -73,7 +80,15 @@ export interface DirectApiInstructionsInput {
   readonly platform?: NodeJS.Platform;
   readonly date?: string;
   readonly tools: ReadonlyArray<string>;
+  readonly mcp?: McpToolStatus;
+  readonly agentFeedback?: AgentFeedbackMode;
+  readonly effort?: string;
 }
+
+const KCODE_TOOL_PREFIX_NOTE =
+  "KCode's tools are named `mcp__kcode__<tool>`, and the KCode instructions leave out that prefix. Only a core set is listed; find others with `mcp__kcode__tool_search`, after which they are listed and callable.";
+const KCODE_UNREACHABLE_NOTE =
+  "KCode's own tools could not be reached in this turn, so say so to the user and do not claim any action.";
 
 const formatToolNames = (names: ReadonlyArray<string>): string => {
   const last = names.at(-1)!;
@@ -149,9 +164,18 @@ export const buildDirectApiInstructions = Effect.fn("DirectApiInstructions.build
       ].join("\n"),
     );
   }
-  if (coordinator) {
+  const mcp = input.mcp;
+  if (mcp?.kcode === true) {
+    if (!coordinator) sections.push(...KCodeOrchestrationSections(false));
+    if (mcp.browser) sections.push(KCODE_BROWSER_TOOL_INSTRUCTIONS.trim());
+    if (mcp.device) sections.push(KCODE_DEVICE_TOOL_INSTRUCTIONS_WITH_TOOL_SEARCH);
+    sections.push(KCODE_TOOL_PREFIX_NOTE);
+  } else if (coordinator) {
+    sections.push(KCODE_UNREACHABLE_NOTE);
+  }
+  if (mcp !== undefined && mcp.failedServers.length > 0) {
     sections.push(
-      "KCode's tools for threads, memory and Suites are not available with this provider yet. You can read files and answer; you cannot run commands, change files, or start threads.",
+      `These MCP servers are not reachable in this turn: ${mcp.failedServers.join(", ")}.`,
     );
   }
   if (projectInstructions !== undefined && projectInstructions.trim().length > 0) {
@@ -159,18 +183,30 @@ export const buildDirectApiInstructions = Effect.fn("DirectApiInstructions.build
       `<project_instructions>\nInstructions from this project's root instruction file. Follow them alongside the instructions above.\n\n${projectInstructions}\n</project_instructions>`,
     );
   }
-  const workspace = buildWorkspaceInstructions(input.runtimePolicy);
-  if (workspace.length > 0) sections.push(workspace);
-  const standing = buildCoordinatorUserInstructions(
-    input.runtimePolicy.agentRole,
-    input.runtimePolicy.maestroInstructions,
-  );
-  if (standing.length > 0) sections.push(standing);
-  const agentInstructions = buildAgentInstructionsBlock({
-    content: input.runtimePolicy.agentInstructions,
-    replaceGlobal: input.runtimePolicy.replaceGlobalAgentInstructions === true,
-    globalFileSkipped: false,
-  });
-  if (agentInstructions.length > 0) sections.push(agentInstructions);
+  if (mcp?.kcode === true) {
+    sections.push(
+      buildRuntimeInstructions({
+        harness: input.providerLabel,
+        runtimePolicy: input.runtimePolicy,
+        ...(input.model === undefined ? {} : { model: input.model }),
+        ...(input.effort === undefined ? {} : { reasoningEffort: input.effort }),
+        ...(input.agentFeedback === undefined ? {} : { agentFeedback: input.agentFeedback }),
+      }),
+    );
+  } else {
+    const workspace = buildWorkspaceInstructions(input.runtimePolicy);
+    if (workspace.length > 0) sections.push(workspace);
+    const standing = buildCoordinatorUserInstructions(
+      input.runtimePolicy.agentRole,
+      input.runtimePolicy.maestroInstructions,
+    );
+    if (standing.length > 0) sections.push(standing);
+    const agentInstructions = buildAgentInstructionsBlock({
+      content: input.runtimePolicy.agentInstructions,
+      replaceGlobal: input.runtimePolicy.replaceGlobalAgentInstructions === true,
+      globalFileSkipped: false,
+    });
+    if (agentInstructions.length > 0) sections.push(agentInstructions);
+  }
   return sections.join("\n\n");
 });

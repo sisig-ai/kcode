@@ -2,6 +2,7 @@ import { ProviderDriverKind, ProviderInstanceId } from "@kcode/contracts";
 import * as AdapterContract from "@kcode/provider-testing/adapterContract";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as HostProcess from "@kcode/shared/HostProcess";
 
 import { makeDirectApiAdapter } from "./adapter.ts";
@@ -58,6 +59,7 @@ const makeTestAdapter = (options: FakeDirectApiOptions = {}) =>
 AdapterContract.suite("DirectApiAdapter", {
   driver: DRIVER,
   defaultModel: "requested-model",
+  layer: FetchHttpClient.layer,
   idle: () => makeTestAdapter(),
   basicTurn: () => makeTestAdapter(),
   multiTurn: () => makeTestAdapter(),
@@ -249,5 +251,7 @@ AdapterContract.suite("DirectApiAdapter", {
           }),
       };
     }),
-  forkThread: { unsupported: "Direct API providers do not support native forks." },
+  forkThread: {
+    unsupported: "Direct API sessions host one thread; fork coverage lives in adapter.test.ts.",
+  },
 });

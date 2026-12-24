@@ -1,5 +1,6 @@
-import { MessageId } from "@kcode/contracts";
+import { MessageId, isRuntimeModeAbove } from "@kcode/contracts";
 import type {
+  ChatImageAttachment,
   NodeId,
   OrchestrationV2ConversationMessage,
   OrchestrationV2ExecutionNode,
@@ -13,6 +14,7 @@ import type {
   OrchestrationV2TurnItemStatus,
   PlanId,
   ProviderApprovalOption,
+  ProviderApprovalPushHooks,
   ProviderDriverKind,
   ProviderInstanceId,
   RuntimeRequestId,
@@ -26,13 +28,21 @@ import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
 import * as Fiber from "effect/Fiber";
+import * as HttpClient from "effect/http/HttpClient";
 import * as Path from "effect/Path";
+import * as ChildProcessSpawner from "effect/process/ChildProcessSpawner";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Result from "effect/Result";
 import * as Scope from "effect/Scope";
 import * as Stream from "effect/Stream";
 import { formatDuration } from "@kcode/shared/orchestrationTiming";
+import { HTML_RENDER_TOOL_NAME } from "@kcode/shared/htmlRender";
+import {
+  isKCodeMcpServerName,
+  resolveKCodeMcpToolId,
+} from "@kcode/shared/kcodeMcpToolPresentation";
+import { compactKCodeMcpToolOutput } from "@kcode/shared/toolOutput";
 
 import { providerMessageTextWithAttachmentPaths } from "@kcode/provider-core/server/attachmentPrompt";
 import {
@@ -41,6 +51,9 @@ import {
   makeProviderRetryTurnItem,
 } from "@kcode/provider-core/server/failure";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
+import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
+import { withAgentDeviceEnvironment } from "@kcode/provider-core/server/mcpSession";
+import { mcpToolPresentation } from "@kcode/provider-core/server/mcpToolPresentation";
 import { summarizeNativeProtocolPayload } from "@kcode/provider-core/server/nativeProtocolLogging";
 import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import * as ProviderHost from "@kcode/provider-core/server/ProviderHost";
@@ -49,15 +62,19 @@ import { turnScopedSelectionTransition } from "@kcode/provider-core/server/selec
 import { randomUuidV4 } from "@kcode/provider-core/server/randomUuid";
 
 import { DirectApiProviderCapabilities } from "./capabilities.ts";
+import { DEFAULT_CONTEXT_WINDOW, compactionThreshold } from "./compaction.ts";
 import {
   INTERRUPTED_TOOL_OUTPUT,
   entriesFromTranscriptRows,
+  imageUnavailableText,
   repairHistory,
   transcriptRowsForEntries,
 } from "./history.ts";
+import { makeImageStore, type ImageStore } from "./images.ts";
 import { buildDirectApiInstructions } from "./instructions.ts";
 import {
   makeTurnSteering,
+  runCompaction,
   runTurn,
   type LoopApprovalRequest,
   type LoopApprovalResult,
@@ -66,14 +83,20 @@ import {
   type LoopToolStatus,
   type TurnSteering,
 } from "./loop.ts";
+import type { openMcpConnection } from "./mcp/connection.ts";
+import { makeMcpToolSession, type McpToolStatus } from "./mcp/session.ts";
+import { directApiEffort } from "./status.ts";
 import { providerFailureFields } from "./wire/errors.ts";
 import { DirectApiError } from "./types.ts";
 import type {
   DirectApiClient,
+  ImageRef,
   ReasoningBlock,
   Redact,
   TokenUsage,
   ToolContext,
+  ToolElicitation,
+  ToolElicitationAnswer,
   ToolPolicyInput,
   ToolResult,
   ToolRuntime,
@@ -94,6 +117,7 @@ export interface DirectApiAdapterOptions {
   readonly contextWindow: (model: string) => number | undefined;
   readonly nativeEventLogger?: ProviderEventLoggers.EventNdjsonLogger;
   readonly apiKey?: Redacted.Redacted<string>;
+  readonly openMcp?: typeof openMcpConnection;
 }
 
 interface StreamItemMeta {
@@ -152,8 +176,14 @@ interface PendingApproval {
   readonly deferred: Deferred.Deferred<LoopApprovalResult>;
 }
 
+interface CompactionItemState {
+  readonly identity: StreamItemMeta;
+  readonly beforeTokenCount?: number;
+}
+
 interface ActiveTurn {
   readonly input: ProviderAdapter.ProviderAdapterTurnInput;
+  readonly compact: boolean;
   providerTurn: OrchestrationV2ProviderTurn;
   readonly nativeTurnId: string;
   readonly steering: TurnSteering;
@@ -163,8 +193,10 @@ interface ActiveTurn {
   readonly toolItems: Map<string, ToolItemState>;
   readonly retryRows: Array<RetryRowState>;
   readonly retriesByKey: Map<string, RetryRowState>;
+  readonly compactions: Map<string, CompactionItemState>;
   stepStream: StepStreamState | undefined;
   nextItemOrdinal: number;
+  approvalSequence: number;
   servedModel: string | undefined;
   usageSteps: number;
   usageStepsWithData: number;
@@ -233,23 +265,53 @@ const redactJsonValue = (value: unknown, redact: Redact): unknown => {
 
 const thinkingTextOf = (blocks: ReadonlyArray<ReasoningBlock>): string =>
   blocks
-    .filter(
-      (block): block is Extract<ReasoningBlock, { readonly type: "thinking" }> =>
-        block.type === "thinking",
-    )
-    .map((block) => block.text)
+    .map((block) => (block.type === "thinking" || block.type === "encrypted" ? block.text : ""))
     .join("");
 
 const clampCount = (value: number): number => Math.max(0, Math.trunc(value));
+
+const compactionTitle = (status: "running" | "completed" | "failed" | "interrupted"): string => {
+  switch (status) {
+    case "running":
+      return "Compacting context...";
+    case "completed":
+      return "Context compacted";
+    case "failed":
+      return "Context compaction failed";
+    case "interrupted":
+      return "Context compaction stopped";
+  }
+};
+
+const redactPushHooks = (
+  pushHooks: ProviderApprovalPushHooks,
+  redact: Redact,
+): ProviderApprovalPushHooks => ({
+  branch: redact(pushHooks.branch),
+  files: pushHooks.files.map(redact),
+  commands: pushHooks.commands.map((command) => ({
+    name: redact(command.name),
+    command: redact(command.command),
+  })),
+});
+
+const isImageAttachment = (attachment: {
+  readonly type: string;
+}): attachment is ChatImageAttachment => attachment.type === "image";
 
 export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* (
   options: DirectApiAdapterOptions,
 ) {
   const client = Effect.isEffect(options.client) ? yield* options.client : options.client;
   const idAllocator = yield* IdAllocator.IdAllocatorV2;
+  const mcpSessions = yield* McpProviderSessions.McpProviderSessions;
+  const httpClient = yield* HttpClient.HttpClient;
+  const childProcessSpawner = yield* ChildProcessSpawner.ChildProcessSpawner;
   const providerHost = yield* ProviderHost.ProviderHost;
   const fileSystem = yield* FileSystem.FileSystem;
   const path = yield* Path.Path;
+  yield* mcpSessions.showsApprovalRequests(options.instanceId);
+  yield* mcpSessions.recoversToolResultImages(options.instanceId);
 
   const driver = options.driver;
   const providerRef = (nativeId: string): OrchestrationV2ProviderRef => ({
@@ -265,21 +327,30 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
 
   const buildPolicy = (
     runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
-  ): ToolPolicyInput => ({
-    runtimeMode: runtimePolicy.runtimeMode,
-    interactionMode: runtimePolicy.interactionMode,
-    ...(runtimePolicy.agentRole === undefined ? {} : { agentRole: runtimePolicy.agentRole }),
-    ...(runtimePolicy.sandboxPolicy === undefined
-      ? {}
-      : { sandboxPolicy: runtimePolicy.sandboxPolicy }),
-    ...(runtimePolicy.approvalPolicy === undefined
-      ? {}
-      : { approvalPolicy: runtimePolicy.approvalPolicy }),
-  });
+  ): ToolPolicyInput => {
+    const runtimeMode =
+      runtimePolicy.maxRuntimeMode !== undefined &&
+      isRuntimeModeAbove(runtimePolicy.runtimeMode, runtimePolicy.maxRuntimeMode)
+        ? runtimePolicy.maxRuntimeMode
+        : runtimePolicy.runtimeMode;
+    return {
+      runtimeMode,
+      interactionMode: runtimePolicy.interactionMode,
+      ...(runtimePolicy.agentRole === undefined ? {} : { agentRole: runtimePolicy.agentRole }),
+      ...(runtimePolicy.sandboxPolicy === undefined
+        ? {}
+        : { sandboxPolicy: runtimePolicy.sandboxPolicy }),
+      ...(runtimePolicy.approvalPolicy === undefined
+        ? {}
+        : { approvalPolicy: runtimePolicy.approvalPolicy }),
+    };
+  };
 
   const buildEnvironment = (
     runtimePolicy: ProviderAdapter.ProviderAdapterRuntimePolicy,
     threadId: ThreadId,
+    redact: Redact,
+    mcpConfig: Parameters<typeof withAgentDeviceEnvironment>[1],
   ): NodeJS.ProcessEnv => {
     const combined: NodeJS.ProcessEnv = {
       ...options.environment,
@@ -291,20 +362,46 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
     for (const [name, value] of Object.entries(combined)) {
       if (value === undefined) continue;
       if (configuredKey.length > 0 && value === configuredKey) continue;
-      if (value.length > 0 && options.redact(value) !== value) continue;
+      if (value.length > 0 && redact(value) !== value) continue;
       safe[name] = value;
     }
-    return safe;
+    return withAgentDeviceEnvironment(safe, mcpConfig);
   };
 
   const buildUserText = Effect.fnUntraced(function* (
     message: ProviderAdapter.ProviderAdapterTurnMessage,
     readablePaths: Set<string>,
-  ): Effect.fn.Return<string, never> {
+    imageStore: ImageStore,
+    redact: Redact,
+  ): Effect.fn.Return<{ readonly text: string; readonly images: ReadonlyArray<ImageRef> }, never> {
     const resolvedPaths: Array<string> = [];
+    const images: Array<ImageRef> = [];
+    const acceptedImageIds = new Set<string>();
+    const imageLines: Array<string> = [];
+    for (const attachment of message.attachments) {
+      if (!isImageAttachment(attachment)) continue;
+      const ref = yield* imageStore.fromAttachment(attachment);
+      if (ref === undefined) {
+        imageLines.push(
+          imageUnavailableText({
+            key: `attachment:${attachment.id}`,
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            sizeBytes: attachment.sizeBytes,
+          }),
+        );
+      } else {
+        images.push(ref);
+        acceptedImageIds.add(attachment.id);
+      }
+    }
     const attachmentText = yield* providerMessageTextWithAttachmentPaths({
       text: message.text,
-      attachments: message.attachments,
+      attachments: message.attachments.filter(
+        (attachment) =>
+          !isImageAttachment(attachment) ||
+          (attachment.source !== undefined && acceptedImageIds.has(attachment.id)),
+      ),
       resolveAttachmentPath: (attachment) => {
         const resolved = providerHost.resolveAttachmentPath(attachment);
         if (resolved !== null) resolvedPaths.push(resolved);
@@ -314,12 +411,6 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         ? {}
         : { resolveExtractedTextPath: providerHost.resolveExtractedTextPath }),
     });
-    const imageLines = message.attachments
-      .filter((attachment) => attachment.type === "image")
-      .map(
-        (attachment) =>
-          `[Image attachment ${attachment.name} cannot be viewed with this provider yet.]`,
-      );
     for (const attachmentPath of resolvedPaths) {
       readablePaths.add(attachmentPath);
       const real = yield* fileSystem
@@ -327,9 +418,10 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         .pipe(Effect.orElseSucceed(() => attachmentPath));
       readablePaths.add(real);
     }
-    return options.redact(
-      [attachmentText, ...imageLines].filter((part) => part.length > 0).join("\n\n"),
-    );
+    return {
+      text: redact([attachmentText, ...imageLines].filter((part) => part.length > 0).join("\n\n")),
+      images,
+    };
   });
 
   return ProviderAdapter.ProviderAdapter.of({
@@ -345,6 +437,21 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
       input: ProviderAdapter.ProviderAdapterOpenSessionInput,
     ) {
       const scope = yield* Effect.scope;
+      const mcp = yield* makeMcpToolSession({
+        instanceId: options.instanceId,
+        builtIn: options.tools,
+        redact: options.redact,
+        ...(options.openMcp === undefined ? {} : { open: options.openMcp }),
+      }).pipe(
+        Effect.provideService(McpProviderSessions.McpProviderSessions, mcpSessions),
+        Effect.provideService(HttpClient.HttpClient, httpClient),
+        Effect.provideService(ChildProcessSpawner.ChildProcessSpawner, childProcessSpawner),
+      );
+      const redact = mcp.redact;
+      const imageStore = yield* makeImageStore.pipe(
+        Effect.provideService(ProviderHost.ProviderHost, providerHost),
+        Effect.provideService(FileSystem.FileSystem, fileSystem),
+      );
       const turnScope = yield* Scope.make();
       yield* Scope.addFinalizerExit(scope, (exit) => Scope.close(turnScope, exit));
       const requestedCwd = input.runtimePolicy.cwd ?? providerHost.paths.cwd;
@@ -392,9 +499,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           ...session,
           status,
           lastError:
-            lastError === null
-              ? null
-              : makeProviderFailure({ message: options.redact(lastError) }).message,
+            lastError === null ? null : makeProviderFailure({ message: redact(lastError) }).message,
           updatedAt: time,
         };
         yield* emit({
@@ -517,13 +622,21 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         };
       };
 
-      const updateUsage = Effect.fnUntraced(function* (
-        turn: ActiveTurn,
-        usage: TokenUsage | undefined,
-        model: string | undefined,
-      ) {
-        turn.usageSteps += 1;
-        if (usage === undefined) return;
+      const resolvedContextWindow = (model: string | undefined): number => {
+        const raw = options.contextWindow(model ?? "");
+        const value =
+          raw !== undefined && Number.isFinite(raw) && raw > 0
+            ? Math.floor(raw)
+            : DEFAULT_CONTEXT_WINDOW;
+        return Math.max(1, value);
+      };
+
+      const windowFields = (maxTokens: number) => ({
+        maxTokens,
+        autoCompactThreshold: Math.max(1, compactionThreshold(maxTokens)),
+      });
+
+      const addUsageCounters = (turn: ActiveTurn, usage: TokenUsage) => {
         const inputTokens = clampCount(usage.inputTokens);
         const outputTokens = clampCount(usage.outputTokens);
         const cachedInputTokens = clampCount(usage.cachedInputTokens);
@@ -533,28 +646,87 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         turn.outputTokens += outputTokens;
         turn.cachedInputTokens += cachedInputTokens;
         turn.reasoningTokens += reasoningTokens;
+        return { inputTokens, outputTokens, cachedInputTokens, reasoningTokens };
+      };
+
+      const updateUsage = Effect.fnUntraced(function* (
+        turn: ActiveTurn,
+        usage: TokenUsage | undefined,
+        model: string | undefined,
+      ) {
+        turn.usageSteps += 1;
+        if (usage === undefined) return;
+        const { inputTokens, outputTokens, cachedInputTokens, reasoningTokens } = addUsageCounters(
+          turn,
+          usage,
+        );
         const time = yield* DateTime.now;
         const updatedAt = DateTime.formatIso(time);
         const contextModel = model ?? turn.providerTurn.model ?? turn.input.modelSelection.model;
-        const rawWindow = options.contextWindow(contextModel);
-        const maxTokens =
-          rawWindow !== undefined && Number.isFinite(rawWindow) && rawWindow > 0
-            ? Math.floor(rawWindow)
-            : undefined;
+        const maxTokens = resolvedContextWindow(contextModel);
         const usedTokens = inputTokens + outputTokens;
         yield* updateThread({
           contextUsage: {
             usedTokens,
-            ...(maxTokens === undefined || maxTokens <= 0 ? {} : { maxTokens }),
+            ...windowFields(maxTokens),
           },
         });
         const tokenUsage = {
           usedTokens,
-          ...(maxTokens === undefined || maxTokens <= 0 ? {} : { maxTokens }),
+          ...windowFields(maxTokens),
           inputTokens,
           cachedInputTokens,
           outputTokens,
           reasoningOutputTokens: reasoningTokens,
+          updatedAt,
+        };
+        turn.providerTurn = {
+          ...turn.providerTurn,
+          tokenUsage,
+          turnTokenUsage: buildTurnTokenUsage(turn, "partial"),
+        };
+        yield* emit({
+          type: "provider_turn.updated",
+          driver,
+          threadId: turn.input.threadId,
+          providerTurn: turn.providerTurn,
+        });
+      });
+
+      const applyCompactionUsage = Effect.fnUntraced(function* (
+        turn: ActiveTurn,
+        usage: TokenUsage | undefined,
+        afterTokens: number | undefined,
+      ) {
+        if (usage !== undefined) turn.usageSteps += 1;
+        const counted = usage === undefined ? undefined : addUsageCounters(turn, usage);
+        if (counted === undefined && afterTokens === undefined) return;
+        const time = yield* DateTime.now;
+        const updatedAt = DateTime.formatIso(time);
+        const contextModel =
+          turn.servedModel ?? turn.providerTurn.model ?? turn.input.modelSelection.model;
+        const maxTokens = resolvedContextWindow(contextModel);
+        if (afterTokens !== undefined) {
+          yield* updateThread({
+            contextUsage: {
+              usedTokens: afterTokens,
+              ...windowFields(maxTokens),
+            },
+          });
+        }
+        const previous = turn.providerTurn.tokenUsage;
+        const tokenUsage = {
+          ...previous,
+          usedTokens: afterTokens ?? previous?.usedTokens ?? 0,
+          ...windowFields(maxTokens),
+          ...(counted === undefined
+            ? {}
+            : {
+                inputTokens: counted.inputTokens,
+                cachedInputTokens: counted.cachedInputTokens,
+                outputTokens: counted.outputTokens,
+                reasoningOutputTokens: counted.reasoningTokens,
+              }),
           updatedAt,
         };
         turn.providerTurn = {
@@ -627,7 +799,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         const time = yield* DateTime.now;
         const nativeItemId = `${turn.nativeTurnId}:step:${step}:retry`;
         const fields = providerFailureFields(retry.error);
-        const baseMessage = options.redact(retry.error.detail);
+        const baseMessage = redact(retry.error.detail);
         const delayMs = Math.max(0, Math.trunc(retry.delayMs));
         let row = turn.retriesByKey.get(nativeItemId);
         if (row === undefined) {
@@ -668,7 +840,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         emitNode: boolean,
       ) {
         const messageId = meta.messageId!;
-        const redactedText = options.redact(text);
+        const redactedText = redact(text);
         const message: OrchestrationV2ConversationMessage = {
           id: messageId,
           threadId: turn.input.threadId,
@@ -733,7 +905,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         now: DateTime.Utc,
         emitNode: boolean,
       ) {
-        const redactedText = options.redact(text);
+        const redactedText = redact(text);
         const turnItem: OrchestrationV2TurnItem = {
           id: meta.itemId,
           threadId: turn.input.threadId,
@@ -948,12 +1120,22 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         }
       });
 
-      const requestApproval = Effect.fnUntraced(function* (
+      const requestApprovalWith = Effect.fnUntraced(function* (
         turn: ActiveTurn,
-        request: LoopApprovalRequest,
+        inputForApproval: {
+          readonly kind: LoopApprovalRequest["kind"];
+          readonly prompt: string;
+          readonly appName?: string;
+          readonly pushHooks?: ProviderApprovalPushHooks;
+          readonly options: ReadonlyArray<ProviderApprovalOption>;
+          readonly title: string | null;
+          readonly nativeKey: string;
+        },
       ): Effect.fn.Return<LoopApprovalResult, never> {
         const now = yield* DateTime.now;
-        const nativeRequestId = `${turn.nativeTurnId}:approval:${request.tool.key}`;
+        const sequence = turn.approvalSequence;
+        turn.approvalSequence += 1;
+        const nativeRequestId = `${turn.nativeTurnId}:approval:${inputForApproval.nativeKey}:${sequence}`;
         const requestId = yield* idAllocator.allocate
           .runtimeRequest({
             driver,
@@ -966,7 +1148,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         const nativeItemRef = providerRef(nativeRequestId);
         const ordinal = turn.nextItemOrdinal;
         turn.nextItemOrdinal += 1;
-        const kind = request.kind;
+        const kind = inputForApproval.kind;
         const runtimeRequest: OrchestrationV2RuntimeRequest = {
           id: requestId,
           nodeId,
@@ -1010,15 +1192,21 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           parentItemId: null,
           ordinal,
           status: "waiting",
-          title: request.tool.call.name,
+          title: inputForApproval.title,
           startedAt: now,
           completedAt: null,
           updatedAt: now,
           type: "approval_request",
           requestId,
           requestKind: kind,
-          prompt: options.redact(request.prompt),
-          options: APPROVAL_OPTIONS,
+          prompt: redact(inputForApproval.prompt),
+          ...(inputForApproval.appName === undefined
+            ? {}
+            : { appName: redact(inputForApproval.appName) }),
+          ...(inputForApproval.pushHooks === undefined
+            ? {}
+            : { pushHooks: redactPushHooks(inputForApproval.pushHooks, redact) }),
+          options: inputForApproval.options,
         };
         const deferred = yield* Deferred.make<LoopApprovalResult>();
         pendingApprovals.set(requestId, { turn, request: runtimeRequest, node, item, deferred });
@@ -1032,6 +1220,59 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         yield* emit({ type: "turn_item.updated", driver, turnItem: item });
         yield* updateSession("waiting");
         return yield* Deferred.await(deferred).pipe(Effect.ensuring(cancelApproval(requestId)));
+      });
+
+      const requestApproval = Effect.fnUntraced(function* (
+        turn: ActiveTurn,
+        request: LoopApprovalRequest,
+      ): Effect.fn.Return<LoopApprovalResult, never> {
+        return yield* requestApprovalWith(turn, {
+          kind: request.kind,
+          prompt: request.prompt,
+          ...(request.appName === undefined ? {} : { appName: request.appName }),
+          options: APPROVAL_OPTIONS,
+          title: request.tool.call.name.length > 0 ? request.tool.call.name : null,
+          nativeKey: request.tool.key,
+        });
+      });
+
+      const elicit = Effect.fnUntraced(function* (
+        turn: ActiveTurn,
+        request: ToolElicitation,
+      ): Effect.fn.Return<ToolElicitationAnswer, never> {
+        const ownRequest = isKCodeMcpServerName(request.serverName)
+          ? yield* mcpSessions.findApprovalRequest(turn.input.threadId, request.message)
+          : undefined;
+        const outcome = yield* requestApprovalWith(turn, {
+          kind: "mcp-elicitation",
+          prompt: request.message,
+          ...(ownRequest === undefined ? { appName: request.serverName } : {}),
+          ...(ownRequest?.pushHooks === undefined ? {} : { pushHooks: ownRequest.pushHooks }),
+          options:
+            ownRequest === undefined
+              ? APPROVAL_OPTIONS
+              : APPROVAL_OPTIONS.filter((option) => option.decision !== "acceptForSession"),
+          title: ownRequest === undefined ? request.serverName : null,
+          nativeKey: "elicitation",
+        }).pipe(
+          Effect.onInterrupt(() =>
+            ownRequest === undefined
+              ? Effect.void
+              : mcpSessions.answerApprovalRequests(turn.input.threadId, request.message, false),
+          ),
+        );
+        if (ownRequest !== undefined) {
+          yield* mcpSessions.answerApprovalRequests(
+            turn.input.threadId,
+            request.message,
+            outcome.decision === "accept" || outcome.decision === "acceptForSession",
+          );
+        }
+        return outcome.decision === "cancel"
+          ? "cancel"
+          : outcome.decision === "decline"
+            ? "decline"
+            : "accept";
       });
 
       const toolStatus = (
@@ -1095,7 +1336,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           };
         } else if (info.call.name === "shell") {
           const description =
-            typeof args.description === "string" ? options.redact(args.description) : undefined;
+            typeof args.description === "string" ? redact(args.description) : undefined;
           item = {
             ...base,
             type: "command_execution",
@@ -1111,26 +1352,40 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         } else if (info.call.name === "list_files" || info.call.name === "search_files") {
           const pattern =
             info.call.name === "search_files" && typeof args.pattern === "string"
-              ? options.redact(args.pattern)
+              ? redact(args.pattern)
               : info.display.subject;
           item = {
             ...base,
             type: "file_search",
             pattern,
           };
+        } else if (info.display.kind === "mcp" && info.display.mcp !== undefined) {
+          const mcpDisplay = info.display.mcp;
+          const presentation = mcpToolPresentation({
+            serverName: mcpDisplay.serverName,
+            toolName: mcpDisplay.toolName,
+            ...(mcpDisplay.title === undefined ? {} : { title: mcpDisplay.title }),
+          });
+          item = {
+            ...base,
+            ...presentation,
+            type: "dynamic_tool",
+            toolName: `mcp__${mcpDisplay.serverName}__${mcpDisplay.toolName}`,
+            input: redactJsonValue(args, redact),
+          };
         } else if (info.call.name === "read_file") {
           item = {
             ...base,
             type: "dynamic_tool",
             toolName: "read_file",
-            input: redactJsonValue(args, options.redact),
+            input: redactJsonValue(args, redact),
           };
         } else {
           item = {
             ...base,
             type: "dynamic_tool",
             toolName: info.call.name.length > 0 ? info.call.name : null,
-            input: redactJsonValue(args, options.redact),
+            input: redactJsonValue(args, redact),
           };
         }
         const node = nodeFor({
@@ -1151,6 +1406,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         result: ToolResult,
         status: LoopToolStatus,
         now: DateTime.Utc,
+        outputOverride?: unknown,
       ): {
         readonly item: OrchestrationV2TurnItem;
         readonly node: OrchestrationV2ExecutionNode;
@@ -1168,12 +1424,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           parentItemId: null,
           ordinal: state.identity.ordinal,
           status: finalStatus,
-          title:
-            current.type === "proposed_plan"
-              ? null
-              : state.info.call.name.length > 0
-                ? state.info.call.name
-                : null,
+          title: current.type === "proposed_plan" ? null : current.title,
           startedAt: state.identity.startedAt,
           completedAt: now,
           updatedAt: now,
@@ -1241,7 +1492,9 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             type: "dynamic_tool",
             toolName: current.toolName,
             input: current.input,
-            output: result.output,
+            output: outputOverride === undefined ? result.output : outputOverride,
+            ...(current.toolIcon === undefined ? {} : { toolIcon: current.toolIcon }),
+            ...(current.toolSource === undefined ? {} : { toolSource: current.toolSource }),
           };
         } else {
           item = {
@@ -1260,6 +1513,41 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         return { item, node };
       };
 
+      const mcpItemOutput = Effect.fnUntraced(function* (
+        turn: ActiveTurn,
+        info: LoopToolInfo,
+        result: ToolResult,
+        status: LoopToolStatus,
+      ): Effect.fn.Return<unknown> {
+        const mcpDisplay = info.display.kind === "mcp" ? info.display.mcp : undefined;
+        if (mcpDisplay === undefined || status === "denied" || status === "interrupted") {
+          return result.output;
+        }
+        if (isKCodeMcpServerName(mcpDisplay.serverName)) {
+          const args = parseArguments(info.call.arguments) ?? {};
+          const resolvedTool = resolveKCodeMcpToolId(
+            `mcp__${mcpDisplay.serverName}__${mcpDisplay.toolName}`,
+          );
+          if (resolvedTool === HTML_RENDER_TOOL_NAME) {
+            const page = yield* mcpSessions.takeHtmlRender(turn.input.threadId, args);
+            if (page !== undefined) return redactJsonValue({ htmlRender: page }, redact);
+          } else {
+            const recovered = yield* mcpSessions.takeToolResult(
+              turn.input.threadId,
+              resolvedTool ?? mcpDisplay.toolName,
+              args,
+            );
+            if (recovered !== undefined) return redactJsonValue(recovered, redact);
+          }
+          const compact = compactKCodeMcpToolOutput(
+            resolvedTool ?? mcpDisplay.toolName,
+            result.output,
+          );
+          if (compact !== undefined) return redactJsonValue(compact, redact);
+        }
+        return result.output;
+      });
+
       const emitToolFinished = Effect.fnUntraced(function* (
         turn: ActiveTurn,
         info: LoopToolInfo,
@@ -1269,7 +1557,8 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
       ) {
         const state = turn.toolItems.get(info.key);
         if (state === undefined) return;
-        const { item, node } = buildFinalToolItem(turn, state, result, status, now);
+        const output = yield* mcpItemOutput(turn, info, result, status);
+        const { item, node } = buildFinalToolItem(turn, state, result, status, now, output);
         state.item = item;
         state.node = node;
         yield* emit({ type: "node.updated", driver, node });
@@ -1289,8 +1578,94 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         turn.toolItems.delete(info.key);
       });
 
+      const emitCompaction = Effect.fnUntraced(function* (
+        turn: ActiveTurn,
+        state: CompactionItemState,
+        status: "running" | "completed" | "failed" | "interrupted",
+        details: {
+          readonly summary?: string;
+          readonly beforeTokenCount?: number;
+          readonly afterTokenCount?: number;
+        },
+      ) {
+        const now = yield* DateTime.now;
+        const completedAt = status === "running" ? null : now;
+        const node = nodeFor({
+          turn,
+          nodeId: state.identity.nodeId,
+          nativeItemRef: state.identity.nativeItemRef,
+          kind: "system",
+          status,
+          startedAt: state.identity.startedAt,
+          completedAt,
+        });
+        yield* emit({ type: "node.updated", driver, node });
+        const item: OrchestrationV2TurnItem = {
+          id: state.identity.itemId,
+          threadId: turn.input.threadId,
+          runId: turn.input.runId,
+          nodeId: state.identity.nodeId,
+          providerThreadId: turn.input.providerThread.id,
+          providerTurnId: turn.providerTurn.id,
+          nativeItemRef: state.identity.nativeItemRef,
+          parentItemId: null,
+          ordinal: state.identity.ordinal,
+          status,
+          title: compactionTitle(status),
+          startedAt: state.identity.startedAt,
+          completedAt,
+          updatedAt: now,
+          type: "compaction",
+          driver,
+          ...(details.summary === undefined ? {} : { summary: redact(details.summary) }),
+          ...(details.beforeTokenCount === undefined
+            ? {}
+            : { beforeTokenCount: details.beforeTokenCount }),
+          ...(details.afterTokenCount === undefined
+            ? {}
+            : { afterTokenCount: details.afterTokenCount }),
+        };
+        yield* emit({ type: "turn_item.updated", driver, turnItem: item });
+      });
+
       const handleLoopEvent = Effect.fnUntraced(function* (turn: ActiveTurn, event: LoopEvent) {
         switch (event.type) {
+          case "compaction_started": {
+            const now = yield* DateTime.now;
+            const identity = allocateIdentity(
+              turn,
+              `${turn.nativeTurnId}:compaction:${event.id}`,
+              now,
+            );
+            const state: CompactionItemState = {
+              identity,
+              beforeTokenCount: event.beforeTokens,
+            };
+            turn.compactions.set(event.id, state);
+            yield* emitCompaction(turn, state, "running", {
+              beforeTokenCount: event.beforeTokens,
+            });
+            break;
+          }
+          case "compaction_finished": {
+            const now = yield* DateTime.now;
+            const state = turn.compactions.get(event.id) ?? {
+              identity: allocateIdentity(turn, `${turn.nativeTurnId}:compaction:${event.id}`, now),
+              beforeTokenCount: event.beforeTokens,
+            };
+            turn.compactions.delete(event.id);
+            yield* emitCompaction(turn, state, event.status, {
+              ...(event.summary === undefined ? {} : { summary: event.summary }),
+              beforeTokenCount: event.beforeTokens,
+              ...(event.afterTokens === undefined ? {} : { afterTokenCount: event.afterTokens }),
+            });
+            yield* applyCompactionUsage(
+              turn,
+              event.usage,
+              event.status === "completed" ? event.afterTokens : undefined,
+            );
+            break;
+          }
           case "step_started": {
             turn.stepStream = {
               step: event.step,
@@ -1413,7 +1788,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
               driver,
               threadId: turn.input.threadId,
               itemId: state.identity.itemId,
-              chunk: options.redact(event.chunk),
+              chunk: redact(event.chunk),
             });
             break;
           }
@@ -1476,7 +1851,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           const openStatus: LoopToolStatus = status === "interrupted" ? "interrupted" : "failed";
           const result: ToolResult = {
             isError: true,
-            output: options.redact(
+            output: redact(
               openStatus === "interrupted"
                 ? INTERRUPTED_TOOL_OUTPUT
                 : "The tool call did not finish before the turn ended.",
@@ -1486,6 +1861,17 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           yield* emit({ type: "node.updated", driver, node });
           yield* emit({ type: "turn_item.updated", driver, turnItem: item });
           turn.toolItems.delete(key);
+        }
+        for (const [id, state] of turn.compactions) {
+          yield* emitCompaction(
+            turn,
+            state,
+            status === "interrupted" ? "interrupted" : "failed",
+            state.beforeTokenCount === undefined
+              ? {}
+              : { beforeTokenCount: state.beforeTokenCount },
+          );
+          turn.compactions.delete(id);
         }
         yield* cancelPendingApprovals(turn);
         yield* settleRetries(
@@ -1532,7 +1918,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
                 )
               : undefined;
           const failure = makeProviderFailure({
-            message: options.redact(outcome.error.detail),
+            message: redact(outcome.error.detail),
             class: fields.class,
             code: fields.code,
             retryable: fields.retryable,
@@ -1666,40 +2052,64 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
       });
 
       const turnText = Effect.fnUntraced(function* (
+        turn: ActiveTurn,
         inputForTurn: ProviderAdapter.ProviderAdapterTurnInput,
         readablePaths: Set<string>,
+        cwd: string,
+        status: McpToolStatus,
       ) {
-        const cwd = yield* canonicalPath(inputForTurn.runtimePolicy.cwd ?? providerHost.paths.cwd);
         const extraRoots = yield* Effect.forEach(
           inputForTurn.runtimePolicy.workspace?.extraRoots ?? [],
           (root) => canonicalPath(root),
         );
         const policy = buildPolicy(inputForTurn.runtimePolicy);
-        const definitions = options.tools.definitions(policy);
-        const environment = buildEnvironment(inputForTurn.runtimePolicy, inputForTurn.threadId);
+        const definitions = mcp.runtime.definitions(policy);
+        const mcpConfig = yield* mcpSessions.read(inputForTurn.threadId);
+        const environment = buildEnvironment(
+          inputForTurn.runtimePolicy,
+          inputForTurn.threadId,
+          redact,
+          mcpConfig,
+        );
+        const effort = directApiEffort(inputForTurn.modelSelection);
         const toolContext: ToolContext = {
           cwd,
           extraRoots,
           readablePaths,
           environment,
-          redact: options.redact,
+          redact,
+          elicit: (request) => elicit(turn, request),
+          saveImage: imageStore.save,
         };
-        const userText = yield* buildUserText(inputForTurn.message, readablePaths);
+        const user = yield* buildUserText(inputForTurn.message, readablePaths, imageStore, redact);
         const system = yield* buildDirectApiInstructions({
           cwd,
           runtimePolicy: inputForTurn.runtimePolicy,
           providerLabel: options.providerLabel,
           model: inputForTurn.modelSelection.model,
           tools: definitions.map((definition) => definition.name),
+          mcp: status,
+          ...(effort === undefined ? {} : { effort }),
+          ...(status.kcode ? { agentFeedback: inputForTurn.agentFeedback ?? "off" } : {}),
         }).pipe(
           Effect.provideService(FileSystem.FileSystem, fileSystem),
           Effect.provideService(Path.Path, path),
         );
-        return { cwd, policy, definitions, toolContext, userText, system };
+        return {
+          cwd,
+          policy,
+          definitions,
+          toolContext,
+          userText: user.text,
+          userImages: user.images,
+          system,
+          effort,
+        };
       });
 
       const start = Effect.fnUntraced(function* (
         turnInput: ProviderAdapter.ProviderAdapterTurnInput,
+        mode: "turn" | "compact",
       ) {
         if (closed) return yield* protocolError("Provider session is closed.");
         const thread = threadState;
@@ -1734,12 +2144,12 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             model: turnInput.modelSelection.model,
           };
           const readablePaths = new Set<string>();
-          const prepared = yield* turnText(turnInput, readablePaths);
           const steering = makeTurnSteering();
           const interrupt = yield* Deferred.make<void>();
           const done = yield* Deferred.make<void>();
           const created: ActiveTurn = {
             input: turnInput,
+            compact: mode === "compact",
             providerTurn,
             nativeTurnId,
             steering,
@@ -1749,8 +2159,10 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             toolItems: new Map(),
             retryRows: [],
             retriesByKey: new Map(),
+            compactions: new Map(),
             stepStream: undefined,
             nextItemOrdinal: turnInput.providerTurnOrdinal * 100 + 1,
+            approvalSequence: 0,
             servedModel: undefined,
             usageSteps: 0,
             usageStepsWithData: 0,
@@ -1762,7 +2174,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           };
           active = created;
           startReserved = false;
-          return { turn: created, prepared, startedAt };
+          return { turn: created, startedAt };
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
@@ -1771,7 +2183,6 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           ),
         );
         const turn = ready.turn;
-        const prepared = ready.prepared;
         const providerTurn = turn.providerTurn;
         yield* Effect.uninterruptible(
           Effect.gen(function* () {
@@ -1827,27 +2238,89 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
                 );
 
             const work = Effect.gen(function* () {
-              const outcome = yield* runTurn({
+              const turnCwd = yield* canonicalPath(
+                turn.input.runtimePolicy.cwd ?? providerHost.paths.cwd,
+              );
+              const initialConfig = yield* mcpSessions.read(turn.input.threadId);
+              const refreshEnvironment = buildEnvironment(
+                turn.input.runtimePolicy,
+                turn.input.threadId,
+                redact,
+                initialConfig,
+              );
+              const refreshed = yield* Effect.raceFirst(
+                mcp
+                  .refresh({
+                    threadId: turn.input.threadId,
+                    cwd: turnCwd,
+                    environment: refreshEnvironment,
+                    providerThreadId: turn.input.providerThread.id,
+                  })
+                  .pipe(Effect.map((status) => ({ _tag: "done" as const, status }))),
+                Deferred.await(turn.interrupt).pipe(Effect.as({ _tag: "interrupted" as const })),
+              );
+              if (refreshed._tag === "interrupted") {
+                yield* finishTurn(turn, { status: "interrupted" });
+                return;
+              }
+              const prepared = yield* turnText(
+                turn,
+                turnInput,
+                turn.readablePaths,
+                turnCwd,
+                refreshed.status,
+              );
+              const beforeStep = () =>
+                mcp.needsRefresh.pipe(
+                  Effect.flatMap((needs) =>
+                    needs
+                      ? mcp
+                          .refresh({
+                            threadId: turn.input.threadId,
+                            cwd: prepared.cwd,
+                            environment: prepared.toolContext.environment,
+                            providerThreadId: turn.input.providerThread.id,
+                          })
+                          .pipe(Effect.asVoid)
+                      : Effect.void,
+                  ),
+                );
+              const contextWindow = (servedModel: string | undefined) =>
+                resolvedContextWindow(
+                  servedModel ?? turn.providerTurn.model ?? turnInput.modelSelection.model,
+                );
+              const common = {
                 model: turnInput.modelSelection.model,
                 system: prepared.system,
                 entries: thread.entries,
-                userText: prepared.userText,
-                tools: prepared.definitions,
                 policy: prepared.policy,
                 toolContext: prepared.toolContext,
-                toolRuntime: options.tools,
+                toolRuntime: mcp.runtime,
                 client,
-                redact: options.redact,
+                redact,
                 maxSteps: Math.max(1, options.maxSteps),
                 maxOutputTokens: options.maxOutputTokens,
                 sessionGrants,
                 steering: turn.steering,
                 interrupt: turn.interrupt,
+                resolveImages: imageStore.resolve,
+                contextWindow,
                 persist: persistEntries,
-                onEvent: (event) => handleLoopEvent(turn, event),
-                requestApproval: (request) => requestApproval(turn, request),
+                onEvent: (event: LoopEvent) => handleLoopEvent(turn, event),
+                requestApproval: (request: LoopApprovalRequest) => requestApproval(turn, request),
                 logNative: requestLog,
-              });
+                beforeStep,
+              };
+              const outcome = turn.compact
+                ? yield* runCompaction(common)
+                : yield* runTurn({
+                    ...common,
+                    userText: prepared.userText,
+                    ...(prepared.userImages.length === 0
+                      ? {}
+                      : { userImages: prepared.userImages }),
+                    ...(prepared.effort === undefined ? {} : { effort: prepared.effort }),
+                  });
               if (threadState?.nativeThreadId === thread.nativeThreadId) {
                 threadState = { ...threadState, entries: outcome.entries };
               }
@@ -2099,7 +2572,20 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             ),
           ),
         startTurn: (args) =>
-          start(args).pipe(
+          start(args, "turn").pipe(
+            Effect.mapError(
+              (cause) =>
+                new ProviderAdapter.ProviderAdapterTurnStartError({
+                  driver,
+                  threadId: args.threadId,
+                  providerThreadId: args.providerThread.id,
+                  runId: args.runId,
+                  cause,
+                }),
+            ),
+          ),
+        compactThread: (args) =>
+          start(args, "compact").pipe(
             Effect.mapError(
               (cause) =>
                 new ProviderAdapter.ProviderAdapterTurnStartError({
@@ -2119,15 +2605,23 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             }
             const mismatch = validateProviderThread(args.providerThread);
             if (mismatch !== undefined) return yield* protocolError(mismatch);
-            if (turn === undefined || turn.providerTurn.id !== args.providerTurnId) {
+            if (
+              turn === undefined ||
+              turn.compact ||
+              turn.providerTurn.id !== args.providerTurnId
+            ) {
               return yield* new ProviderAdapter.ProviderAdapterSteerDeclinedError({
                 driver,
                 providerThreadId: args.providerThread.id,
                 providerTurnId: args.providerTurnId,
               });
             }
-            const text = yield* buildUserText(args.message, turn.readablePaths);
-            const steer = { id: args.message.messageId, text };
+            const user = yield* buildUserText(args.message, turn.readablePaths, imageStore, redact);
+            const steer = {
+              id: args.message.messageId,
+              text: user.text,
+              ...(user.images.length === 0 ? {} : { images: user.images }),
+            };
             const accepted = yield* Effect.sync(() => {
               if (!turn.steering.accept(steer)) return false;
               Queue.offerUnsafe(events, {
@@ -2199,7 +2693,12 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
               });
             }
             const decision = response.decision;
-            if (!isApprovalDecision(decision)) {
+            if (
+              !isApprovalDecision(decision) ||
+              (pending.item.type === "approval_request" &&
+                pending.item.options !== undefined &&
+                !pending.item.options.some((option) => option.decision === decision))
+            ) {
               return yield* new ProviderAdapter.ProviderAdapterRuntimeRequestResponseError({
                 driver,
                 requestId: response.requestId,
@@ -2209,7 +2708,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             const feedback =
               response.feedback === undefined || response.feedback.length === 0
                 ? undefined
-                : options.redact(response.feedback);
+                : redact(response.feedback);
             pendingApprovals.delete(response.requestId);
             const now = yield* DateTime.now;
             const request: OrchestrationV2RuntimeRequest = {
@@ -2356,14 +2855,129 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
               ),
             ),
         ),
-        forkThread: (args) =>
-          Effect.fail(
-            new ProviderAdapter.ProviderAdapterForkThreadError({
+        forkThread: Effect.fn("DirectApiAdapter.forkThread")(
+          function* (forkInput) {
+            const source = forkInput.sourceProviderThread;
+            const sourceNativeId = source.nativeThreadRef?.nativeId;
+            if (typeof sourceNativeId !== "string" || sourceNativeId.length === 0) {
+              return yield* protocolError("Fork source has no native thread id.");
+            }
+            const sourceThreadId = source.appThreadId;
+            if (sourceThreadId === null) {
+              return yield* protocolError("Fork source has no app thread id.");
+            }
+            const sourceKey = transcriptKey(sourceNativeId, sourceThreadId);
+            const rows = yield* providerHost.transcripts
+              .load(sourceKey)
+              .pipe(Effect.mapError((cause) => protocolError("Could not load transcript.", cause)));
+            if (rows === null) {
+              return yield* protocolError("Provider transcript is missing.");
+            }
+            const sourceTurns = [...(forkInput.sourceProviderTurns ?? [])]
+              .filter((turn) => turn.providerThreadId === source.id)
+              .sort((left, right) => left.ordinal - right.ordinal);
+            let targetIndex = -1;
+            if (forkInput.providerTurnId !== undefined) {
+              targetIndex = sourceTurns.findIndex((turn) => turn.id === forkInput.providerTurnId);
+              if (targetIndex === -1) {
+                return yield* protocolError("Fork target turn was not found.");
+              }
+            }
+            let keptRows = rows;
+            if (targetIndex !== -1) {
+              let cutIndex = -1;
+              const findLastRow = (nativeTurnId: string | null | undefined): number => {
+                if (typeof nativeTurnId !== "string" || nativeTurnId.length === 0) return -1;
+                for (let index = rows.length - 1; index >= 0; index -= 1) {
+                  if (rows[index]!.nativeTurnId === nativeTurnId) return index;
+                }
+                return -1;
+              };
+              cutIndex = findLastRow(sourceTurns[targetIndex]!.nativeTurnRef?.nativeId);
+              if (cutIndex === -1) {
+                for (let index = targetIndex - 1; index >= 0; index -= 1) {
+                  cutIndex = findLastRow(sourceTurns[index]!.nativeTurnRef?.nativeId);
+                  if (cutIndex !== -1) break;
+                }
+              }
+              keptRows = cutIndex === -1 ? [] : rows.slice(0, cutIndex + 1);
+            }
+            const nativeThreadId = yield* randomUuidV4;
+            const targetKey = transcriptKey(nativeThreadId, forkInput.targetThreadId);
+            yield* providerHost.transcripts
+              .create(targetKey)
+              .pipe(
+                Effect.mapError((cause) => protocolError("Could not create transcript.", cause)),
+              );
+            if (keptRows.length > 0) {
+              yield* providerHost.transcripts
+                .append(targetKey, keptRows)
+                .pipe(
+                  Effect.mapError((cause) => protocolError("Could not save transcript.", cause)),
+                );
+            }
+            const time = yield* DateTime.now;
+            const providerThread: OrchestrationV2ProviderThread = {
+              id: idAllocator.derive.providerThread({
+                driver,
+                providerInstanceId: options.instanceId,
+                nativeThreadId,
+              }),
               driver,
-              providerThreadId: args.sourceProviderThread.id,
-              cause: "This provider does not support native forks in KCode.",
-            }),
-          ),
+              providerInstanceId: options.instanceId,
+              providerSessionId: input.providerSessionId,
+              appThreadId: forkInput.targetThreadId,
+              ownerNodeId: forkInput.ownerNodeId ?? null,
+              nativeThreadRef: providerRef(nativeThreadId),
+              nativeConversationHeadRef: null,
+              status: "idle",
+              firstRunOrdinal: null,
+              lastRunOrdinal: null,
+              handoffIds: [],
+              forkedFrom: {
+                providerThreadId: source.id,
+                ...(forkInput.providerTurnId === undefined
+                  ? {}
+                  : { providerTurnId: forkInput.providerTurnId }),
+              },
+              createdAt: time,
+              updatedAt: time,
+            };
+            if (threadState === undefined) {
+              const decoded = Result.try(() => repairHistory(entriesFromTranscriptRows(keptRows)));
+              if (Result.isFailure(decoded)) {
+                return yield* protocolError(
+                  "Provider transcript could not be read.",
+                  decoded.failure,
+                );
+              }
+              threadState = {
+                providerThread,
+                threadId: forkInput.targetThreadId,
+                nativeThreadId,
+                key: targetKey,
+                entries: decoded.success,
+              };
+              yield* emit({
+                type: "provider_thread.updated",
+                driver,
+                providerThread,
+              });
+            }
+            return providerThread;
+          },
+          (effect, forkInput) =>
+            effect.pipe(
+              Effect.mapError(
+                (cause) =>
+                  new ProviderAdapter.ProviderAdapterForkThreadError({
+                    driver,
+                    providerThreadId: forkInput.sourceProviderThread.id,
+                    cause,
+                  }),
+              ),
+            ),
+        ),
       };
 
       yield* Scope.addFinalizer(

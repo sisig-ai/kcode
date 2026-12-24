@@ -62,6 +62,34 @@ describe("endpointUrl", () => {
     }),
   );
 
+  it.effect("normalises Responses endpoints", () =>
+    Effect.gen(function* () {
+      const base = connectionOf({
+        protocol: "openai-responses",
+        baseUrl: "https://api.test/v1/",
+      });
+      assert.equal(yield* endpointUrl(base, "generate"), "https://api.test/v1/responses");
+      assert.equal(yield* endpointUrl(base, "models"), "https://api.test/v1/models");
+
+      const pastedResponses = connectionOf({
+        protocol: "openai-responses",
+        baseUrl: "https://api.test/v1/responses?x=1#frag",
+      });
+      assert.equal(
+        yield* endpointUrl(pastedResponses, "generate"),
+        "https://api.test/v1/responses",
+      );
+      assert.equal(yield* endpointUrl(pastedResponses, "models"), "https://api.test/v1/models");
+
+      const pastedChat = connectionOf({
+        protocol: "openai-responses",
+        baseUrl: "https://api.test/v1/chat/completions",
+      });
+      assert.equal(yield* endpointUrl(pastedChat, "generate"), "https://api.test/v1/responses");
+      assert.equal(yield* endpointUrl(pastedChat, "models"), "https://api.test/v1/models");
+    }),
+  );
+
   it.effect("rejects invalid and non-http base URLs", () =>
     Effect.gen(function* () {
       for (const baseUrl of ["not a url", "ftp://api.test/v1", ""]) {
@@ -102,6 +130,15 @@ describe("requestHeaders", () => {
       "application/json",
     );
     assert.deepEqual(openaiEmpty, { accept: "application/json" });
+
+    const responses = requestHeaders(
+      connectionOf({ protocol: "openai-responses" }),
+      "text/event-stream",
+    );
+    assert.deepEqual(responses, {
+      accept: "text/event-stream",
+      authorization: `Bearer ${KEY}`,
+    });
 
     const anthropicKey = requestHeaders(
       connectionOf({ protocol: "anthropic", authHeader: "x-api-key" }),

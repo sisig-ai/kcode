@@ -12,11 +12,45 @@ import * as HttpClientRequest from "effect/http/HttpClientRequest";
 import type * as HttpClientResponse from "effect/http/HttpClientResponse";
 import type * as HttpClientError from "effect/http/HttpClientError";
 import type * as Scope from "effect/Scope";
+import { imageUnavailableText } from "../history.ts";
 import { DirectApiError } from "../types.ts";
-import type { DirectApiConnection, Redact, WireEvent, WireRetry } from "../types.ts";
+import type {
+  DirectApiConnection,
+  ImageData,
+  ImageRef,
+  Redact,
+  WireEvent,
+  WireRetry,
+} from "../types.ts";
 import { errorFromResponse, isErrorBody } from "./errors.ts";
 
 export type SseEventData = Record<string, unknown> | "[DONE]";
+
+export interface ResolvedImageRefs {
+  readonly images: ReadonlyArray<ImageData>;
+  readonly missingText: string;
+}
+
+export const resolveImageRefs = (
+  refs: ReadonlyArray<ImageRef> | undefined,
+  images: ReadonlyMap<string, ImageData> | undefined,
+): ResolvedImageRefs => {
+  if (refs === undefined || refs.length === 0) return { images: [], missingText: "" };
+  const resolved: Array<ImageData> = [];
+  const missing: Array<string> = [];
+  for (const ref of refs) {
+    const image = images?.get(ref.key);
+    if (image === undefined) missing.push(imageUnavailableText(ref));
+    else resolved.push(image);
+  }
+  return { images: resolved, missingText: missing.join("\n") };
+};
+
+export const joinTextParts = (text: string, extra: string): string =>
+  extra.length === 0 ? text : text.length === 0 ? extra : `${text}\n${extra}`;
+
+export const imageDataUri = (image: ImageData): string =>
+  `data:${image.mimeType};base64,${image.base64}`;
 
 export interface StreamDecoder {
   (event: SseEventData): ReadonlyArray<WireEvent>;
@@ -76,6 +110,13 @@ export const endpointUrl = (
         pathname = pathname.slice(0, -"/v1".length);
       }
       url.pathname = `${pathname}${kind === "generate" ? "/v1/messages" : "/v1/models"}`;
+    } else if (connection.protocol === "openai-responses") {
+      if (pathname.endsWith("/responses")) {
+        pathname = pathname.slice(0, -"/responses".length);
+      } else if (pathname.endsWith("/chat/completions")) {
+        pathname = pathname.slice(0, -"/chat/completions".length);
+      }
+      url.pathname = `${pathname}${kind === "generate" ? "/responses" : "/models"}`;
     } else {
       if (pathname.endsWith("/chat/completions")) {
         pathname = pathname.slice(0, -"/chat/completions".length);

@@ -2,12 +2,17 @@ import { assert, describe, it } from "@effect/vitest";
 import {
   CheckpointId,
   ContextHandoffId,
+  EnvironmentId,
+  McpServerName,
+  MessageId,
   ProviderDriverKind,
   ProviderInstanceId,
   ProviderSessionId,
   ThreadId,
   type OrchestrationV2ProviderThread,
+  type ResolvedMcpServer,
 } from "@kcode/contracts";
+import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
 import type * as ProviderEventLoggers from "@kcode/provider-core/server/ProviderEventLoggers";
 import * as ProviderHost from "@kcode/provider-core/server/ProviderHost";
 import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
@@ -19,6 +24,8 @@ import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as FetchHttpClient from "effect/http/FetchHttpClient";
+import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
 import * as Stream from "effect/Stream";
 import * as HostProcess from "@kcode/shared/HostProcess";
@@ -40,6 +47,14 @@ import {
   type FakeScript,
 } from "./fakeDirectApi.testkit.ts";
 import { INTERRUPTED_TOOL_OUTPUT, transcriptRowsForEntries } from "./history.ts";
+import { SUMMARY_HEADING, SUMMARY_SYSTEM_PROMPT } from "./compaction.ts";
+import type {
+  McpCallResult,
+  McpConnection,
+  McpRemoteTool,
+  openMcpConnection,
+} from "./mcp/connection.ts";
+import { McpConnectionError } from "./mcp/connection.ts";
 import { makeToolRuntime } from "./tools/runtime.ts";
 import type { ModelRequest, ToolRuntime, TranscriptEntry, WireEvent } from "./types.ts";
 import { makeRedactor } from "./wire/redact.ts";
@@ -51,6 +66,7 @@ const TEST_ENVIRONMENT: NodeJS.ProcessEnv = {
   PATH: HostProcess.Environment.defaultValue().PATH ?? "",
   HOME: HostProcess.Environment.defaultValue().HOME ?? "",
 };
+const testLayer = Layer.mergeAll(AdapterHarness.testLayer(), FetchHttpClient.layer);
 
 const lastUserText = (request: ModelRequest): string => {
   const user = [...request.entries].reverse().find((entry) => entry.role === "user");
@@ -66,6 +82,7 @@ const makeAdapter = (options: {
   readonly maxSteps?: number;
   readonly contextWindow?: (model: string) => number | undefined;
   readonly nativeEventLogger?: ProviderEventLoggers.EventNdjsonLogger;
+  readonly openMcp?: typeof openMcpConnection;
 }) =>
   Effect.gen(function* () {
     const tools = options.tools ?? (yield* makeToolRuntime);
@@ -85,11 +102,100 @@ const makeAdapter = (options: {
       ...(options.nativeEventLogger === undefined
         ? {}
         : { nativeEventLogger: options.nativeEventLogger }),
+      ...(options.openMcp === undefined ? {} : { openMcp: options.openMcp }),
     });
   });
 
 const makeFake = (options: FakeDirectApiOptions = {}) =>
   makeFakeDirectApi({ fallback: defaultFallback, ...options });
+
+const mcpTool = (
+  name: string,
+  options: {
+    readonly readOnly?: boolean;
+    readonly description?: string;
+    readonly title?: string;
+  } = {},
+): McpRemoteTool => ({
+  name,
+  ...(options.title === undefined ? {} : { title: options.title }),
+  description: options.description ?? `Tool ${name}`,
+  inputSchema: { type: "object", properties: {} },
+  readOnly: options.readOnly ?? true,
+});
+
+const mcpCallResult = (
+  fields: Partial<McpCallResult> & Pick<McpCallResult, "text">,
+): McpCallResult => ({
+  isError: false,
+  images: [],
+  ...fields,
+});
+
+const mcpConnectionFailure = (fields: {
+  readonly detail: string;
+  readonly unauthorized?: boolean;
+  readonly closed?: boolean;
+}): McpConnectionError =>
+  new McpConnectionError({
+    detail: fields.detail,
+    unauthorized: fields.unauthorized ?? false,
+    closed: fields.closed ?? false,
+  });
+
+const makeMcpConnection = (
+  options: {
+    readonly tools?: ReadonlyArray<McpRemoteTool>;
+    readonly callTool?: McpConnection["callTool"];
+  } = {},
+): McpConnection => ({
+  listTools: Effect.succeed(options.tools ?? []),
+  callTool: options.callTool ?? (() => Effect.succeed(mcpCallResult({ text: "ok" }))),
+});
+
+const openMcpFake =
+  (
+    handler: (
+      input: Parameters<typeof openMcpConnection>[0],
+    ) => Effect.Effect<McpConnection, McpConnectionError, never>,
+  ): typeof openMcpConnection =>
+  (input) =>
+    handler(input);
+
+const configureMcp = (input: {
+  readonly threadId: ThreadId;
+  readonly providerSessionId?: string;
+  readonly authorizationHeader?: string;
+  readonly servers?: ReadonlyArray<ResolvedMcpServer>;
+  readonly gatewaySignInRequired?: (server: string) => Effect.Effect<boolean>;
+}) =>
+  Effect.gen(function* () {
+    const sessions = yield* McpProviderSessions.McpProviderSessions;
+    yield* sessions.set({
+      environmentId: EnvironmentId.make("env-adapter-test"),
+      threadId: input.threadId,
+      providerSessionId: input.providerSessionId ?? "provider-session-mcp",
+      providerInstanceId: INSTANCE,
+      endpoint: "http://127.0.0.1:9999/kcode",
+      authorizationHeader: input.authorizationHeader ?? "Bearer mcp-bearer-secret-123456789",
+      browserToolsAvailable: true,
+      capabilities: new Set(["preview", "device"]),
+      ...(input.gatewaySignInRequired === undefined
+        ? {}
+        : { gatewaySignInRequired: input.gatewaySignInRequired }),
+      tools: {
+        servers: input.servers ?? [],
+        disabledSkills: [],
+        fingerprint: "fingerprint",
+      },
+    });
+    return sessions;
+  });
+
+const stdioServer = (name: string): ResolvedMcpServer => ({
+  name: McpServerName.make(name),
+  transport: { type: "stdio", command: name, args: [], env: [] },
+});
 
 const transcriptKeyOf = (thread: {
   readonly currentProviderThread: () => {
@@ -134,7 +240,7 @@ describe("DirectApiAdapter", () => {
         assert.notInclude(system, "pull_request_linking");
         assert.notInclude(system, "kcode_maestro_send");
         assert.notInclude(system, "kcode_feedback");
-      }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("truncates project instructions to 32 KB and prefers AGENTS.md over CLAUDE.md", () =>
@@ -154,7 +260,7 @@ describe("DirectApiAdapter", () => {
       assert.notInclude(system, "MARKER_END");
       assert.notInclude(system, "CLAUDE_ONLY_TEXT");
       assert.include(system, "Project instructions truncated.");
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("adds plan mode guidance and coordinator restrictions per turn policy", () =>
@@ -188,7 +294,7 @@ describe("DirectApiAdapter", () => {
       const coordinatorSystem = fake.requests[1]!.system;
       assert.include(
         coordinatorSystem,
-        "KCode's tools for threads, memory and Suites are not available with this provider yet. You can read files and answer; you cannot run commands, change files, or start threads.",
+        "KCode's own tools could not be reached in this turn, so say so to the user and do not claim any action.",
       );
       assert.notInclude(coordinatorSystem, "edit_file");
       assert.notInclude(coordinatorSystem, "write_file");
@@ -208,7 +314,7 @@ describe("DirectApiAdapter", () => {
       assert.notInclude(readOnlySystem, "Run tests after you change code.");
       const readOnlyTools = fake.requests[2]!.tools.map((tool) => tool.name);
       assert.deepEqual(readOnlyTools, ["read_file", "list_files", "search_files"]);
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect(
@@ -258,10 +364,7 @@ describe("DirectApiAdapter", () => {
         assert.equal(userEntry?.role, "user");
         if (userEntry?.role === "user") {
           assert.include(userEntry.text, attachmentPath!);
-          assert.include(
-            userEntry.text,
-            "[Image attachment shot.png cannot be viewed with this provider yet.]",
-          );
+          assert.include(userEntry.text, "[Image shot.png is not available to this model.]");
         }
         const result = fake.requests[1]!.entries.find((entry) => entry.role === "tool");
         assert.equal(result?.role, "tool");
@@ -269,7 +372,7 @@ describe("DirectApiAdapter", () => {
           assert.isFalse(result.isError);
           assert.include(result.output, "hello");
         }
-      }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("reports the served model and summed usage on provider turn and thread context", () =>
@@ -309,8 +412,9 @@ describe("DirectApiAdapter", () => {
       assert.deepEqual(currentThread.contextUsage, {
         usedTokens: 120,
         maxTokens: 200_000,
+        autoCompactThreshold: 160_000,
       });
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("resumes persisted history across a new adapter and rejects a missing transcript", () =>
@@ -398,7 +502,7 @@ describe("DirectApiAdapter", () => {
           ProviderAdapter.ProviderAdapterResumeThreadError,
         );
       }
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("attaches the given thread on direct rollback and snapshot in a fresh session", () =>
@@ -537,7 +641,7 @@ describe("DirectApiAdapter", () => {
           ProviderAdapter.ProviderAdapterReadThreadSnapshotError,
         );
       }
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect(
@@ -735,7 +839,7 @@ describe("DirectApiAdapter", () => {
         const secondNativeId = freshThread.nativeThreadRef?.nativeId;
         assert.isString(secondNativeId);
         assert.notEqual(secondNativeId, firstNativeId);
-        const freshTurn = yield* fresh.turn("Fresh start");
+        const freshTurn = yield* fresh.turn("Fresh start", { runOrdinal: 20 });
         assert.equal(freshTurn.terminal.status, "completed");
         assert.deepEqual(fake.requests[2]!.entries, [{ role: "user", text: "Fresh start" }]);
 
@@ -761,7 +865,7 @@ describe("DirectApiAdapter", () => {
           }),
           [],
         );
-      }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("repairs crashed transcript history on load before the next request", () =>
@@ -846,7 +950,7 @@ describe("DirectApiAdapter", () => {
         { role: "user", text: "New question" },
       ]);
       assert.equal(fake.requests[0]!.currentTurnStart, 3);
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("accepts an approval, runs the tool, and settles request and item", () =>
@@ -888,7 +992,7 @@ describe("DirectApiAdapter", () => {
       const toolEntry = fake.requests[1]!.entries.find((entry) => entry.role === "tool");
       assert.equal(toolEntry?.role === "tool" ? toolEntry.output : "", "streamed-output");
       yield* harness.assertCanonicalInvariants();
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("declines an approval with feedback and continues the turn", () =>
@@ -928,7 +1032,7 @@ describe("DirectApiAdapter", () => {
         assert.include(toolEntry.output, "do not touch files");
       }
       yield* harness.assertCanonicalInvariants();
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("cancelling an approval interrupts the turn and skips later requests", () =>
@@ -959,7 +1063,7 @@ describe("DirectApiAdapter", () => {
       assert.equal(fake.requests.length, 1);
       assert.isFalse(yield* fs.exists(path.join(cwd, "cancelled.txt")));
       yield* harness.assertCanonicalInvariants();
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("remembers acceptForSession for the rest of the session", () =>
@@ -1002,7 +1106,7 @@ describe("DirectApiAdapter", () => {
         1,
       );
       assert.equal(yield* fs.readFileString(path.join(cwd, "session.txt")), "one");
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("passes denied call results back to the model and continues", () =>
@@ -1032,7 +1136,7 @@ describe("DirectApiAdapter", () => {
         assert.include(toolEntry.output, "Denied:");
         assert.include(toolEntry.output, "Unknown tool: not_a_tool");
       }
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("runs parallel-safe reads and appends results in call order", () =>
@@ -1068,7 +1172,7 @@ describe("DirectApiAdapter", () => {
       );
       assert.include(results[0]?.role === "tool" ? results[0].output : "", "alpha-content");
       assert.include(results[1]?.role === "tool" ? results[1].output : "", "beta-content");
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("maps file_change, file_search, read_file and command_execution items", () =>
@@ -1130,7 +1234,7 @@ describe("DirectApiAdapter", () => {
       const shell = items.find((item) => item.type === "command_execution");
       assert.equal(shell?.type === "command_execution" ? shell.output : "", "shell-output");
       assert.equal(shell?.type === "command_execution" ? shell.exitCode : undefined, 0);
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("emits proposed_plan and plan.updated for propose_plan", () =>
@@ -1170,7 +1274,7 @@ describe("DirectApiAdapter", () => {
         "# Plan\n\nDo it.",
       );
       assert.isDefined(planItem?.type === "proposed_plan" ? planItem.planId : undefined);
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("does not emit plan.updated when propose_plan fails or is interrupted", () =>
@@ -1249,7 +1353,7 @@ describe("DirectApiAdapter", () => {
       const interrupted = yield* turn2.awaitTerminal();
       assert.equal(interrupted.status, "interrupted");
       assert.equal(harness2.eventsOf("plan.updated").length, 0);
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("interrupting mid-stream persists partial text and the next turn is valid", () =>
@@ -1314,7 +1418,7 @@ describe("DirectApiAdapter", () => {
         },
         { role: "user", text: "Next question" },
       ]);
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect(
@@ -1368,7 +1472,7 @@ describe("DirectApiAdapter", () => {
         assert.equal(toolEntry?.role === "tool" ? toolEntry.output : "", INTERRUPTED_TOOL_OUTPUT);
         assert.isTrue(toolEntry?.role === "tool" && toolEntry.isError);
         assert.equal(fake.requests[1]!.currentTurnStart, 3);
-      }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("fails at the step cap with the expected message", () =>
@@ -1397,7 +1501,7 @@ describe("DirectApiAdapter", () => {
         "This turn reached its limit of 1 steps. Send a message to continue.",
       );
       assert.equal(fake.requests.length, 1);
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("emits retry items from onRetry and settles them when output resumes", () =>
@@ -1443,7 +1547,7 @@ describe("DirectApiAdapter", () => {
       assert.equal(retryItems[retryItems.length - 1]?.title, "Provider recovered");
       const latestRetry = new Map(retryItems.map((item) => [item.id, item] as const));
       assert.isFalse([...latestRetry.values()].some((item) => item.status === "running"));
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("redacts tool output, assistant text, errors and logger payloads", () =>
@@ -1533,7 +1637,7 @@ describe("DirectApiAdapter", () => {
           assert.isString((entry as { tag: unknown }).tag);
         }
       }
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });
 
@@ -1576,7 +1680,7 @@ describe("DirectApiAdapter item settlement", () => {
       const items = harness.turnItems(turn);
       assert.isFalse(items.some((item) => item.status === "running" || item.status === "waiting"));
       yield* harness.assertCanonicalInvariants();
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("emits a failed terminal with an error item on provider failure", () =>
@@ -1600,7 +1704,7 @@ describe("DirectApiAdapter item settlement", () => {
       const errorItem = harness.turnItems(turn).find((item) => item.type === "error");
       assert.equal(errorItem?.status, "failed");
       yield* harness.assertCanonicalInvariants();
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
   it.effect("maps a rate limit failure to usage_limit with a reset time", () =>
@@ -1629,6 +1733,1093 @@ describe("DirectApiAdapter item settlement", () => {
         assert.equal(terminal.failure.class, "usage_limit");
         assert.isDefined(terminal.failure.resetAt);
       }
-    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});
+
+describe("DirectApiAdapter MCP, images, compaction and fork", () => {
+  it.effect(
+    "runs allowed KCode and external MCP tools with structured rows and redacts secrets",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-allow-" });
+        const threadId = ThreadId.make("thread:mcp-allow");
+        const bearer = "mcp-bearer-secret-123456789";
+        const sessions = yield* configureMcp({
+          threadId,
+          authorizationHeader: `Bearer ${bearer}`,
+          servers: [stdioServer("docs")],
+        });
+        const fake = yield* makeFake({
+          scripts: [
+            textTurn({
+              model: "served-model",
+              text: "",
+              toolCalls: [
+                toolCall("call_kcode", "mcp__kcode__read_thread", { thread_id: "t1" }),
+                toolCall("call_docs", "mcp__docs__read", { path: "x" }),
+              ],
+              usage: usage(),
+            }),
+            reply("done", { model: "served-model", usage: usage() }),
+          ],
+        });
+        const openMcp = openMcpFake((input) => {
+          if (input.kcode) {
+            return Effect.succeed(
+              makeMcpConnection({
+                tools: [mcpTool("read_thread")],
+                callTool: ({ name, arguments: args }) =>
+                  Effect.gen(function* () {
+                    yield* sessions.recordToolResult(threadId, name, args, { threadId: "child-1" });
+                    return mcpCallResult({ text: "kcode ok" });
+                  }),
+              }),
+            );
+          }
+          return Effect.succeed(
+            makeMcpConnection({
+              tools: [mcpTool("read", { title: "Read Page" })],
+              callTool: () => Effect.succeed(mcpCallResult({ text: `doc ${bearer}` })),
+            }),
+          );
+        });
+        const adapter = yield* makeAdapter({ fake, openMcp });
+        const harness = yield* AdapterHarness.open(adapter, {
+          cwd,
+          model: "requested-model",
+          threadId,
+          runtimePolicy: { runtimeMode: "full-access" },
+        });
+        const thread = yield* harness.ensureThread();
+        const { terminal } = yield* thread.turn("Use both MCP tools");
+        assert.equal(terminal.status, "completed");
+        assert.include(
+          fake.requests[0]!.tools.map((tool) => tool.name),
+          "mcp__kcode__read_thread",
+        );
+        assert.include(
+          fake.requests[0]!.tools.map((tool) => tool.name),
+          "mcp__docs__read",
+        );
+        const latest = new Map<string, import("@kcode/contracts").OrchestrationV2TurnItem>();
+        for (const event of harness.eventsOf("turn_item.updated")) {
+          latest.set(event.turnItem.id, event.turnItem);
+        }
+        const items = [...latest.values()];
+        const kcodeItem = items.find(
+          (item) => item.type === "dynamic_tool" && item.toolName === "mcp__kcode__read_thread",
+        );
+        assert.deepEqual(kcodeItem?.type === "dynamic_tool" ? kcodeItem.output : undefined, {
+          threadId: "child-1",
+        });
+        const docsItem = items.find(
+          (item) => item.type === "dynamic_tool" && item.toolName === "mcp__docs__read",
+        );
+        assert.equal(docsItem?.type === "dynamic_tool" ? docsItem.title : undefined, "Read Page");
+        assert.equal(docsItem?.toolSource?.key, "mcp:docs");
+        assert.include(
+          docsItem?.type === "dynamic_tool" ? String(docsItem.output) : "",
+          "[REDACTED]",
+        );
+        assert.notInclude(JSON.stringify(harness.events()), bearer);
+        assert.notInclude(JSON.stringify(fake.requests), bearer);
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("asks before an external MCP tool, declines it, then accepts it on the next turn", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-ask-" });
+      const threadId = ThreadId.make("thread:mcp-ask");
+      yield* configureMcp({ threadId, servers: [stdioServer("docs")] });
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_docs", "mcp__docs__read", { path: "x" })],
+            usage: usage(),
+          }),
+          reply("continued", { model: "served-model", usage: usage() }),
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_docs_2", "mcp__docs__read", { path: "y" })],
+            usage: usage(),
+          }),
+          reply("accepted", { model: "served-model", usage: usage() }),
+        ],
+      });
+      let calls = 0;
+      const openMcp = openMcpFake((input) =>
+        Effect.succeed(
+          makeMcpConnection({
+            tools: input.kcode ? [] : [mcpTool("read")],
+            callTool: () => {
+              calls += 1;
+              return Effect.succeed(mcpCallResult({ text: "ok" }));
+            },
+          }),
+        ),
+      );
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const thread = yield* harness.ensureThread();
+
+      const first = yield* thread.startTurn("Use docs");
+      const firstRequest = yield* first.awaitRequest();
+      assert.equal(firstRequest.kind, "mcp-elicitation");
+      const approvalItem = (yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) =>
+          event.turnItem.type === "approval_request" &&
+          event.turnItem.requestId === firstRequest.id,
+      )).turnItem;
+      assert.equal(
+        approvalItem.type === "approval_request" ? approvalItem.appName : undefined,
+        "docs",
+      );
+      yield* first.respond({
+        requestId: firstRequest.id,
+        decision: "decline",
+        feedback: "not now",
+      });
+      const firstTerminal = yield* first.awaitTerminal();
+      assert.equal(firstTerminal.status, "completed");
+      assert.equal(calls, 0);
+      const firstTool = fake.requests[1]!.entries.find((entry) => entry.role === "tool");
+      assert.include(firstTool?.role === "tool" ? firstTool.output : "", "The user declined");
+
+      const second = yield* thread.startTurn("Use docs again");
+      const secondRequest = yield* second.awaitRequest();
+      yield* second.respond({ requestId: secondRequest.id, decision: "accept" });
+      const secondTerminal = yield* second.awaitTerminal();
+      assert.equal(secondTerminal.status, "completed");
+      assert.equal(calls, 1);
+      const secondTools = fake.requests[3]!.entries.filter((entry) => entry.role === "tool");
+      const secondTool = secondTools.at(-1);
+      assert.equal(secondTool?.role === "tool" ? secondTool.output : "", "ok");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("interrupts a running MCP tool and settles its result", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-stop-" });
+      const threadId = ThreadId.make("thread:mcp-stop");
+      yield* configureMcp({ threadId });
+      const started = yield* Deferred.make<void>();
+      const aborted = yield* Deferred.make<void>();
+      const never = yield* Deferred.make<void>();
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_slow", "mcp__kcode__slow", {})],
+            usage: usage(),
+          }),
+        ],
+      });
+      const openMcp = openMcpFake((input) =>
+        Effect.succeed(
+          makeMcpConnection({
+            tools: input.kcode ? [mcpTool("slow", { readOnly: true })] : [],
+            callTool: () =>
+              Deferred.succeed(started, undefined).pipe(
+                Effect.andThen(Deferred.await(never)),
+                Effect.as(mcpCallResult({ text: "never" })),
+                Effect.onInterrupt(() => Deferred.succeed(aborted, undefined).pipe(Effect.asVoid)),
+              ),
+          }),
+        ),
+      );
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("Slow MCP call");
+      yield* Deferred.await(started);
+      yield* turn.interrupt();
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "interrupted");
+      assert.isTrue(yield* Deferred.isDone(aborted));
+      const host = yield* ProviderHost.ProviderHost;
+      const rows = yield* host.transcripts.load({
+        providerInstanceId: INSTANCE,
+        nativeThreadId: thread.currentProviderThread().nativeThreadRef?.nativeId ?? "",
+        threadId,
+      });
+      assert.include(JSON.stringify(rows), INTERRUPTED_TOOL_OUTPUT);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("refuses coordinator built-in shell and edit tools while a KCode MCP tool runs", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const root = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-role-" });
+      for (const role of ["maestro", "suite"] as const) {
+        const cwd = path.join(root, role);
+        yield* fs.makeDirectory(cwd, { recursive: true });
+        yield* fs.writeFileString(path.join(cwd, "existing.txt"), "original\n");
+        const threadId = ThreadId.make(`thread:mcp-role:${role}`);
+        const sessions = yield* configureMcp({ threadId });
+        const fake = yield* makeFake({
+          scripts: [
+            textTurn({
+              model: "served-model",
+              text: "",
+              toolCalls: [
+                toolCall("call_shell", "shell", { command: "printf spawned > spawned.txt" }),
+                toolCall("call_write", "write_file", { path: "new.txt", content: "new" }),
+                toolCall("call_edit", "edit_file", {
+                  path: "existing.txt",
+                  old_string: "original",
+                  new_string: "changed",
+                }),
+                toolCall("call_kcode", "mcp__kcode__read_thread", {}),
+              ],
+              usage: usage(),
+            }),
+            reply("Blocked, continuing.", { model: "served-model", usage: usage() }),
+          ],
+        });
+        const openMcp = openMcpFake((input) =>
+          Effect.succeed(
+            makeMcpConnection({
+              tools: input.kcode ? [mcpTool("read_thread", { readOnly: true })] : [],
+              callTool: ({ name, arguments: args }) =>
+                Effect.gen(function* () {
+                  yield* sessions.recordToolResult(threadId, name, args, { threadId: "child-1" });
+                  return mcpCallResult({ text: "kcode ok" });
+                }),
+            }),
+          ),
+        );
+        const adapter = yield* makeAdapter({ fake, openMcp });
+        const harness = yield* AdapterHarness.open(adapter, {
+          cwd,
+          model: "requested-model",
+          threadId,
+          runtimePolicy: { runtimeMode: "full-access", agentRole: role },
+        });
+        const thread = yield* harness.ensureThread();
+        const { terminal } = yield* thread.turn("Try everything");
+        assert.equal(terminal.status, "completed", role);
+        assert.equal(yield* fs.readFileString(path.join(cwd, "existing.txt")), "original\n");
+        assert.isFalse(yield* fs.exists(path.join(cwd, "new.txt")));
+        assert.isFalse(yield* fs.exists(path.join(cwd, "spawned.txt")));
+        const tools = fake.requests[0]!.tools.map((tool) => tool.name);
+        assert.include(tools, "mcp__kcode__read_thread");
+        for (const denied of ["shell", "write_file", "edit_file"]) {
+          assert.notInclude(tools, denied, `${role}:${denied}`);
+        }
+        const results = fake.requests[1]!.entries.filter((entry) => entry.role === "tool");
+        assert.equal(results.length, 4);
+        for (const result of results.slice(0, 3)) {
+          assert.isTrue(result.role === "tool" && result.isError, role);
+        }
+        const kcodeResult = results[3];
+        assert.equal(kcodeResult?.role === "tool" ? kcodeResult.isError : true, false);
+      }
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "shows KCode elicitations without acceptForSession and records the person's answer",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-elicit-" });
+        for (const decision of ["accept", "decline"] as const) {
+          const threadId = ThreadId.make(`thread:mcp-elicit:${decision}`);
+          const sessions = yield* configureMcp({ threadId });
+          const message = "Allow push?";
+          const pushHooks = { branch: "main", files: [".husky/pre-push"], commands: [] };
+          const fake = yield* makeFake({
+            scripts: [
+              textTurn({
+                model: "served-model",
+                text: "",
+                toolCalls: [toolCall("call_confirm", "mcp__kcode__confirm", {})],
+                usage: usage(),
+              }),
+              reply("done", { model: "served-model", usage: usage() }),
+            ],
+          });
+          const openMcp = openMcpFake((input) =>
+            Effect.succeed(
+              makeMcpConnection({
+                tools: input.kcode ? [mcpTool("confirm", { readOnly: true })] : [],
+                callTool: (call) =>
+                  Effect.gen(function* () {
+                    const asked = yield* sessions.recordApprovalRequest(threadId, {
+                      message,
+                      pushHooks,
+                    });
+                    const answer =
+                      call.elicit === undefined ? "cancel" : yield* call.elicit(message);
+                    const kept = yield* sessions.takeApprovalRequest(threadId, asked);
+                    return mcpCallResult({
+                      text: `${answer}:${String(kept?.approved)}`,
+                    });
+                  }),
+              }),
+            ),
+          );
+          const adapter = yield* makeAdapter({ fake, openMcp });
+          const harness = yield* AdapterHarness.open(adapter, {
+            cwd,
+            model: "requested-model",
+            threadId,
+          });
+          const thread = yield* harness.ensureThread();
+          const turn = yield* thread.startTurn("Ask KCode");
+          const pending = yield* turn.awaitRequest();
+          assert.equal(pending.kind, "mcp-elicitation");
+          const approval = (yield* harness.awaitEventOf(
+            "turn_item.updated",
+            (event) =>
+              event.turnItem.type === "approval_request" && event.turnItem.requestId === pending.id,
+          )).turnItem;
+          assert.isUndefined(
+            approval.type === "approval_request" ? approval.appName : "not-approval",
+          );
+          assert.deepEqual(
+            approval.type === "approval_request" ? approval.pushHooks : undefined,
+            pushHooks,
+          );
+          assert.isFalse(
+            approval.type === "approval_request"
+              ? (approval.options ?? []).some((option) => option.decision === "acceptForSession")
+              : true,
+          );
+          yield* turn.respond({ requestId: pending.id, decision });
+          const terminal = yield* turn.awaitTerminal();
+          assert.equal(terminal.status, "completed");
+          const tool = fake.requests[1]!.entries.find((entry) => entry.role === "tool");
+          assert.equal(
+            tool?.role === "tool" ? tool.output : "",
+            `${decision}:${decision === "accept" ? "true" : "false"}`,
+          );
+        }
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("gives parallel KCode elicitations distinct request ids", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-elicit-parallel-" });
+      const threadId = ThreadId.make("thread:mcp-elicit-parallel");
+      const sessions = yield* configureMcp({ threadId });
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [
+              toolCall("call_a", "mcp__kcode__first", {}),
+              toolCall("call_b", "mcp__kcode__second", {}),
+            ],
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const openMcp = openMcpFake((input) =>
+        Effect.succeed(
+          makeMcpConnection({
+            tools: input.kcode
+              ? [mcpTool("first", { readOnly: true }), mcpTool("second", { readOnly: true })]
+              : [],
+            callTool: (call) =>
+              Effect.gen(function* () {
+                const message = `Allow ${call.name}?`;
+                const asked = yield* sessions.recordApprovalRequest(threadId, { message });
+                const answer = call.elicit === undefined ? "cancel" : yield* call.elicit(message);
+                yield* sessions.takeApprovalRequest(threadId, asked);
+                return mcpCallResult({ text: answer });
+              }),
+          }),
+        ),
+      );
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("Ask twice in parallel");
+      const first = yield* turn.awaitRequest();
+      yield* harness.awaitEventOf(
+        "runtime_request.updated",
+        (event) =>
+          event.runtimeRequest.status === "pending" &&
+          event.runtimeRequest.kind === "mcp-elicitation" &&
+          event.runtimeRequest.id !== first.id,
+        "second pending elicitation",
+      );
+      const pending = harness
+        .eventsOf("runtime_request.updated")
+        .map((event) => event.runtimeRequest)
+        .filter((request) => request.status === "pending" && request.kind === "mcp-elicitation");
+      assert.equal(new Set(pending.map((request) => request.id)).size, 2);
+      for (const request of pending) {
+        yield* turn.respond({ requestId: request.id, decision: "accept" });
+      }
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "renders KCode html_render, send_to_user and delegate_task rows from their structured results",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-rows-" });
+        const threadId = ThreadId.make("thread:mcp-rows");
+        const sessions = yield* configureMcp({ threadId });
+        const reference = { attachmentId: "attachment-html-1", title: "Page", height: 400 };
+        const fake = yield* makeFake({
+          scripts: [
+            textTurn({
+              model: "served-model",
+              text: "",
+              toolCalls: [
+                toolCall("call_html", "mcp__kcode__html_render", {
+                  html: "<p>hi</p>",
+                  title: "Page",
+                  height: 400,
+                }),
+                toolCall("call_send", "mcp__kcode__send_to_user", { message: "Hello" }),
+                toolCall("call_delegate", "mcp__kcode__delegate_task", { task: "Audit" }),
+              ],
+              usage: usage(),
+            }),
+            reply("done", { model: "served-model", usage: usage() }),
+          ],
+        });
+        const openMcp = openMcpFake((input) =>
+          Effect.succeed(
+            makeMcpConnection({
+              tools: input.kcode
+                ? [
+                    mcpTool("html_render", { readOnly: true }),
+                    mcpTool("send_to_user", { readOnly: true }),
+                    mcpTool("delegate_task", { readOnly: true }),
+                  ]
+                : [],
+              callTool: ({ name, arguments: args }) =>
+                Effect.gen(function* () {
+                  if (name === "html_render") {
+                    yield* sessions.recordHtmlRender(
+                      threadId,
+                      {
+                        html: String(args.html),
+                        title: String(args.title),
+                        height: Number(args.height),
+                      },
+                      reference,
+                    );
+                    return mcpCallResult({ text: "" });
+                  }
+                  if (name === "send_to_user") {
+                    yield* sessions.recordToolResult(threadId, name, args, {
+                      sentMessage: "Hello",
+                    });
+                    return mcpCallResult({ text: "ok" });
+                  }
+                  yield* sessions.recordToolResult(threadId, name, args, {
+                    taskId: "task-1",
+                    threadId: "child-thread",
+                  });
+                  return mcpCallResult({ text: "ok" });
+                }),
+            }),
+          ),
+        );
+        const adapter = yield* makeAdapter({ fake, openMcp });
+        const harness = yield* AdapterHarness.open(adapter, {
+          cwd,
+          model: "requested-model",
+          threadId,
+          runtimePolicy: { runtimeMode: "full-access" },
+        });
+        const thread = yield* harness.ensureThread();
+        const { terminal } = yield* thread.turn("Use KCode tools");
+        assert.equal(terminal.status, "completed");
+        const latest = new Map<string, import("@kcode/contracts").OrchestrationV2TurnItem>();
+        for (const event of harness.eventsOf("turn_item.updated")) {
+          latest.set(event.turnItem.id, event.turnItem);
+        }
+        const items = [...latest.values()].filter((item) => item.type === "dynamic_tool");
+        const outputOf = (name: string) => {
+          const item = items.find((candidate) => candidate.toolName === name);
+          return item?.type === "dynamic_tool" ? item.output : undefined;
+        };
+        assert.deepEqual(outputOf("mcp__kcode__html_render"), { htmlRender: reference });
+        assert.deepEqual(outputOf("mcp__kcode__send_to_user"), { sentMessage: "Hello" });
+        assert.deepEqual(outputOf("mcp__kcode__delegate_task"), {
+          taskId: "task-1",
+          threadId: "child-thread",
+        });
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("sends user and steer images to the model", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-images-" });
+      const host = yield* ProviderHost.ProviderHost;
+      const png = Uint8Array.from([
+        0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0, 0, 0, 0, 0,
+      ]);
+      const userImage = {
+        type: "image" as const,
+        id: "att-image",
+        name: "shot.png",
+        mimeType: "image/png",
+        sizeBytes: png.byteLength,
+      };
+      const steerImage = {
+        type: "image" as const,
+        id: "att-steer",
+        name: "steer.png",
+        mimeType: "image/png",
+        sizeBytes: png.byteLength,
+      };
+      yield* fs.writeFile(host.resolveAttachmentPath(userImage)!, png);
+      yield* fs.writeFile(host.resolveAttachmentPath(steerImage)!, png);
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const fake = yield* makeFake({
+        scripts: [
+          blockedResponse({
+            started,
+            finish: Deferred.await(gate).pipe(
+              Effect.as([doneEvent({ text: "first", usage: usage() })]),
+            ),
+          }),
+          reply("steered", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const adapter = yield* makeAdapter({ fake });
+      const harness = yield* AdapterHarness.open(adapter, { cwd, model: "requested-model" });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("Look", { attachments: [userImage] });
+      yield* Deferred.await(started);
+      const providerTurnId = yield* turn.providerTurnId;
+      assert.isDefined(providerTurnId);
+      yield* harness.session.steerTurn({
+        threadId: thread.threadId,
+        runId: turn.runId,
+        providerThread: thread.currentProviderThread(),
+        providerTurnId: providerTurnId!,
+        message: AdapterHarness.turnMessage("Steer", {
+          messageId: MessageId.make("message:steer:image"),
+          attachments: [steerImage],
+        }),
+      });
+      yield* Deferred.succeed(gate, undefined);
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      assert.equal(fake.requests.length, 2);
+      const firstUser = fake.requests[0]!.entries.find((entry) => entry.role === "user");
+      assert.equal(firstUser?.role, "user");
+      if (firstUser?.role === "user") {
+        assert.equal(firstUser.images?.[0]?.key, "attachment:att-image");
+        assert.notInclude(firstUser.text, "not available");
+      }
+      assert.isDefined(fake.requests[0]!.images?.get("attachment:att-image"));
+      const steerUser = fake.requests[1]!.entries.find(
+        (entry) => entry.role === "user" && entry.text.includes("Steer"),
+      );
+      assert.equal(steerUser?.role, "user");
+      if (steerUser?.role === "user") {
+        assert.equal(steerUser.images?.[0]?.key, "attachment:att-steer");
+      }
+      assert.isDefined(fake.requests[1]!.images?.get("attachment:att-steer"));
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "auto compacts, counts compaction usage, and resumes with the summary after restart",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-auto-compact-" });
+        const threadId = ThreadId.make("thread:auto-compact");
+        const fake = yield* makeFake({
+          scripts: [
+            reply("HANDOFF", { model: "served-model", usage: usage(100, 20) }),
+            reply("final answer", { model: "served-model", usage: usage(100, 20) }),
+          ],
+        });
+        const adapter = yield* makeAdapter({ fake, contextWindow: () => 20_000 });
+        const harness = yield* AdapterHarness.open(adapter, {
+          cwd,
+          model: "requested-model",
+          threadId,
+        });
+        const thread = yield* harness.ensureThread();
+        const { turn, terminal } = yield* thread.turn(`Please handle ${"x".repeat(70_000)}`);
+        assert.equal(terminal.status, "completed");
+        assert.equal(fake.requests.length, 2);
+        assert.equal(fake.requests[0]!.system, SUMMARY_SYSTEM_PROMPT);
+        assert.deepEqual(fake.requests[1]!.entries[0]?.role, "summary");
+        const compactionItems = harness
+          .turnItems(turn)
+          .filter((item) => item.type === "compaction");
+        const finalCompaction = compactionItems.at(-1);
+        assert.equal(finalCompaction?.status, "completed");
+        assert.equal(
+          finalCompaction?.type === "compaction" ? finalCompaction.title : undefined,
+          "Context compacted",
+        );
+        const afterTokens =
+          finalCompaction?.type === "compaction" ? finalCompaction.afterTokenCount : undefined;
+        assert.isAbove(afterTokens ?? 0, 0);
+        const providerThread = thread.currentProviderThread();
+        assert.equal(providerThread.contextUsage?.maxTokens, 20_000);
+        assert.equal(providerThread.contextUsage?.autoCompactThreshold, 16_000);
+        assert.isTrue(
+          harness
+            .eventsOf("provider_thread.updated")
+            .some(
+              (event) =>
+                event.providerThread.id === providerThread.id &&
+                event.providerThread.contextUsage?.usedTokens === afterTokens &&
+                event.providerThread.contextUsage?.maxTokens === 20_000 &&
+                event.providerThread.contextUsage?.autoCompactThreshold === 16_000,
+            ),
+        );
+        const providerTurn = harness
+          .providerTurns()
+          .find((candidate) => candidate.id === terminal.providerTurnId);
+        assert.equal(providerTurn?.turnTokenUsage?.inputTokens, 200);
+        assert.equal(providerTurn?.turnTokenUsage?.outputTokens, 40);
+        assert.equal(providerTurn?.turnTokenUsage?.usageStatus, "complete");
+        assert.equal(providerTurn?.tokenUsage?.maxTokens, 20_000);
+        assert.equal(providerTurn?.tokenUsage?.autoCompactThreshold, 16_000);
+
+        const fake2 = yield* makeFake({
+          scripts: [reply("next answer", { model: "served-model", usage: usage() })],
+        });
+        const adapter2 = yield* makeAdapter({ fake: fake2, contextWindow: () => 20_000 });
+        const harness2 = yield* AdapterHarness.open(adapter2, {
+          cwd,
+          model: "requested-model",
+          threadId,
+        });
+        const resumed = yield* harness2.session.resumeThread({
+          providerThread,
+          threadId,
+          modelSelection: harness2.defaultModelSelection,
+          runtimePolicy: harness2.defaultRuntimePolicy,
+        });
+        const thread2 = yield* harness2.ensureThread({
+          threadId,
+          existingProviderThread: resumed,
+        });
+        const snapshot = yield* thread2.readSnapshot();
+        assert.isFalse(
+          snapshot.messages.some((message) => message.text.startsWith(SUMMARY_HEADING)),
+        );
+        const next = yield* thread2.turn("Next question");
+        assert.equal(next.terminal.status, "completed");
+        const firstEntry = fake2.requests[0]!.entries[0];
+        assert.equal(firstEntry?.role, "summary");
+        assert.include(firstEntry?.role === "summary" ? firstEntry.text : "", "HANDOFF");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect(
+    "runs /compact as a turn, declines steering, rolls back the summary, and restarts cleanly",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-compact-turn-" });
+        const threadId = ThreadId.make("thread:compact-turn");
+        const started = yield* Deferred.make<void>();
+        const gate = yield* Deferred.make<void>();
+        const fake = yield* makeFake({
+          scripts: [
+            reply("first answer", { model: "served-model", usage: usage() }),
+            reply("second answer", { model: "served-model", usage: usage() }),
+            blockedResponse({
+              started,
+              finish: Deferred.await(gate).pipe(
+                Effect.as([doneEvent({ text: "COMPACTED", usage: usage(30, 10) })]),
+              ),
+            }),
+          ],
+        });
+        const adapter = yield* makeAdapter({ fake });
+        const harness = yield* AdapterHarness.open(adapter, {
+          cwd,
+          model: "requested-model",
+          threadId,
+        });
+        const thread = yield* harness.ensureThread();
+        const first = yield* thread.turn("First question");
+        assert.equal(first.terminal.status, "completed");
+        const second = yield* thread.turn("Second question");
+        assert.equal(second.terminal.status, "completed");
+
+        const compactTurn = yield* thread.compact();
+        yield* compactTurn.awaitStarted();
+        const steerExit = yield* Effect.exit(compactTurn.steer("Not allowed"));
+        assert.isTrue(Exit.isFailure(steerExit));
+        if (Exit.isFailure(steerExit)) {
+          assert.instanceOf(
+            Cause.squash(steerExit.cause),
+            ProviderAdapter.ProviderAdapterSteerDeclinedError,
+          );
+        }
+        yield* Deferred.await(started);
+        yield* Deferred.succeed(gate, undefined);
+        const compactTerminal = yield* compactTurn.awaitTerminal();
+        assert.equal(compactTerminal.status, "completed");
+        const compactItems = harness
+          .turnItems(compactTurn)
+          .filter((item) => item.type === "compaction");
+        assert.equal(compactItems.at(-1)?.status, "completed");
+        assert.equal(
+          compactItems.at(-1)?.type === "compaction" ? compactItems.at(-1)!.summary : undefined,
+          "COMPACTED",
+        );
+        const compactAfter =
+          compactItems.at(-1)?.type === "compaction"
+            ? compactItems.at(-1)!.afterTokenCount
+            : undefined;
+        assert.equal(thread.currentProviderThread().contextUsage?.usedTokens, compactAfter);
+        const turns = harness.providerTurns();
+        const firstTurn = turns.find((candidate) => candidate.id === first.terminal.providerTurnId);
+        assert.isDefined(firstTurn);
+        const snapshot = yield* thread.rollback(
+          {
+            type: "provider_turn",
+            checkpointId: CheckpointId.make("checkpoint:rollback:compact"),
+            appRunOrdinal: 1,
+            providerTurn: firstTurn!,
+          },
+          turns,
+        );
+        assert.deepEqual(
+          snapshot.messages.map((message) => `${message.role}:${message.text}`),
+          ["user:First question", "assistant:first answer"],
+        );
+
+        const fake2 = yield* makeFake({
+          scripts: [reply("after rollback", { model: "served-model", usage: usage() })],
+        });
+        const adapter2 = yield* makeAdapter({ fake: fake2 });
+        const harness2 = yield* AdapterHarness.open(adapter2, {
+          cwd,
+          model: "requested-model",
+          threadId,
+        });
+        const resumed = yield* harness2.session.resumeThread({
+          providerThread: snapshot.providerThread,
+          threadId,
+          modelSelection: harness2.defaultModelSelection,
+          runtimePolicy: harness2.defaultRuntimePolicy,
+        });
+        const thread2 = yield* harness2.ensureThread({
+          threadId,
+          existingProviderThread: resumed,
+        });
+        const next = yield* thread2.turn("After rollback");
+        assert.equal(next.terminal.status, "completed");
+        assert.deepEqual(
+          fake2.requests[0]!.entries.map((entry) =>
+            entry.role === "user"
+              ? `u:${entry.text}`
+              : entry.role === "assistant"
+                ? `a:${entry.text}`
+                : entry.role,
+          ),
+          ["u:First question", "a:first answer", "u:After rollback"],
+        );
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("forks at an earlier turn, restarts, and continues from the copied history", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-fork-" });
+      const sourceThreadId = ThreadId.make("thread:fork-source");
+      const targetThreadId = ThreadId.make("thread:fork-target");
+      const fake = yield* makeFake({
+        scripts: [
+          reply("first answer", { model: "served-model", usage: usage() }),
+          reply("second answer", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const adapter = yield* makeAdapter({ fake });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: sourceThreadId,
+      });
+      const source = yield* harness.ensureThread();
+      const first = yield* source.turn("First question");
+      assert.equal(first.terminal.status, "completed");
+      const second = yield* source.turn("Second question");
+      assert.equal(second.terminal.status, "completed");
+      const sourceThread = source.currentProviderThread();
+      const forked = yield* source.fork({
+        targetThreadId,
+        providerTurnId: first.terminal.providerTurnId,
+      });
+      assert.notEqual(forked.id, sourceThread.id);
+      assert.equal(forked.appThreadId, targetThreadId);
+      assert.deepEqual(forked.forkedFrom, {
+        providerThreadId: sourceThread.id,
+        providerTurnId: first.terminal.providerTurnId,
+      });
+      const fake2 = yield* makeFake({
+        scripts: [reply("forked answer", { model: "served-model", usage: usage() })],
+      });
+      const adapter2 = yield* makeAdapter({ fake: fake2 });
+      const harness2 = yield* AdapterHarness.open(adapter2, {
+        cwd,
+        model: "requested-model",
+        threadId: targetThreadId,
+      });
+      const thread2 = yield* harness2.ensureThread({
+        threadId: targetThreadId,
+        existingProviderThread: forked,
+      });
+      const next = yield* thread2.turn("After fork");
+      assert.equal(next.terminal.status, "completed");
+      assert.deepEqual(
+        fake2.requests[0]!.entries.map((entry) =>
+          entry.role === "user"
+            ? `u:${entry.text}`
+            : entry.role === "assistant"
+              ? `a:${entry.text}`
+              : entry.role,
+        ),
+        ["u:First question", "a:first answer", "u:After fork"],
+      );
+      const host = yield* ProviderHost.ProviderHost;
+      const rows = yield* host.transcripts.load({
+        providerInstanceId: INSTANCE,
+        nativeThreadId: forked.nativeThreadRef?.nativeId ?? "",
+        threadId: targetThreadId,
+      });
+      assert.equal(rows?.length, 4);
+      assert.equal(rows?.[0]?.nativeTurnId, rows?.[1]?.nativeTurnId);
+      assert.notEqual(rows?.[0]?.nativeTurnId, rows?.[2]?.nativeTurnId);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("forks after a compaction and keeps the summary", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-fork-compact-" });
+      const sourceThreadId = ThreadId.make("thread:fork-compact-source");
+      const targetThreadId = ThreadId.make("thread:fork-compact-target");
+      const fake = yield* makeFake({
+        scripts: [
+          reply("first answer", { model: "served-model", usage: usage() }),
+          reply("COMPACTED", { model: "served-model", usage: usage(20, 5) }),
+        ],
+      });
+      const adapter = yield* makeAdapter({ fake });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: sourceThreadId,
+      });
+      const source = yield* harness.ensureThread();
+      yield* source.turn("First question");
+      const compactTurn = yield* source.compact();
+      const compactTerminal = yield* compactTurn.awaitTerminal();
+      assert.equal(compactTerminal.status, "completed");
+      const forked = yield* source.fork({ targetThreadId });
+      const fake2 = yield* makeFake({
+        scripts: [reply("after fork", { model: "served-model", usage: usage() })],
+      });
+      const adapter2 = yield* makeAdapter({ fake: fake2 });
+      const harness2 = yield* AdapterHarness.open(adapter2, {
+        cwd,
+        model: "requested-model",
+        threadId: targetThreadId,
+      });
+      const thread2 = yield* harness2.ensureThread({
+        threadId: targetThreadId,
+        existingProviderThread: forked,
+      });
+      const next = yield* thread2.turn("Continue after compact fork");
+      assert.equal(next.terminal.status, "completed");
+      const firstEntry = fake2.requests[0]!.entries[0];
+      assert.equal(firstEntry?.role, "summary");
+      assert.include(firstEntry?.role === "summary" ? firstEntry.text : "", "COMPACTED");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("passes the selected reasoning effort to the model request", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-effort-" });
+      const fake = yield* makeFake({
+        scripts: [reply("done", { model: "served-model", usage: usage() })],
+      });
+      const adapter = yield* makeAdapter({ fake });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        modelSelection: {
+          instanceId: INSTANCE,
+          model: "requested-model",
+          options: [{ id: "reasoningEffort", value: "high" }],
+        },
+      });
+      const thread = yield* harness.ensureThread();
+      const { terminal } = yield* thread.turn("Think hard");
+      assert.equal(terminal.status, "completed");
+      assert.equal(fake.requests[0]!.effort, "high");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("clamps the runtime mode to the managed ceiling", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-clamp-" });
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_shell", "shell", { command: "printf clamped" })],
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const adapter = yield* makeAdapter({ fake });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        runtimePolicy: { runtimeMode: "full-access", maxRuntimeMode: "approval-required" },
+      });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("Run it");
+      const pending = yield* turn.awaitRequest();
+      assert.equal(pending.kind, "command");
+      yield* turn.respond({ requestId: pending.id, decision: "accept" });
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      const tool = fake.requests[1]!.entries.find((entry) => entry.role === "tool");
+      assert.include(tool?.role === "tool" ? tool.output : "", "clamped");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("refreshes MCP connections before the next step only after a server drops", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-refresh-" });
+      const threadId = ThreadId.make("thread:mcp-refresh");
+      const sessions = yield* configureMcp({ threadId });
+      let opens = 0;
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_1", "mcp__kcode__ping", {})],
+            usage: usage(),
+          }),
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_2", "mcp__kcode__ping", {})],
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const openMcp = openMcpFake((input) => {
+        if (!input.kcode) return Effect.succeed(makeMcpConnection());
+        opens += 1;
+        const opened = opens;
+        return Effect.succeed(
+          makeMcpConnection({
+            tools: [mcpTool("ping", { readOnly: true })],
+            callTool: ({ name, arguments: args }) =>
+              opened === 1
+                ? Effect.fail(mcpConnectionFailure({ detail: "closed", closed: true }))
+                : Effect.gen(function* () {
+                    yield* sessions.recordToolResult(threadId, name, args, { ok: true });
+                    return mcpCallResult({ text: "reconnected" });
+                  }),
+          }),
+        );
+      });
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const thread = yield* harness.ensureThread();
+      const { terminal } = yield* thread.turn("Ping twice");
+      assert.equal(terminal.status, "completed");
+      assert.equal(opens, 2);
+      const secondResults = fake.requests[2]!.entries.filter((entry) => entry.role === "tool");
+      assert.include(
+        secondResults.at(-1)?.role === "tool" ? secondResults.at(-1)!.output : "",
+        "reconnected",
+      );
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("interrupts a turn while MCP servers are still starting", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-mcp-start-" });
+      const threadId = ThreadId.make("thread:mcp-start");
+      yield* configureMcp({ threadId });
+      const started = yield* Deferred.make<void>();
+      const gate = yield* Deferred.make<void>();
+      const fake = yield* makeFake();
+      const openMcp = openMcpFake((input) =>
+        input.kcode
+          ? Effect.gen(function* () {
+              yield* Deferred.succeed(started, undefined);
+              yield* Deferred.await(gate);
+              return makeMcpConnection({ tools: [mcpTool("ping", { readOnly: true })] });
+            })
+          : Effect.succeed(makeMcpConnection()),
+      );
+      const adapter = yield* makeAdapter({ fake, openMcp });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("Wait for MCP");
+      yield* Deferred.await(started);
+      yield* turn.interrupt();
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "interrupted");
+      yield* Deferred.succeed(gate, undefined);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

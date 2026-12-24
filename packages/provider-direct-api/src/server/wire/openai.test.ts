@@ -58,6 +58,7 @@ describe("buildOpenAIRequest", () => {
     assert.deepEqual(body.stream_options, { include_usage: true });
     assert.isUndefined(body.max_tokens);
     assert.isUndefined(body.tools);
+    assert.isUndefined(body.reasoning_effort);
     assert.deepEqual(body.messages, [
       { role: "system", content: "You are helpful." },
       { role: "user", content: "first" },
@@ -125,6 +126,85 @@ describe("buildOpenAIRequest", () => {
         },
       },
     ]);
+  });
+
+  it("builds user and tool images, unavailable refs, summary and effort", () => {
+    const image = { mimeType: "image/png", base64: "aGk=" };
+    const body = buildOpenAIRequest({
+      ...baseRequest,
+      effort: "high",
+      images: new Map([["attachment:a", image]]),
+      entries: [
+        { role: "summary", text: "Earlier work.", beforeTokens: 100, afterTokens: 20 },
+        {
+          role: "user",
+          text: "look",
+          images: [
+            { key: "attachment:a", name: "a.png", mimeType: "image/png", sizeBytes: 8 },
+            { key: "attachment:b", name: "b.png", mimeType: "image/png", sizeBytes: 8 },
+          ],
+        },
+        {
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: "call_1", name: "read_file", arguments: "{}" }],
+        },
+        {
+          role: "tool",
+          toolCallId: "call_1",
+          toolName: "read_file",
+          output: "ok",
+          isError: false,
+          images: [{ key: "attachment:a", name: "a.png", mimeType: "image/png", sizeBytes: 8 }],
+        },
+        {
+          role: "tool",
+          toolCallId: "call_1",
+          toolName: "read_file",
+          output: "second",
+          isError: false,
+          images: [
+            { key: "attachment:missing", name: "m.png", mimeType: "image/png", sizeBytes: 8 },
+          ],
+        },
+      ],
+    });
+    assert.equal(body.reasoning_effort, "high");
+    assert.deepEqual(body.messages, [
+      { role: "system", content: "You are helpful." },
+      { role: "user", content: "Earlier work." },
+      {
+        role: "user",
+        content: [
+          { type: "text", text: "look\n[Image b.png is not available to this model.]" },
+          { type: "image_url", image_url: { url: "data:image/png;base64,aGk=" } },
+        ],
+      },
+      {
+        role: "assistant",
+        content: null,
+        tool_calls: [
+          { id: "call_1", type: "function", function: { name: "read_file", arguments: "{}" } },
+        ],
+      },
+      { role: "tool", tool_call_id: "call_1", content: "ok" },
+      {
+        role: "tool",
+        tool_call_id: "call_1",
+        content: "second\n[Image m.png is not available to this model.]",
+      },
+      {
+        role: "user",
+        content: [{ type: "image_url", image_url: { url: "data:image/png;base64,aGk=" } }],
+      },
+    ]);
+  });
+
+  it("sends every effort level as reasoning_effort", () => {
+    for (const effort of ["none", "low", "medium", "high", "xhigh", "max"]) {
+      const body = buildOpenAIRequest({ ...baseRequest, effort });
+      assert.equal(body.reasoning_effort, effort);
+    }
   });
 });
 

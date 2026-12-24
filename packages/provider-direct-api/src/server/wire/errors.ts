@@ -62,22 +62,36 @@ const parseErrorBody = (body: unknown): ParsedErrorBody => {
 
   const error = value.error;
   const nested = isRecord(error) ? error : undefined;
+  const failedResponse = isRecord(value.response) ? value.response : undefined;
+  const responseError = failedResponse?.error;
+  const responseNested = isRecord(responseError) ? responseError : undefined;
   const message =
     typeof nested?.message === "string"
       ? nested.message
       : typeof error === "string"
         ? error
-        : typeof value.message === "string"
-          ? value.message
-          : typeof value.detail === "string"
-            ? value.detail
-            : undefined;
-  const codeParts = [nested?.code, nested?.type, value.code, value.type].filter(
-    (part): part is string => typeof part === "string",
-  );
+        : typeof responseNested?.message === "string"
+          ? responseNested.message
+          : typeof responseError === "string"
+            ? responseError
+            : typeof value.message === "string"
+              ? value.message
+              : typeof value.detail === "string"
+                ? value.detail
+                : undefined;
+  const codeParts = [
+    nested?.code,
+    nested?.type,
+    responseNested?.code,
+    responseNested?.type,
+    value.code,
+    value.type,
+  ].filter((part): part is string => typeof part === "string");
   const status =
     parseHttpStatus(nested?.code) ??
     parseHttpStatus(nested?.status) ??
+    parseHttpStatus(responseNested?.code) ??
+    parseHttpStatus(responseNested?.status) ??
     parseHttpStatus(value.code) ??
     parseHttpStatus(value.status);
   const hasTopLevelMessage =
@@ -86,7 +100,12 @@ const parseErrorBody = (body: unknown): ParsedErrorBody => {
     message,
     code: codeParts.length === 0 ? undefined : codeParts.join(" "),
     status,
-    hasError: hasNonEmptyError(error) || hasTopLevelMessage || value.type === "error",
+    hasError:
+      hasNonEmptyError(error) ||
+      hasNonEmptyError(responseError) ||
+      value.type === "response.failed" ||
+      hasTopLevelMessage ||
+      value.type === "error",
   };
 };
 
@@ -221,7 +240,7 @@ export const errorFromResponse = (input: ErrorFromResponseInput): DirectApiError
   if (status === 413 || CONTEXT_LIMIT_PATTERN.test(`${parsed.code ?? ""} ${message ?? ""}`)) {
     return make(
       "context_overflow",
-      "This conversation no longer fits the model's context window. Start a new thread, or pick a model with a larger window.",
+      "This conversation no longer fits the model's context window, even after compacting it. Start a new thread, or pick a model with a larger window.",
       false,
     );
   }
@@ -260,7 +279,7 @@ export const errorFromResponse = (input: ErrorFromResponseInput): DirectApiError
     case "context_overflow":
       return make(
         "context_overflow",
-        "This conversation no longer fits the model's context window. Start a new thread, or pick a model with a larger window.",
+        "This conversation no longer fits the model's context window, even after compacting it. Start a new thread, or pick a model with a larger window.",
         false,
       );
     case "not_found":

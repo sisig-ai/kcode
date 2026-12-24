@@ -1,6 +1,7 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tool call ids need synchronous randomness in the decoder.
 import * as NodeCrypto from "node:crypto";
 import type {
+  ImageData,
   ModelRequest,
   ReasoningBlock,
   StopReason,
@@ -8,6 +9,7 @@ import type {
   ToolCall,
   WireEvent,
 } from "../types.ts";
+import { imageDataUri, joinTextParts, resolveImageRefs } from "./http.ts";
 import type { SseEventData, StreamDecoder } from "./http.ts";
 
 const generateCallId = (): string => `call_${NodeCrypto.randomBytes(12).toString("hex")}`;
@@ -31,6 +33,18 @@ const reasoningText = (blocks: ReadonlyArray<ReasoningBlock> | undefined): strin
 
 export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknown> => {
   const messages: Array<Record<string, unknown>> = [];
+  const pendingToolImages: Array<ImageData> = [];
+  const flushToolImages = () => {
+    if (pendingToolImages.length === 0) return;
+    messages.push({
+      role: "user",
+      content: pendingToolImages.map((image) => ({
+        type: "image_url",
+        image_url: { url: imageDataUri(image) },
+      })),
+    });
+    pendingToolImages.length = 0;
+  };
   if (request.system.length > 0) {
     messages.push({ role: "system", content: request.system });
   }
@@ -38,21 +52,37 @@ export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknow
     const entry = request.entries[index];
     if (entry === undefined) continue;
     if (entry.role === "user") {
-      messages.push({ role: "user", content: entry.text });
+      flushToolImages();
+      const resolved = resolveImageRefs(entry.images, request.images);
+      const content = joinTextParts(entry.text, resolved.missingText);
+      if (resolved.images.length === 0) {
+        messages.push({ role: "user", content });
+      } else {
+        const parts: Array<Record<string, unknown>> = [];
+        if (content.length > 0) parts.push({ type: "text", text: content });
+        for (const image of resolved.images) {
+          parts.push({ type: "image_url", image_url: { url: imageDataUri(image) } });
+        }
+        messages.push({ role: "user", content: parts });
+      }
       continue;
     }
     if (entry.role === "summary") {
+      flushToolImages();
       messages.push({ role: "user", content: entry.text });
       continue;
     }
     if (entry.role === "tool") {
+      const resolved = resolveImageRefs(entry.images, request.images);
       messages.push({
         role: "tool",
         tool_call_id: entry.toolCallId,
-        content: entry.output,
+        content: joinTextParts(entry.output, resolved.missingText),
       });
+      for (const image of resolved.images) pendingToolImages.push(image);
       continue;
     }
+    flushToolImages();
     const message: Record<string, unknown> = {
       role: "assistant",
       content: entry.text === "" && entry.toolCalls.length > 0 ? null : entry.text,
@@ -68,6 +98,7 @@ export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknow
     }
     messages.push(message);
   }
+  flushToolImages();
 
   const body: Record<string, unknown> = {
     model: request.model,
@@ -86,6 +117,9 @@ export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknow
     }));
   }
   if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
+  if (request.effort !== undefined && request.effort.length > 0) {
+    body.reasoning_effort = request.effort;
+  }
   return body;
 };
 
