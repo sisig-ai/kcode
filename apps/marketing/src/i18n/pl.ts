@@ -4,9 +4,10 @@ import type { Messages } from "./en";
 export const pl: Messages = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
+    defaultDescription:
+      "KCode to Twój agentowy system operacyjny: jedna płaszczyzna sterowania dla agentów kodujących na każdej maszynie, na komputerze, w wersji webowej i na telefonie.",
     socialImageAlt:
-      "KCode: open source'owa płaszczyzna sterowania dla agentów kodujących, z Claude Code, Codex, OpenCode, Grok Build, Muse Code i Antigravity.",
+      "KCode: Twój agentowy system operacyjny. Jedna płaszczyzna sterowania dla każdego agenta, na każdej maszynie.",
     homeLabel: "Strona główna KCode",
     docs: "Dokumentacja",
     webApp: "Wersja webowa",
@@ -22,11 +23,12 @@ export const pl: Messages = {
     security: "Bezpieczeństwo",
   },
   home: {
-    title: "KCode | Open source'owa płaszczyzna sterowania dla agentów kodujących",
-    description: "KCode. Open source'owa płaszczyzna sterowania dla agentów kodujących.",
-    heroTitle: ["Open source'owa", "płaszczyzna sterowania", "dla agentów kodujących."],
+    title: "KCode | Twój agentowy system operacyjny",
+    description:
+      "KCode to Twój agentowy system operacyjny: jedna płaszczyzna sterowania dla agentów kodujących na każdej maszynie, na komputerze, w wersji webowej i na telefonie.",
+    heroTitle: ["Twój agentowy", "system operacyjny."],
     heroSub:
-      "Orkiestruj Claude Code, Codex, Antigravity, OpenCode, Grok Build i Muse Code z jednego miejsca. Używaj własnej subskrypcji. Sforkuj całość.",
+      "Uruchamiaj Claude Code, Codex, Antigravity, OpenCode, Pi i inne narzędzia z jednej płaszczyzny sterowania na wszystkich swoich maszynach. Maestro koordynuje flotę, Suites realizują długoterminowe cele, a wiki z cytowanymi źródłami przechowuje to, czego uczą się Twoi agenci.",
     downloadForMac: "Pobierz na macOS",
     downloadForWindows: "Pobierz na Windows",
     downloadForLinux: "Pobierz na Linuksa",

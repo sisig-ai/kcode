@@ -3,9 +3,10 @@ import type { Messages } from "./en";
 export const ja: Messages = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode。オープンソースのコーディングエージェント制御プレーン。",
+    defaultDescription:
+      "KCode はあなたのエージェンティックOS：デスクトップ、Web、モバイルで、すべてのマシンのコーディングエージェントをまとめるひとつの制御プレーン。",
     socialImageAlt:
-      "KCode：オープンソースのコーディングエージェント制御プレーン。Claude Code、Codex、OpenCode、Grok Build、Muse Code、Antigravity に対応。",
+      "KCode：あなたのエージェンティックOS。すべてのマシンで、すべてのエージェントをまとめるひとつの制御プレーン。",
     homeLabel: "KCode ホーム",
     docs: "ドキュメント",
     webApp: "Webアプリ",
@@ -21,11 +22,12 @@ export const ja: Messages = {
     security: "セキュリティ",
   },
   home: {
-    title: "KCode | オープンソースのコーディングエージェント制御プレーン",
-    description: "KCode。オープンソースのコーディングエージェント制御プレーン。",
-    heroTitle: ["オープンソースの", "コーディングエージェント", "制御プレーン。"],
+    title: "KCode | あなたのエージェンティックOS",
+    description:
+      "KCode はあなたのエージェンティックOS：デスクトップ、Web、モバイルで、すべてのマシンのコーディングエージェントをまとめるひとつの制御プレーン。",
+    heroTitle: ["あなたの", "エージェンティックOS。"],
     heroSub:
-      "Claude Code、Codex、Antigravity、OpenCode、Grok Build、Muse Code をひとつの画面からオーケストレーション。サブスクリプションは手持ちのものをそのまま。まるごとフォークも自由です。",
+      "Claude Code、Codex、Antigravity、OpenCode、Pi などを、お使いのすべてのマシンにまたがるひとつの制御プレーンから実行。Maestro がエージェント群を束ね、Suites が長期にわたる目標を担い、出典を引用する Wiki がエージェントの学びを蓄えます。",
     downloadForMac: "macOS 版をダウンロード",
     downloadForWindows: "Windows 版をダウンロード",
     downloadForLinux: "Linux 版をダウンロード",

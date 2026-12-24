@@ -3,9 +3,10 @@ import type { Messages } from "./en";
 export const sv: Messages = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode. Kontrollpanelen med öppen källkod för kodagenter.",
+    defaultDescription:
+      "KCode är ditt agentiska operativsystem: en gemensam kontrollpanel för kodagenter på alla dina maskiner, på dator, webb och mobil.",
     socialImageAlt:
-      "KCode: kontrollpanelen med öppen källkod för kodagenter, med Claude Code, Codex, OpenCode, Grok Build, Muse Code och Antigravity.",
+      "KCode: ditt agentiska operativsystem. En gemensam kontrollpanel för varje agent, på varje maskin.",
     homeLabel: "KCodes startsida",
     docs: "Dokumentation",
     webApp: "Webbapp",
@@ -21,11 +22,12 @@ export const sv: Messages = {
     security: "Säkerhet",
   },
   home: {
-    title: "KCode | Kontrollpanelen med öppen källkod för kodagenter",
-    description: "KCode. Kontrollpanelen med öppen källkod för kodagenter.",
-    heroTitle: ["Kontrollpanelen", "med öppen källkod", "för kodagenter."],
+    title: "KCode | Ditt agentiska operativsystem",
+    description:
+      "KCode är ditt agentiska operativsystem: en gemensam kontrollpanel för kodagenter på alla dina maskiner, på dator, webb och mobil.",
+    heroTitle: ["Ditt agentiska", "operativsystem."],
     heroSub:
-      "Styr Claude Code, Codex, Antigravity, OpenCode, Grok Build och Muse Code från ett och samma ställe. Använd ditt eget abonnemang. Forka hela grejen.",
+      "Kör Claude Code, Codex, Antigravity, OpenCode, Pi med flera från en och samma kontrollpanel, på alla dina maskiner. Maestro koordinerar agenterna, Suites driver långsiktiga mål och en wiki med källhänvisningar bevarar det dina agenter lär sig.",
     downloadForMac: "Ladda ned för macOS",
     downloadForWindows: "Ladda ned för Windows",
     downloadForLinux: "Ladda ned för Linux",

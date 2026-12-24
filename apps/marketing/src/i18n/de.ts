@@ -3,9 +3,10 @@ import type { Messages } from "./en";
 export const de: Messages = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode. Die Open-Source-Steuerzentrale für Coding-Agenten.",
+    defaultDescription:
+      "KCode ist dein agentisches Betriebssystem: eine einzige Steuerzentrale für Coding-Agenten auf allen deinen Maschinen, am Desktop, im Web und mobil.",
     socialImageAlt:
-      "KCode: die Open-Source-Steuerzentrale für Coding-Agenten, mit Claude Code, Codex, OpenCode, Grok Build, Muse Code und Antigravity.",
+      "KCode: dein agentisches Betriebssystem. Eine einzige Steuerzentrale für jeden Agenten, auf jeder Maschine.",
     homeLabel: "Startseite von KCode",
     docs: "Doku",
     webApp: "Web-App",
@@ -21,11 +22,12 @@ export const de: Messages = {
     security: "Sicherheit",
   },
   home: {
-    title: "KCode | Die Open-Source-Steuerzentrale für Coding-Agenten",
-    description: "KCode. Die Open-Source-Steuerzentrale für Coding-Agenten.",
-    heroTitle: ["Die Open-Source-", "Steuerzentrale", "für Coding-Agenten."],
+    title: "KCode | Dein agentisches Betriebssystem",
+    description:
+      "KCode ist dein agentisches Betriebssystem: eine einzige Steuerzentrale für Coding-Agenten auf allen deinen Maschinen, am Desktop, im Web und mobil.",
+    heroTitle: ["Dein agentisches", "Betriebssystem."],
     heroSub:
-      "Steuere Claude Code, Codex, Antigravity, OpenCode, Grok Build und Muse Code von einer Oberfläche aus. Nutze dein eigenes Abo. Forke das ganze Ding.",
+      "Starte Claude Code, Codex, Antigravity, OpenCode, Pi und mehr von einer einzigen Steuerzentrale aus, auf allen deinen Maschinen. Maestro koordiniert die Flotte, Suites verfolgen langfristige Ziele, und ein Wiki mit Quellenangaben bewahrt, was deine Agenten lernen.",
     downloadForMac: "Für macOS herunterladen",
     downloadForWindows: "Für Windows herunterladen",
     downloadForLinux: "Für Linux herunterladen",

@@ -3,9 +3,9 @@ import type { Messages } from "./en";
 export const zh: Messages = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode：面向编程智能体的开源控制中心。",
-    socialImageAlt:
-      "KCode：面向编程智能体的开源控制中心，支持 Claude Code、Codex、OpenCode、Grok Build、Muse Code 和 Antigravity。",
+    defaultDescription:
+      "KCode 是你的智能体操作系统：一个控制中心，在桌面端、网页端和移动端管理所有设备上的编程智能体。",
+    socialImageAlt: "KCode：你的智能体操作系统。一个控制中心，在每台设备上管理每个智能体。",
     homeLabel: "KCode 首页",
     docs: "文档",
     webApp: "网页版",
@@ -21,11 +21,12 @@ export const zh: Messages = {
     security: "安全",
   },
   home: {
-    title: "KCode | 面向编程智能体的开源控制中心",
-    description: "KCode：面向编程智能体的开源控制中心。",
-    heroTitle: ["开源的", "编程智能体", "控制中心。"],
+    title: "KCode | 你的智能体操作系统",
+    description:
+      "KCode 是你的智能体操作系统：一个控制中心，在桌面端、网页端和移动端管理所有设备上的编程智能体。",
+    heroTitle: ["你的智能体", "操作系统。"],
     heroSub:
-      "在同一个界面里调度 Claude Code、Codex、Antigravity、OpenCode、Grok Build 和 Muse Code。用你自己的订阅。整个项目都可以 fork。",
+      "用一个控制中心，在你的所有设备上运行 Claude Code、Codex、Antigravity、OpenCode、Pi 等。Maestro 统筹所有智能体，Suites 承担长期目标，引用来源的 Wiki 保存智能体学到的东西。",
     downloadForMac: "下载 macOS 版",
     downloadForWindows: "下载 Windows 版",
     downloadForLinux: "下载 Linux 版",

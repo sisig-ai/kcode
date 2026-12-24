@@ -3,9 +3,10 @@ import type { Messages } from "./en";
 export const ptBR: Messages = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode. O painel de controle open source para agentes de programação.",
+    defaultDescription:
+      "KCode é o seu sistema operacional agêntico: um único painel de controle para agentes de programação em todas as suas máquinas, no desktop, na web e no celular.",
     socialImageAlt:
-      "KCode: o painel de controle open source para agentes de programação, com Claude Code, Codex, OpenCode, Grok Build, Muse Code e Antigravity.",
+      "KCode: seu sistema operacional agêntico. Um único painel de controle para cada agente, em cada máquina.",
     homeLabel: "Página inicial do KCode",
     docs: "Docs",
     webApp: "App web",
@@ -21,11 +22,12 @@ export const ptBR: Messages = {
     security: "Segurança",
   },
   home: {
-    title: "KCode | O painel de controle open source para agentes de programação",
-    description: "KCode. O painel de controle open source para agentes de programação.",
-    heroTitle: ["O painel de controle", "open source para", "agentes de código."],
+    title: "KCode | Seu sistema operacional agêntico",
+    description:
+      "KCode é o seu sistema operacional agêntico: um único painel de controle para agentes de programação em todas as suas máquinas, no desktop, na web e no celular.",
+    heroTitle: ["Seu sistema operacional", "agêntico."],
     heroSub:
-      "Orquestre Claude Code, Codex, Antigravity, OpenCode, Grok Build e Muse Code em um só lugar. Use a sua própria assinatura. Faça um fork do projeto inteiro.",
+      "Execute Claude Code, Codex, Antigravity, OpenCode, Pi e outros a partir de um único painel de controle, em todas as suas máquinas. O Maestro coordena a frota, as Suites perseguem objetivos de longo prazo e uma wiki que cita as fontes guarda o que seus agentes aprendem.",
     downloadForMac: "Baixar para macOS",
     downloadForWindows: "Baixar para Windows",
     downloadForLinux: "Baixar para Linux",

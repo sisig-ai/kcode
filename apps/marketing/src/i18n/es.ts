@@ -4,9 +4,9 @@ export const es: Messages = {
   layout: {
     defaultTitle: "KCode",
     defaultDescription:
-      "KCode. El panel de control de código abierto para agentes de programación.",
+      "KCode es tu sistema operativo agéntico: un solo panel de control para agentes de programación en todas tus máquinas, en escritorio, web y móvil.",
     socialImageAlt:
-      "KCode: el panel de control de código abierto para agentes de programación, con Claude Code, Codex, OpenCode, Grok Build, Muse Code y Antigravity.",
+      "KCode: tu sistema operativo agéntico. Un solo panel de control para cada agente, en cada máquina.",
     homeLabel: "Inicio de KCode",
     docs: "Docs",
     webApp: "App web",
@@ -22,11 +22,12 @@ export const es: Messages = {
     security: "Seguridad",
   },
   home: {
-    title: "KCode | El panel de control de código abierto para agentes de programación",
-    description: "KCode. El panel de control de código abierto para agentes de programación.",
-    heroTitle: ["El panel de control", "de código abierto", "para agentes de código."],
+    title: "KCode | Tu sistema operativo agéntico",
+    description:
+      "KCode es tu sistema operativo agéntico: un solo panel de control para agentes de programación en todas tus máquinas, en escritorio, web y móvil.",
+    heroTitle: ["Tu sistema operativo", "agéntico."],
     heroSub:
-      "Orquesta Claude Code, Codex, Antigravity, OpenCode, Grok Build y Muse Code desde un solo lugar. Usa tu propia suscripción. Haz un fork del proyecto entero.",
+      "Ejecuta Claude Code, Codex, Antigravity, OpenCode, Pi y más desde un solo panel de control en todas tus máquinas. Maestro coordina la flota, las Suites persiguen objetivos a largo plazo y una wiki que cita sus fuentes conserva lo que aprenden tus agentes.",
     downloadForMac: "Descargar para macOS",
     downloadForWindows: "Descargar para Windows",
     downloadForLinux: "Descargar para Linux",

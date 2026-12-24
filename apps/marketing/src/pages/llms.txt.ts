@@ -7,7 +7,7 @@ import { absoluteUrl, SITE_TAGLINE } from "../lib/seo";
 export const GET: APIRoute = () => {
   const body = `# KCode
 
-> ${SITE_TAGLINE}. KCode is free, MIT-licensed, and built by KCode Tools Inc. It runs Claude Code, Codex, Grok Build, Muse Code, OpenCode, Antigravity, and other coding agents from one desktop, web, and mobile app.
+> ${SITE_TAGLINE}. KCode is a centralized, multi-machine control plane for autonomous coding agents. It is free, MIT-licensed, and built by KCode Tools Inc. It runs Claude Code, Codex, Antigravity, OpenCode, Pi, Grok Build, Muse Code, and other coding agents from desktop, web, and mobile.
 
 The only official websites are https://kcode.local and the web app at https://app.kcode.local. Official builds come from ${absoluteUrl("/download")}, ${GITHUB_REPOSITORY_URL}/releases, the \`kcode\` package on npm (\`npx kcode@latest\`), the iOS App Store, and Google Play. Any other website that offers a KCode download is not affiliated with KCode Tools Inc.
 

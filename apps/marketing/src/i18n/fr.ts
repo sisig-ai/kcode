@@ -3,9 +3,10 @@ import type { Messages } from "./en";
 export const fr: Messages = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode. Le poste de pilotage open source pour agents de codage.",
+    defaultDescription:
+      "KCode est votre système d'exploitation agentique : un seul poste de pilotage pour agents de codage sur toutes vos machines, sur ordinateur, sur le web et sur mobile.",
     socialImageAlt:
-      "KCode : le poste de pilotage open source pour agents de codage, avec Claude Code, Codex, OpenCode, Grok Build, Muse Code et Antigravity.",
+      "KCode : votre système d'exploitation agentique. Un seul poste de pilotage pour chaque agent, sur chaque machine.",
     homeLabel: "Accueil KCode",
     docs: "Docs",
     webApp: "Appli web",
@@ -21,11 +22,12 @@ export const fr: Messages = {
     security: "Sécurité",
   },
   home: {
-    title: "KCode | Le poste de pilotage open source pour agents de codage",
-    description: "KCode. Le poste de pilotage open source pour agents de codage.",
-    heroTitle: ["Le poste de pilotage", "open source", "pour agents de codage."],
+    title: "KCode | Votre système d'exploitation agentique",
+    description:
+      "KCode est votre système d'exploitation agentique : un seul poste de pilotage pour agents de codage sur toutes vos machines, sur ordinateur, sur le web et sur mobile.",
+    heroTitle: ["Votre système", "d'exploitation", "agentique."],
     heroSub:
-      "Orchestrez Claude Code, Codex, Antigravity, OpenCode, Grok Build et Muse Code depuis une seule interface. Utilisez votre propre abonnement. Forkez tout le projet.",
+      "Lancez Claude Code, Codex, Antigravity, OpenCode, Pi et d'autres depuis un seul poste de pilotage, sur toutes vos machines. Maestro coordonne la flotte, les Suites poursuivent des objectifs au long cours et un wiki qui cite ses sources conserve ce que vos agents apprennent.",
     downloadForMac: "Télécharger pour macOS",
     downloadForWindows: "Télécharger pour Windows",
     downloadForLinux: "Télécharger pour Linux",

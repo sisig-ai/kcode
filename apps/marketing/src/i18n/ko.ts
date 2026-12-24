@@ -3,9 +3,10 @@ import type { Messages } from "./en";
 export const ko: Messages = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
+    defaultDescription:
+      "KCode는 나만의 에이전틱 운영체제입니다. 데스크톱, 웹, 모바일에서 모든 기기의 코딩 에이전트를 하나의 컨트롤 플레인으로 관리하세요.",
     socialImageAlt:
-      "KCode: 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인. Claude Code, Codex, OpenCode, Grok Build, Muse Code, Antigravity 지원.",
+      "KCode: 나만의 에이전틱 운영체제. 모든 기기에서 모든 에이전트를 위한 하나의 컨트롤 플레인.",
     homeLabel: "KCode 홈",
     docs: "문서",
     webApp: "웹 앱",
@@ -21,11 +22,12 @@ export const ko: Messages = {
     security: "보안",
   },
   home: {
-    title: "KCode | 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인",
-    description: "KCode. 코딩 에이전트를 위한 오픈 소스 컨트롤 플레인.",
-    heroTitle: ["코딩 에이전트를 위한", "오픈 소스", "컨트롤 플레인."],
+    title: "KCode | 나만의 에이전틱 운영체제",
+    description:
+      "KCode는 나만의 에이전틱 운영체제입니다. 데스크톱, 웹, 모바일에서 모든 기기의 코딩 에이전트를 하나의 컨트롤 플레인으로 관리하세요.",
+    heroTitle: ["나만의 에이전틱", "운영체제."],
     heroSub:
-      "Claude Code, Codex, Antigravity, OpenCode, Grok Build, Muse Code를 한 화면에서 오케스트레이션하세요. 구독은 쓰던 그대로. 통째로 포크하세요.",
+      "모든 기기를 아우르는 하나의 컨트롤 플레인에서 Claude Code, Codex, Antigravity, OpenCode, Pi 등을 실행하세요. Maestro가 여러 에이전트를 조율하고, Suites가 장기 목표를 맡으며, 출처를 인용하는 위키가 에이전트가 배운 것을 보관합니다.",
     downloadForMac: "macOS용 다운로드",
     downloadForWindows: "Windows용 다운로드",
     downloadForLinux: "Linux용 다운로드",

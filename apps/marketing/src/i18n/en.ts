@@ -3,9 +3,10 @@
 export const en = {
   layout: {
     defaultTitle: "KCode",
-    defaultDescription: "KCode. The open-source control plane for coding agents.",
+    defaultDescription:
+      "KCode is your Agentic Operating System: one control plane for coding agents across every machine, on desktop, web, and mobile.",
     socialImageAlt:
-      "KCode: the open-source control plane for coding agents, with Claude Code, Codex, OpenCode, Grok Build, Muse Code and Antigravity.",
+      "KCode: Your Agentic Operating System. One control plane for every agent, on every machine.",
     homeLabel: "KCode home",
     docs: "Docs",
     webApp: "Web app",
@@ -21,11 +22,12 @@ export const en = {
     security: "Security",
   },
   home: {
-    title: "KCode | The open-source control plane for coding agents",
-    description: "KCode. The open-source control plane for coding agents.",
-    heroTitle: ["The open-source", "control plane", "for coding agents."],
+    title: "KCode | Your Agentic Operating System",
+    description:
+      "KCode is your Agentic Operating System: one control plane for coding agents across every machine, on desktop, web, and mobile.",
+    heroTitle: ["Your Agentic", "Operating System."],
     heroSub:
-      "Orchestrate Claude Code, Codex, Antigravity, OpenCode, Grok Build, and Muse Code from one surface. Bring your own subscription. Fork the whole thing.",
+      "Run Claude Code, Codex, Antigravity, OpenCode, Pi, and more from one control plane across all your machines. Maestro coordinates the fleet, Suites carry the long goals, and a cited wiki keeps what your agents learn.",
     downloadForMac: "Download for macOS",
     downloadForWindows: "Download for Windows",
     downloadForLinux: "Download for Linux",
