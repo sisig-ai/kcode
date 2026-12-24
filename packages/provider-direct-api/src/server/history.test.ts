@@ -5,6 +5,8 @@ import {
   decodeTranscriptEntry,
   encodeTranscriptEntry,
   entriesFromTranscriptRows,
+  imageUnavailableText,
+  modelView,
   repairHistory,
   transcriptRowsForEntries,
 } from "./history.ts";
@@ -97,6 +99,50 @@ describe("repairHistory", () => {
     ];
     assert.deepEqual(repairHistory(entries), entries);
   });
+
+  it("keeps summary entries and drops tool entries that follow one", () => {
+    const entries: ReadonlyArray<TranscriptEntry> = [
+      { role: "summary", text: "earlier work", beforeTokens: 100, afterTokens: 20 },
+      { role: "user", text: "next" },
+      { role: "summary", text: "latest" },
+      toolResult("call_a", "orphan"),
+    ];
+    assert.deepEqual(repairHistory(entries), entries.slice(0, 3));
+  });
+});
+
+describe("modelView", () => {
+  it("starts at the last summary and includes it", () => {
+    const entries: ReadonlyArray<TranscriptEntry> = [
+      { role: "user", text: "old" },
+      { role: "summary", text: "first", beforeTokens: 500 },
+      { role: "summary", text: "second", afterTokens: 120 },
+      { role: "user", text: "new" },
+    ];
+    const view = modelView(entries);
+    assert.equal(view.start, 2);
+    assert.deepEqual(view.entries, entries.slice(2));
+  });
+
+  it("starts at zero when there is no summary", () => {
+    const entries: ReadonlyArray<TranscriptEntry> = [
+      { role: "user", text: "hello" },
+      assistant([], "hi"),
+    ];
+    assert.deepEqual(modelView(entries), { start: 0, entries });
+  });
+
+  it("names an unavailable image", () => {
+    assert.equal(
+      imageUnavailableText({
+        key: "attachment:1",
+        name: "diagram.png",
+        mimeType: "image/png",
+        sizeBytes: 10,
+      }),
+      "[Image diagram.png is not available to this model.]",
+    );
+  });
 });
 
 describe("transcript rows", () => {
@@ -124,5 +170,73 @@ describe("transcript rows", () => {
 
   it("rejects malformed payloads", () => {
     assert.throws(() => decodeTranscriptEntry({ role: "assistant", text: "missing calls" }));
+  });
+
+  it("round-trips images, encrypted reasoning, and summaries", () => {
+    const image = {
+      key: "attachment:img-1",
+      name: "screen.png",
+      mimeType: "image/png",
+      sizeBytes: 1200,
+    };
+    const toolImage = {
+      key: "sha256:0123456789abcdef",
+      name: "rendered.webp",
+      mimeType: "image/webp",
+      sizeBytes: 48,
+    };
+    const entries: ReadonlyArray<TranscriptEntry> = [
+      { role: "user", text: "what is this?", images: [image] },
+      {
+        role: "assistant",
+        text: "checking",
+        reasoning: [
+          { type: "thinking", text: "think", signature: "sig" },
+          { type: "redacted", data: "opaque" },
+          { type: "encrypted", id: "rs_1", data: "cipher", text: "visible summary" },
+        ],
+        toolCalls: [toolCall("call_a", "shell")],
+        model: "served-model",
+      },
+      {
+        role: "tool",
+        toolCallId: "call_a",
+        toolName: "shell",
+        output: "output",
+        isError: false,
+        images: [toolImage],
+      },
+      { role: "summary", text: "Earlier work.", beforeTokens: 5000, afterTokens: 900 },
+      { role: "summary", text: "Only text." },
+    ];
+    const rows = transcriptRowsForEntries("native-turn-2", entries);
+    assert.deepEqual(entriesFromTranscriptRows(rows), entries);
+    for (const entry of entries) {
+      assert.deepEqual(decodeTranscriptEntry(encodeTranscriptEntry(entry)), entry);
+    }
+  });
+
+  it("decodes persisted rows written before images, summaries, and encrypted reasoning", () => {
+    const oldRows: ReadonlyArray<TranscriptEntry> = [
+      { role: "user", text: "hello" },
+      {
+        role: "assistant",
+        text: "working",
+        reasoning: [
+          { type: "thinking", text: "why", signature: "sig" },
+          { type: "redacted", data: "opaque" },
+        ],
+        toolCalls: [toolCall("call_a")],
+        model: "served-model",
+      },
+      {
+        role: "tool",
+        toolCallId: "call_a",
+        toolName: "shell",
+        output: "ok",
+        isError: false,
+      },
+    ];
+    assert.deepEqual(oldRows.map(decodeTranscriptEntry), oldRows);
   });
 });

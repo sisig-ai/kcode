@@ -7,18 +7,21 @@ interface DirectApiConnectionSettings {
   readonly baseUrl: string;
   readonly apiKey: SettingsSecretValue;
   readonly authHeader?: string | undefined;
+  readonly apiMode?: string | undefined;
 }
 
 export interface DirectApiSettingsShape extends DirectApiConnectionSettings {
   readonly enabled: boolean;
   readonly maxSteps: string;
   readonly maxOutputTokens: string;
+  readonly contextWindow: string;
   readonly customModels: ReadonlyArray<CustomModelSetting>;
 }
 
 const DEFAULT_MAX_STEPS = 100;
 const MAX_STEPS_PATTERN = /^[1-9]\d{0,3}$/;
 const MAX_OUTPUT_TOKENS_PATTERN = /^[1-9]\d{0,6}$/;
+const CONTEXT_WINDOW_PATTERN = /^[1-9]\d{3,6}$/;
 
 export function directApiBaseUrlValid(baseUrl: string): boolean {
   const trimmed = baseUrl.trim();
@@ -60,6 +63,11 @@ export const parseDirectApiMaxOutputTokens = (value: string): number | undefined
   return MAX_OUTPUT_TOKENS_PATTERN.test(trimmed) ? Number(trimmed) : undefined;
 };
 
+export const parseDirectApiContextWindow = (value: string): number | undefined => {
+  const trimmed = value.trim();
+  return CONTEXT_WINDOW_PATTERN.test(trimmed) ? Number(trimmed) : undefined;
+};
+
 const authHeaderFor = (
   protocol: DirectApiProtocol,
   value: string | undefined,
@@ -74,10 +82,14 @@ export const resolveDirectApiConnection = (
   protocol: DirectApiProtocol,
   settings: DirectApiConnectionSettings,
   displayName: string | undefined,
-): DirectApiConnection => ({
-  protocol,
-  baseUrl: settings.baseUrl.trim(),
-  apiKey: Redacted.make(typeof settings.apiKey === "string" ? settings.apiKey : ""),
-  authHeader: authHeaderFor(protocol, settings.authHeader),
-  label: directApiConnectionLabel(displayName, settings.baseUrl),
-});
+): DirectApiConnection => {
+  const resolvedProtocol: DirectApiProtocol =
+    protocol === "openai" && settings.apiMode === "responses" ? "openai-responses" : protocol;
+  return {
+    protocol: resolvedProtocol,
+    baseUrl: settings.baseUrl.trim(),
+    apiKey: Redacted.make(typeof settings.apiKey === "string" ? settings.apiKey : ""),
+    authHeader: authHeaderFor(resolvedProtocol, settings.authHeader),
+    label: directApiConnectionLabel(displayName, settings.baseUrl),
+  };
+};

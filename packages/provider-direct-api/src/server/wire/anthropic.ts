@@ -48,7 +48,13 @@ export const buildAnthropicRequest = (request: ModelRequest): Record<string, unk
     if (entry === undefined) continue;
     if (entry.role === "user") {
       pushBlocks("user", [{ type: "text", text: entry.text }]);
-    } else if (entry.role === "tool") {
+      continue;
+    }
+    if (entry.role === "summary") {
+      pushBlocks("user", [{ type: "text", text: entry.text }]);
+      continue;
+    }
+    if (entry.role === "tool") {
       pushBlocks("user", [
         {
           type: "tool_result",
@@ -57,34 +63,34 @@ export const buildAnthropicRequest = (request: ModelRequest): Record<string, unk
           ...(entry.isError ? { is_error: true } : {}),
         },
       ]);
-    } else {
-      const blocks: Array<Record<string, unknown>> = [];
-      if (index >= request.currentTurnStart && entry.reasoning !== undefined) {
-        for (const block of entry.reasoning) {
-          if (block.type === "thinking") {
-            blocks.push({
-              type: "thinking",
-              thinking: block.text,
-              signature: block.signature ?? "",
-            });
-          } else {
-            blocks.push({ type: "redacted_thinking", data: block.data });
-          }
+      continue;
+    }
+    const blocks: Array<Record<string, unknown>> = [];
+    if (index >= request.currentTurnStart && entry.reasoning !== undefined) {
+      for (const block of entry.reasoning) {
+        if (block.type === "thinking") {
+          blocks.push({
+            type: "thinking",
+            thinking: block.text,
+            signature: block.signature ?? "",
+          });
+        } else if (block.type === "redacted") {
+          blocks.push({ type: "redacted_thinking", data: block.data });
         }
       }
-      if (entry.text.length > 0) {
-        blocks.push({ type: "text", text: entry.text });
-      }
-      for (const call of entry.toolCalls) {
-        blocks.push({
-          type: "tool_use",
-          id: call.id,
-          name: call.name,
-          input: parseToolInput(call.arguments),
-        });
-      }
-      pushBlocks("assistant", blocks);
     }
+    if (entry.text.length > 0) {
+      blocks.push({ type: "text", text: entry.text });
+    }
+    for (const call of entry.toolCalls) {
+      blocks.push({
+        type: "tool_use",
+        id: call.id,
+        name: call.name,
+        input: parseToolInput(call.arguments),
+      });
+    }
+    pushBlocks("assistant", blocks);
   }
 
   const body: Record<string, unknown> = {

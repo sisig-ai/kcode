@@ -40,7 +40,7 @@ export interface LoopToolInfo {
 
 export interface LoopApprovalRequest {
   readonly tool: LoopToolInfo;
-  readonly kind: "command" | "file-change";
+  readonly kind: "command" | "file-change" | "mcp-elicitation";
   readonly prompt: string;
 }
 

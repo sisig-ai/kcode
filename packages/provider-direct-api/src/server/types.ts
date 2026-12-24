@@ -4,8 +4,22 @@ import type * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
 import type * as Stream from "effect/Stream";
 
-export type DirectApiProtocol = "openai" | "anthropic";
+export type DirectApiProtocol = "openai" | "openai-responses" | "anthropic";
 export type DirectApiAuthHeader = "bearer" | "x-api-key";
+
+/** An image named in history. The bytes are never stored in the transcript. */
+export interface ImageRef {
+  /** `attachment:<attachment id>`, or `sha256:<hex>` for an image a tool returned. */
+  readonly key: string;
+  readonly name: string;
+  readonly mimeType: string; // image/png | image/jpeg | image/gif | image/webp
+  readonly sizeBytes: number;
+}
+
+export interface ImageData {
+  readonly mimeType: string;
+  readonly base64: string;
+}
 
 /** A resolved endpoint. `apiKey` is Redacted so it cannot be printed by accident. */
 export interface DirectApiConnection {
@@ -33,7 +47,7 @@ export interface ToolDefinition {
 
 /** Protocol-neutral history. This is also what is persisted. JSON-safe, already redacted. */
 export type TranscriptEntry =
-  | { readonly role: "user"; readonly text: string }
+  | { readonly role: "user"; readonly text: string; readonly images?: ReadonlyArray<ImageRef> }
   | {
       readonly role: "assistant";
       readonly text: string;
@@ -48,10 +62,23 @@ export type TranscriptEntry =
       readonly toolName: string;
       readonly output: string;
       readonly isError: boolean;
+      readonly images?: ReadonlyArray<ImageRef>;
+    }
+  | {
+      readonly role: "summary";
+      readonly text: string;
+      readonly beforeTokens?: number;
+      readonly afterTokens?: number;
     };
 export type ReasoningBlock =
   | { readonly type: "thinking"; readonly text: string; readonly signature?: string }
-  | { readonly type: "redacted"; readonly data: string };
+  | { readonly type: "redacted"; readonly data: string }
+  | {
+      readonly type: "encrypted";
+      readonly id: string;
+      readonly data: string;
+      readonly text: string;
+    };
 
 export interface TokenUsage {
   readonly inputTokens: number; // total prompt tokens INCLUDING cached ones, both protocols
@@ -68,6 +95,8 @@ export interface ModelRequest {
   readonly currentTurnStart: number;
   readonly tools: ReadonlyArray<ToolDefinition>;
   readonly maxOutputTokens: number | undefined;
+  readonly effort?: string;
+  readonly images?: ReadonlyMap<string, ImageData>;
 }
 
 export type StopReason = "stop" | "tool_calls" | "length" | "content_filter" | "unknown";
@@ -144,6 +173,9 @@ export interface ToolContext {
   readonly readablePaths: ReadonlySet<string>;
   readonly environment: NodeJS.ProcessEnv;
   readonly redact: Redact;
+  readonly elicit?: (request: ToolElicitation) => Effect.Effect<ToolElicitationAnswer>;
+  /** Undefined when the type is unsupported or the image is too large. */
+  readonly saveImage?: (image: ImageData, name: string) => ImageRef | undefined;
 }
 
 export type ToolPolicyInput = Pick<
@@ -153,13 +185,23 @@ export type ToolPolicyInput = Pick<
 
 export type ToolDecision =
   | { readonly type: "run" }
-  | { readonly type: "ask"; readonly kind: "command" | "file-change"; readonly prompt: string }
+  | {
+      readonly type: "ask";
+      readonly kind: "command" | "file-change" | "mcp-elicitation";
+      readonly prompt: string;
+      readonly appName?: string;
+    }
   | { readonly type: "deny"; readonly reason: string };
 
 export interface ToolDisplay {
-  readonly kind: "read" | "list" | "search" | "file_change" | "command" | "plan";
+  readonly kind: "read" | "list" | "search" | "file_change" | "command" | "plan" | "mcp";
   /** Path relative to cwd, search pattern, or command line. */
   readonly subject: string;
+  readonly mcp?: {
+    readonly serverName: string;
+    readonly toolName: string;
+    readonly title?: string;
+  };
 }
 
 export interface ToolResult {
@@ -180,7 +222,15 @@ export interface ToolResult {
     readonly preview?: string;
   }>;
   readonly planMarkdown?: string;
+  readonly images?: ReadonlyArray<ImageRef>;
 }
+
+export interface ToolElicitation {
+  readonly serverName: string;
+  readonly message: string;
+}
+
+export type ToolElicitationAnswer = "accept" | "decline" | "cancel";
 
 /** A call whose JSON arguments parsed and matched the tool's schema. */
 export interface PreparedToolCall {

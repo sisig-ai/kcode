@@ -7,6 +7,7 @@ import {
   directApiBaseUrlValid,
   directApiConnectionLabel,
   isDirectApiApiKeyUnresolved,
+  parseDirectApiContextWindow,
   parseDirectApiMaxOutputTokens,
   parseDirectApiMaxSteps,
   resolveDirectApiConnection,
@@ -63,6 +64,45 @@ describe("direct API connection", () => {
     expect(parseDirectApiMaxSteps("10000")).toBe(100);
     expect(parseDirectApiMaxOutputTokens("")).toBeUndefined();
     expect(parseDirectApiMaxOutputTokens("0")).toBeUndefined();
+  });
+
+  it("parses context windows and maps the OpenAI responses API mode", () => {
+    expect(parseDirectApiContextWindow("")).toBeUndefined();
+    expect(parseDirectApiContextWindow("999")).toBeUndefined();
+    expect(parseDirectApiContextWindow("1000")).toBe(1000);
+    expect(parseDirectApiContextWindow(" 128000 ")).toBe(128000);
+    expect(parseDirectApiContextWindow("9999999")).toBe(9999999);
+    expect(parseDirectApiContextWindow("10000000")).toBeUndefined();
+    expect(parseDirectApiContextWindow("0")).toBeUndefined();
+
+    const chat = resolveDirectApiConnection(
+      "openai",
+      decodeOpenAI({ baseUrl: "https://api.test/v1" }),
+      undefined,
+    );
+    expect(chat.protocol).toBe("openai");
+    const responses = resolveDirectApiConnection(
+      "openai",
+      decodeOpenAI({ baseUrl: "https://api.test/v1", apiMode: "responses" }),
+      undefined,
+    );
+    expect(responses.protocol).toBe("openai-responses");
+    expect(responses.authHeader).toBe("bearer");
+    const anthropicBase = decodeAnthropic({ baseUrl: "https://api.test" });
+    const anthropic = resolveDirectApiConnection(
+      "anthropic",
+      { ...anthropicBase, apiMode: "responses" },
+      undefined,
+    );
+    expect(anthropic.protocol).toBe("anthropic");
+  });
+
+  it("defaults new settings fields when decoding old settings", () => {
+    const openai = decodeOpenAI({ baseUrl: "https://api.test/v1" });
+    expect(openai.apiMode).toBe("chat");
+    expect(openai.contextWindow).toBe("");
+    const anthropic = decodeAnthropic({ baseUrl: "https://api.test" });
+    expect(anthropic.contextWindow).toBe("");
   });
 
   it("treats an unresolved secret reference as a missing key", () => {

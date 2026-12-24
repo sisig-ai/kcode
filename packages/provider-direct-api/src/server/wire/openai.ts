@@ -39,28 +39,34 @@ export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknow
     if (entry === undefined) continue;
     if (entry.role === "user") {
       messages.push({ role: "user", content: entry.text });
-    } else if (entry.role === "tool") {
+      continue;
+    }
+    if (entry.role === "summary") {
+      messages.push({ role: "user", content: entry.text });
+      continue;
+    }
+    if (entry.role === "tool") {
       messages.push({
         role: "tool",
         tool_call_id: entry.toolCallId,
         content: entry.output,
       });
-    } else {
-      const message: Record<string, unknown> = {
-        role: "assistant",
-        content: entry.text === "" && entry.toolCalls.length > 0 ? null : entry.text,
-      };
-      const reasoning = index >= request.currentTurnStart ? reasoningText(entry.reasoning) : "";
-      if (reasoning.length > 0) message.reasoning_content = reasoning;
-      if (entry.toolCalls.length > 0) {
-        message.tool_calls = entry.toolCalls.map((call) => ({
-          id: call.id,
-          type: "function",
-          function: { name: call.name, arguments: call.arguments },
-        }));
-      }
-      messages.push(message);
+      continue;
     }
+    const message: Record<string, unknown> = {
+      role: "assistant",
+      content: entry.text === "" && entry.toolCalls.length > 0 ? null : entry.text,
+    };
+    const reasoning = index >= request.currentTurnStart ? reasoningText(entry.reasoning) : "";
+    if (reasoning.length > 0) message.reasoning_content = reasoning;
+    if (entry.toolCalls.length > 0) {
+      message.tool_calls = entry.toolCalls.map((call) => ({
+        id: call.id,
+        type: "function",
+        function: { name: call.name, arguments: call.arguments },
+      }));
+    }
+    messages.push(message);
   }
 
   const body: Record<string, unknown> = {

@@ -12,6 +12,14 @@ import * as Schema from "effect/Schema";
 
 const MAX_OUTPUT_TOKENS_PATTERN = /^(?:|[1-9]\d{0,6})$/;
 const MAX_STEPS_PATTERN = /^(?:|[1-9]\d{0,3})$/;
+const CONTEXT_WINDOW_PATTERN = /^(?:|[1-9]\d{3,6})$/;
+
+const OPENAI_API_MODES = [
+  { value: "chat", label: "Chat Completions" },
+  { value: "responses", label: "Responses API" },
+] as const satisfies ReadonlyArray<ProviderSettingsFormOption>;
+
+const OpenAIApiMode = Schema.Literals(OPENAI_API_MODES.map((option) => option.value));
 
 const ANTHROPIC_AUTH_HEADERS = [
   { value: "x-api-key", label: "x-api-key header" },
@@ -58,6 +66,17 @@ export const OpenAICompatibleSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    contextWindow: TrimmedString.check(Schema.isPattern(CONTEXT_WINDOW_PATTERN)).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Context window (tokens)",
+        description:
+          "KCode compacts the conversation at 80% of this. Leave empty to use what the endpoint reports, or 128,000.",
+        providerSettingsForm: {
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
     maxSteps: TrimmedString.check(Schema.isPattern(MAX_STEPS_PATTERN)).pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -68,13 +87,24 @@ export const OpenAICompatibleSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    apiMode: OpenAIApiMode.pipe(
+      Schema.withDecodingDefault(Effect.succeed("chat" as const)),
+      Schema.annotateKey({
+        title: "API",
+        providerSettingsForm: {
+          control: "select",
+          options: OPENAI_API_MODES,
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
     customModels: Schema.Array(CustomModelSetting).pipe(
       Schema.withDecodingDefault(Effect.succeed([])),
       Schema.annotateKey({ providerSettingsForm: { hidden: true } }),
     ),
   },
   {
-    order: ["baseUrl", "apiKey", "maxOutputTokens", "maxSteps"],
+    order: ["baseUrl", "apiKey", "apiMode", "maxOutputTokens", "contextWindow", "maxSteps"],
   },
 );
 export type OpenAICompatibleSettings = typeof OpenAICompatibleSettings.Type;
@@ -128,6 +158,17 @@ export const AnthropicCompatibleSettings = makeProviderSettingsSchema(
         },
       }),
     ),
+    contextWindow: TrimmedString.check(Schema.isPattern(CONTEXT_WINDOW_PATTERN)).pipe(
+      Schema.withDecodingDefault(Effect.succeed("")),
+      Schema.annotateKey({
+        title: "Context window (tokens)",
+        description:
+          "KCode compacts the conversation at 80% of this. Leave empty to use what the endpoint reports, or 128,000.",
+        providerSettingsForm: {
+          clearWhenEmpty: "omit",
+        },
+      }),
+    ),
     maxSteps: TrimmedString.check(Schema.isPattern(MAX_STEPS_PATTERN)).pipe(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
@@ -144,7 +185,7 @@ export const AnthropicCompatibleSettings = makeProviderSettingsSchema(
     ),
   },
   {
-    order: ["baseUrl", "apiKey", "authHeader", "maxOutputTokens", "maxSteps"],
+    order: ["baseUrl", "apiKey", "authHeader", "maxOutputTokens", "contextWindow", "maxSteps"],
   },
 );
 export type AnthropicCompatibleSettings = typeof AnthropicCompatibleSettings.Type;

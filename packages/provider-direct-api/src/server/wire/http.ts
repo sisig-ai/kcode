@@ -69,18 +69,18 @@ export const endpointUrl = (
     url.search = "";
     url.hash = "";
     let pathname = url.pathname.replace(/\/+$/u, "");
-    if (connection.protocol === "openai") {
-      if (pathname.endsWith("/chat/completions")) {
-        pathname = pathname.slice(0, -"/chat/completions".length);
-      }
-      url.pathname = `${pathname}${kind === "generate" ? "/chat/completions" : "/models"}`;
-    } else {
+    if (connection.protocol === "anthropic") {
       if (pathname.endsWith("/v1/messages")) {
         pathname = pathname.slice(0, -"/v1/messages".length);
       } else if (pathname.endsWith("/v1")) {
         pathname = pathname.slice(0, -"/v1".length);
       }
       url.pathname = `${pathname}${kind === "generate" ? "/v1/messages" : "/v1/models"}`;
+    } else {
+      if (pathname.endsWith("/chat/completions")) {
+        pathname = pathname.slice(0, -"/chat/completions".length);
+      }
+      url.pathname = `${pathname}${kind === "generate" ? "/chat/completions" : "/models"}`;
     }
     return Effect.succeed(url.toString());
   });

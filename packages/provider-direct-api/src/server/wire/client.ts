@@ -94,15 +94,17 @@ export const makeDirectApiClient = Effect.fn("DirectApiClient.make")(function* (
           Effect.gen(function* () {
             const url = yield* endpointUrl(connection, "generate", redact);
             const body =
-              connection.protocol === "openai"
-                ? buildOpenAIRequest(request)
-                : buildAnthropicRequest(request);
+              connection.protocol === "anthropic"
+                ? buildAnthropicRequest(request)
+                : buildOpenAIRequest(request);
             const httpRequest = HttpClientRequest.post(url).pipe(
               HttpClientRequest.setHeaders(requestHeaders(connection, "text/event-stream")),
               HttpClientRequest.bodyJsonUnsafe(body),
             );
             const decoder =
-              connection.protocol === "openai" ? createOpenAIDecoder() : createAnthropicDecoder();
+              connection.protocol === "anthropic"
+                ? createAnthropicDecoder()
+                : createOpenAIDecoder();
             return streamAttempt({
               client: httpClient,
               request: httpRequest,
@@ -156,9 +158,9 @@ export const makeDirectApiClient = Effect.fn("DirectApiClient.make")(function* (
           });
         }
         const listed =
-          connection.protocol === "openai"
-            ? parseOpenAIModels(decoded.value)
-            : parseAnthropicModels(decoded.value);
+          connection.protocol === "anthropic"
+            ? parseAnthropicModels(decoded.value)
+            : parseOpenAIModels(decoded.value);
         return listed.filter((model) => redact(model.id) === model.id);
       }),
     );

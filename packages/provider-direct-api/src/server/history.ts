@@ -1,7 +1,7 @@
 import type { ProviderTranscriptRow } from "@kcode/provider-core/server/ProviderHost";
 import * as Schema from "effect/Schema";
 
-import type { ToolCall, TranscriptEntry } from "./types.ts";
+import type { ImageRef, ToolCall, TranscriptEntry } from "./types.ts";
 
 export const INTERRUPTED_TOOL_OUTPUT =
   "This tool call was interrupted before it finished. Its effects are unknown.";
@@ -10,6 +10,13 @@ const ToolCallSchema = Schema.Struct({
   id: Schema.String,
   name: Schema.String,
   arguments: Schema.String,
+});
+
+const ImageRefSchema = Schema.Struct({
+  key: Schema.String,
+  name: Schema.String,
+  mimeType: Schema.String,
+  sizeBytes: Schema.Number,
 });
 
 const ReasoningBlockSchema = Schema.Union([
@@ -22,12 +29,19 @@ const ReasoningBlockSchema = Schema.Union([
     type: Schema.Literal("redacted"),
     data: Schema.String,
   }),
+  Schema.Struct({
+    type: Schema.Literal("encrypted"),
+    id: Schema.String,
+    data: Schema.String,
+    text: Schema.String,
+  }),
 ]);
 
 export const TranscriptEntrySchema: Schema.Codec<TranscriptEntry> = Schema.Union([
   Schema.Struct({
     role: Schema.Literal("user"),
     text: Schema.String,
+    images: Schema.optional(Schema.Array(ImageRefSchema)),
   }),
   Schema.Struct({
     role: Schema.Literal("assistant"),
@@ -42,6 +56,13 @@ export const TranscriptEntrySchema: Schema.Codec<TranscriptEntry> = Schema.Union
     toolName: Schema.String,
     output: Schema.String,
     isError: Schema.Boolean,
+    images: Schema.optional(Schema.Array(ImageRefSchema)),
+  }),
+  Schema.Struct({
+    role: Schema.Literal("summary"),
+    text: Schema.String,
+    beforeTokens: Schema.optional(Schema.Number),
+    afterTokens: Schema.optional(Schema.Number),
   }),
 ]) as unknown as Schema.Codec<TranscriptEntry>;
 
@@ -61,6 +82,23 @@ export const transcriptRowsForEntries = (
 export const entriesFromTranscriptRows = (
   rows: ReadonlyArray<ProviderTranscriptRow>,
 ): ReadonlyArray<TranscriptEntry> => rows.map((row) => decodeTranscriptEntry(row.payload));
+
+/** The entries the model sees: from the last summary on. `start` is its index in `entries`. */
+export const modelView = (
+  entries: ReadonlyArray<TranscriptEntry>,
+): { readonly start: number; readonly entries: ReadonlyArray<TranscriptEntry> } => {
+  let start = 0;
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    if (entries[index]!.role === "summary") {
+      start = index;
+      break;
+    }
+  }
+  return { start, entries: entries.slice(start) };
+};
+
+export const imageUnavailableText = (ref: ImageRef): string =>
+  `[Image ${ref.name} is not available to this model.]`;
 
 type AssistantEntry = Extract<TranscriptEntry, { readonly role: "assistant" }>;
 type ToolEntry = Extract<TranscriptEntry, { readonly role: "tool" }>;
@@ -102,7 +140,7 @@ export const repairHistory = (
   while (index < entries.length) {
     const entry = entries[index]!;
     index += 1;
-    if (entry.role === "user") {
+    if (entry.role === "user" || entry.role === "summary") {
       repaired.push(entry);
       continue;
     }
