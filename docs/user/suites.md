@@ -2,7 +2,7 @@
 
 A Suite is a goal with an agent that keeps pushing it: one coordinator chat (the **Suite agent**), the threads it starts or takes in, a memory of its own, and shared **Artifacts** (markdown documents). Use one when work runs across several threads and days and you want one place that holds the plan and the state.
 
-Suites belong to one linked machine at a time; [move one to another machine](./suite-transplant.md) when the work should live there. They are available on web and desktop.
+Suites belong to one linked machine at a time; [move one to another machine](./suite-transplant.md) when the work should live there. They are available on web, desktop, and mobile; the mobile app has [some limits](#limits).
 
 ## Create a Suite
 
@@ -80,4 +80,4 @@ Turn on **Show archived suites** (the ⋯ menu in the Suites header, or **Settin
 
 - One Suite agent chat per Suite. Long-running work relies on memory and Artifacts rather than a longer conversation.
 - A Suite's threads can run on [linked machines](./remote-access.md#link-another-environment). Their Artifacts are mirrored there, so an edit on a linked machine reaches the Suite within seconds, and two edits of one Artifact at the same moment can leave a `(conflict)` copy. Threads on a linked machine share the Suite's Artifacts and memory; changes made while the Suite's machine is away arrive when it returns.
-- Mobile has no Suite view yet: Suite threads appear as ordinary threads, and Suite agent chats stay hidden.
+- Mobile has no Kanban board and no Suite wiki. It has Suites on Home, the Suite chat, Suite creation, and screens for Needs you, Threads, Artifacts, Memories, Commitments, and Autonomy.

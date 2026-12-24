@@ -1,5 +1,7 @@
 # KCode docs
 
+KCode is your Agentic Operating System: a centralized, multi-machine control plane for autonomous coding agents.
+
 ## Using KCode
 
 New to KCode? Start with the **[User Guide & Index](./user/README.md)** for how KCode works, prerequisites, expectations, and the complete directory of feature guides.

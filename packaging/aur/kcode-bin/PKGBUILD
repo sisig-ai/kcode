@@ -3,7 +3,7 @@
 pkgname=kcode-bin
 pkgver=0.1.7
 pkgrel=1
-pkgdesc='Desktop control surface for local coding agents'
+pkgdesc='Agentic operating system for coding agents across your machines'
 arch=('x86_64' 'aarch64')
 url='https://github.com/kcode/kcode'
 license=('MIT')
@@ -90,7 +90,7 @@ EOF
   install -Dm644 /dev/stdin "$pkgdir/usr/share/applications/kcode.desktop" <<'EOF'
 [Desktop Entry]
 Name=KCode
-Comment=Desktop control surface for local coding agents
+Comment=Agentic operating system for coding agents across your machines
 Exec=kcode %U
 TryExec=kcode
 Terminal=false

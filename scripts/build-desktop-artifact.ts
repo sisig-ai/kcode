@@ -3042,7 +3042,7 @@ export const createBuildConfig = Effect.fn("createBuildConfig")(function* (
       executableName: "kcode",
       icon: "icons",
       category: "Development",
-      synopsis: "Desktop GUI for coding agents",
+      synopsis: "Your Agentic Operating System",
       maintainer: "KCode Tools <hello@kcode.local>",
       protocols: [
         {
@@ -4170,7 +4170,7 @@ const buildDesktopArtifactUnlocked = Effect.fn("buildDesktopArtifactUnlocked")(f
     private: true,
     packageManager: rootPackageJson.packageManager,
     description:
-      "KCode is an open-source desktop app for coding agents. Work with your existing agent subscriptions, review code changes, and run commands in your projects. Connect from desktop, web, or mobile to continue working remotely.",
+      "KCode is a centralized, multi-machine control plane for autonomous coding agents. Maestro coordinates work across projects and machines, Suites carry long-running goals, and a shared wiki, memories, and Artifacts keep what your agents learn. Bring your existing agent subscriptions, review code changes, and run commands in your projects from desktop, web, or mobile.",
     license: "MIT",
     homepage: "https://kcode.local",
     author: "KCode Tools",

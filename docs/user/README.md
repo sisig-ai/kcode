@@ -9,7 +9,7 @@ Welcome to KCode. This guide explains how KCode works, what you need before star
 
 ## How KCode works
 
-KCode is an open-source control plane for coding agents. It gives the coding agents already installed on your computer (or server) one fast, unified interface across **desktop**, **web** (`app.kcode.local` or local), and **mobile** (iOS and Android).
+KCode is your Agentic Operating System: a centralized, multi-machine control plane for autonomous coding agents. It drives the agents already installed on your computer (or server) and brings them together on **desktop**, **web** (`app.kcode.local` or local), and **mobile** (iOS and Android).
 
 ![Desktop, web, and phone clients connect to the KCode server on your host, which drives the coding agents installed there; agents talk directly to your provider](./images/how-it-works.svg)
 
@@ -19,6 +19,8 @@ KCode is an open-source control plane for coding agents. It gives the coding age
 - **KCode is not a harness on its own**: It drives the agent harnesses you already have—Claude Code, Codex, Grok Build, Google Antigravity, OpenCode, Kiro, Pi, Muse Code, fx, or any [ACP](./providers-acp.md) agent. You can switch providers or models mid-thread and even let one agent delegate tasks to another.
 - **Projects**: A project points to a folder on an environment (a single Git repo, a [multi-repo folder](./multi-repo-projects.md), or a plain folder). You can also start scratch threads [without a project](./thread-sidebar.md#start-without-a-project).
 - **Threads & Worktrees**: Each task gets its own **thread**. Run a thread in the project's main checkout, or choose **New worktree** to give it an isolated Git branch and working directory so multiple agents can work in parallel without stepping on each other.
+- **Maestro**: The coordinator across all your projects and linked machines. It starts, steers, and reads threads for you, and never edits files itself.
+- **Suites**: Goals that run across several threads and days. Each [Suite](./suites.md) has its own agent, member threads, Kanban board, commitments, and a shared record of [wiki](./suite-wiki.md) pages, memories, and Artifacts.
 - **Permission modes**: Control per thread whether an agent asks before acting (**Supervised**), auto-approves file edits (**Auto-accept edits**), uses provider auto-review (**Auto**), or runs without prompts (**Full access**).
 
 ## Prerequisites and expectations

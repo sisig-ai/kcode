@@ -32,7 +32,7 @@ function sidebarFromReadme() {
 export default defineConfig({
   title: "KCode Docs",
   description:
-    "How to install, use, and run KCode, the open-source control plane for coding agents.",
+    "How to install, use, and run KCode, your Agentic Operating System for coding agents.",
   logo: { image: "/logo.svg", text: "Code", href: "https://kcode.local" },
   github: { owner: "kcode", repo: "kcode", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },

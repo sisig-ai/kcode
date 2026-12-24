@@ -26,6 +26,7 @@ Conflict rules:
 - Files KCode deleted on purpose (telemetry, deleted sidebar pieces) stay deleted.
 - Regenerate `pnpm-lock.yaml` from the renamed target's lockfile, then run `vp i`. Do not merge the lockfile by hand.
 - Regenerate the i18n catalogs with `vp run i18n:generate` inside each of `apps/web`, `apps/mobile`, and `apps/desktop`, then check them with `vp run i18n:check` at the repo root. Resolve catalog conflicts by union: take KCode's file and add each key only upstream has, with KCode's value winning on shared keys, then regenerate. Fix compile errors in the merged source first because `gt generate` skips unparseable files and keeps stale keys (its output must not contain `Error parsing file`), and fill a new key that still holds English in a locale file from the same English text under a different key in upstream's or KCode's older catalog, since keys hash the English text and upstream hashed some messages before the product rename.
+- Brand copy (README, marketing strings, app and package descriptions) keeps KCode's version: "Your Agentic Operating System". Upstream's tagline never replaces it.
 
 Before the branch is shared, collapse the work into one merge commit whose parents are KCode's `main` and the renamed target. History then shows one clean merge and no commit with conflict markers.
 

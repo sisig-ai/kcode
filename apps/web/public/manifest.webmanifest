@@ -2,6 +2,7 @@
   "id": "/",
   "name": "KCode",
   "short_name": "KCode",
+  "description": "Your Agentic Operating System",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",

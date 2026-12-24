@@ -1,9 +1,9 @@
 # KCode telemetry removal inventory
 
-KCode is T3 Code with **zero telemetry**: no code path collects or transmits
-usage, diagnostic, or identifying data to any external service. This inventory
-records what was removed at fork time so future upstream merges can re-check it
-(step 3 of the `/update-from-upstream` skill).
+KCode has **zero telemetry**: no code path collects or transmits usage,
+diagnostic, or identifying data to any external service. This inventory records
+what was removed from the upstream T3 Code source at fork time so future
+upstream merges can re-check it (step 3 of the `/update-from-upstream` skill).
 
 ## Removed at fork time (commit "remove all telemetry")
 
