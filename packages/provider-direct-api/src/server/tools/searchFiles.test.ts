@@ -247,6 +247,19 @@ describe("search_files", () => {
         });
         expect(globPath.isError).toBe(false);
         expect(globPath.output).toBe(":(glob)*:1:needle glob");
+
+        const attachments = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-search-attach-" });
+        const attachmentPath = path.join(attachments, "note.txt");
+        yield* fs.writeFileString(attachmentPath, "needle attached\n");
+        yield* fs.writeFileString(path.join(attachments, "other.txt"), "needle sibling\n");
+        const attached = yield* runTool(
+          runtime,
+          { ...context, readablePaths: new Set([attachmentPath]) },
+          "search_files",
+          { pattern: "needle", path: attachmentPath, literal: true },
+        );
+        expect(attached.isError).toBe(false);
+        expect(attached.output).toBe(`${attachmentPath}:1:needle attached`);
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );

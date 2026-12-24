@@ -2025,30 +2025,30 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         return created.providerThread;
       });
 
-      const resumeThreadImpl = Effect.fn("DirectApiAdapter.resumeThread")(function* (
-        args: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]>[0],
-      ) {
-        const threadId = args.threadId ?? args.providerThread.appThreadId ?? input.threadId;
+      const attachThread = Effect.fnUntraced(function* (
+        providerThread: OrchestrationV2ProviderThread,
+        threadId: ThreadId,
+      ): Effect.fn.Return<OrchestrationV2ProviderThread, string> {
         if (
           threadState !== undefined &&
-          threadState.providerThread.id === args.providerThread.id &&
-          threadState.nativeThreadId === args.providerThread.nativeThreadRef?.nativeId
+          threadState.providerThread.id === providerThread.id &&
+          threadState.nativeThreadId === providerThread.nativeThreadRef?.nativeId
         ) {
           return threadState.providerThread;
         }
         if (
-          args.providerThread.driver !== driver ||
-          args.providerThread.providerInstanceId !== options.instanceId
+          providerThread.driver !== driver ||
+          providerThread.providerInstanceId !== options.instanceId
         ) {
           return yield* Effect.fail("Provider thread belongs to another provider instance.");
         }
-        if (threadState !== undefined && threadState.providerThread.id !== args.providerThread.id) {
+        if (threadState !== undefined && threadState.providerThread.id !== providerThread.id) {
           return yield* Effect.fail("This provider session already hosts another thread.");
         }
         if (active !== undefined || startReserved) {
           return yield* Effect.fail("Cannot replace the provider thread while a turn is active.");
         }
-        const loaded = yield* loadThread(args.providerThread, threadId);
+        const loaded = yield* loadThread(providerThread, threadId);
         threadState = loaded;
         yield* emit({
           type: "provider_thread.updated",
@@ -2056,6 +2056,13 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           providerThread: loaded.providerThread,
         });
         return loaded.providerThread;
+      });
+
+      const resumeThreadImpl = Effect.fn("DirectApiAdapter.resumeThread")(function* (
+        args: Parameters<ProviderAdapter.ProviderAdapterSessionRuntime["resumeThread"]>[0],
+      ) {
+        const threadId = args.threadId ?? args.providerThread.appThreadId ?? input.threadId;
+        return yield* attachThread(args.providerThread, threadId);
       });
 
       const runtime: ProviderAdapter.ProviderAdapterSessionRuntime = {
@@ -2254,11 +2261,14 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         readThreadSnapshot: Effect.fn("DirectApiAdapter.readThreadSnapshot")(
           function* (args) {
             if (threadState === undefined) {
-              return yield* protocolError("No provider thread is attached to this session.");
+              yield* attachThread(
+                args.providerThread,
+                args.providerThread.appThreadId ?? input.threadId,
+              );
             }
             const mismatch = validateProviderThread(args.providerThread);
             if (mismatch !== undefined) return yield* protocolError(mismatch);
-            return yield* buildSnapshot(threadState);
+            return yield* buildSnapshot(threadState!);
           },
           (effect, args) =>
             effect.pipe(
@@ -2278,11 +2288,14 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
               return yield* protocolError("Cannot roll back while a turn is active.");
             }
             if (threadState === undefined) {
-              return yield* protocolError("No provider thread is attached to this session.");
+              yield* attachThread(
+                args.providerThread,
+                args.providerThread.appThreadId ?? input.threadId,
+              );
             }
             const mismatch = validateProviderThread(args.providerThread);
             if (mismatch !== undefined) return yield* protocolError(mismatch);
-            const state = threadState;
+            const state = threadState!;
             if (args.target.type === "thread_start") {
               yield* providerHost.transcripts
                 .truncateAfterTurn(state.key, null)

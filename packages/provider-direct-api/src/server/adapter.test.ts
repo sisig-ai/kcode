@@ -1,5 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import {
+  CheckpointId,
   ContextHandoffId,
   ProviderDriverKind,
   ProviderInstanceId,
@@ -395,6 +396,145 @@ describe("DirectApiAdapter", () => {
         assert.instanceOf(
           Cause.squash(exit.cause),
           ProviderAdapter.ProviderAdapterResumeThreadError,
+        );
+      }
+    }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),
+  );
+
+  it.effect("attaches the given thread on direct rollback and snapshot in a fresh session", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-attach-ops-" });
+      const threadId = ThreadId.make("thread:harness:openaiCompatibleApi");
+      const fake1 = yield* makeFake({
+        scripts: [
+          reply("first answer", { model: "served-model", usage: usage() }),
+          reply("second answer", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const adapter1 = yield* makeAdapter({ fake: fake1 });
+      const harness1 = yield* AdapterHarness.open(adapter1, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const thread1 = yield* harness1.ensureThread();
+      const first = yield* thread1.turn("First question");
+      const second = yield* thread1.turn("Second question");
+      assert.equal(first.terminal.status, "completed");
+      assert.equal(second.terminal.status, "completed");
+      const providerThread = thread1.currentProviderThread();
+      const turns = harness1
+        .providerTurns()
+        .filter((turn) => turn.providerThreadId === providerThread.id);
+      const firstTurn = turns.find((turn) => turn.id === first.terminal.providerTurnId);
+      assert.isDefined(firstTurn);
+
+      const fake2 = yield* makeFake();
+      const adapter2 = yield* makeAdapter({ fake: fake2 });
+      const harness2 = yield* AdapterHarness.open(adapter2, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const snapshot = yield* harness2.session.readThreadSnapshot({ providerThread });
+      assert.equal(snapshot.providerThread.id, providerThread.id);
+      assert.deepEqual(
+        snapshot.messages.map((message) => `${message.role}:${message.text}`),
+        [
+          "user:First question",
+          "assistant:first answer",
+          "user:Second question",
+          "assistant:second answer",
+        ],
+      );
+      yield* harness2.awaitEventOf(
+        "provider_thread.updated",
+        (event) => event.providerThread.id === providerThread.id,
+      );
+
+      const missingThread = {
+        ...providerThread,
+        id: IdAllocator.derive.providerThread({
+          driver: DRIVER,
+          providerInstanceId: INSTANCE,
+          nativeThreadId: "missing-native-thread",
+        }),
+        nativeThreadRef: {
+          driver: DRIVER,
+          nativeId: "missing-native-thread",
+          strength: "strong" as const,
+        },
+      };
+      const fake3 = yield* makeFake({
+        scripts: [reply("third answer", { model: "served-model", usage: usage() })],
+      });
+      const adapter3 = yield* makeAdapter({ fake: fake3 });
+      const harness3 = yield* AdapterHarness.open(adapter3, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const rolledBack = yield* harness3.session.rollbackThread({
+        providerThread,
+        target: {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint:rollback:1"),
+          appRunOrdinal: 1,
+          providerTurn: firstTurn!,
+        },
+        providerThreadTurns: turns,
+      });
+      assert.equal(rolledBack.providerThread.id, providerThread.id);
+      assert.deepEqual(
+        rolledBack.messages.map((message) => `${message.role}:${message.text}`),
+        ["user:First question", "assistant:first answer"],
+      );
+      const thread3 = yield* harness3.ensureThread({
+        threadId,
+        existingProviderThread: rolledBack.providerThread,
+      });
+      const third = yield* thread3.turn("Third question");
+      assert.equal(third.terminal.status, "completed");
+      assert.deepEqual(
+        fake3.requests[0]!.entries.map((entry) =>
+          entry.role === "user"
+            ? `u:${entry.text}`
+            : entry.role === "assistant"
+              ? `assistant:${entry.text}`
+              : entry.role,
+        ),
+        ["u:First question", "assistant:first answer", "u:Third question"],
+      );
+
+      const fake4 = yield* makeFake();
+      const adapter4 = yield* makeAdapter({ fake: fake4 });
+      const harness4 = yield* AdapterHarness.open(adapter4, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      yield* harness4.ensureThread({ threadId });
+      const otherThread = yield* Effect.exit(
+        harness4.session.readThreadSnapshot({ providerThread }),
+      );
+      assert.isTrue(Exit.isFailure(otherThread));
+
+      const fake5 = yield* makeFake();
+      const adapter5 = yield* makeAdapter({ fake: fake5 });
+      const harness5 = yield* AdapterHarness.open(adapter5, {
+        cwd,
+        model: "requested-model",
+        threadId,
+      });
+      const missing = yield* Effect.exit(
+        harness5.session.readThreadSnapshot({ providerThread: missingThread }),
+      );
+      assert.isTrue(Exit.isFailure(missing));
+      if (Exit.isFailure(missing)) {
+        assert.instanceOf(
+          Cause.squash(missing.cause),
+          ProviderAdapter.ProviderAdapterReadThreadSnapshotError,
         );
       }
     }).pipe(Effect.scoped, Effect.provide(AdapterHarness.testLayer())),

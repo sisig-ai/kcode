@@ -480,6 +480,7 @@ function parseGitGrepOutput(input: {
   readonly context: ToolContext;
   readonly path: Path.Path;
   readonly baseDirectory: string;
+  readonly target: string;
   readonly matchesGlob: (relativePath: string) => boolean;
 }): { readonly matches: ReadonlyArray<SearchMatch>; readonly cut: boolean } {
   const matches: Array<SearchMatch> = [];
@@ -497,7 +498,9 @@ function parseGitGrepOutput(input: {
     const lineNumber = Number(parts[1]);
     const text = parts.slice(2).join("\0");
     const absolute = input.path.resolve(input.baseDirectory, relativePath);
-    if (!withinWorkspaceRoots(absolute, input.context, input.path)) continue;
+    if (!withinWorkspaceRoots(absolute, input.context, input.path) && absolute !== input.target) {
+      continue;
+    }
     matches.push({
       path: input.context.redact(displayFromAbsolute(absolute, input.context.cwd, input.path)),
       line: Number.isFinite(lineNumber) ? lineNumber : 0,
@@ -650,6 +653,7 @@ export const prepareSearchFiles = Effect.fn("tools.prepareSearchFiles")(function
             context,
             path,
             baseDirectory,
+            target,
             matchesGlob,
           });
           if (parsed.matches.length === 0) {
