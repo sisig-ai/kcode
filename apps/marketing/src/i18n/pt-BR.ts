@@ -4,7 +4,7 @@ export const ptBR: Messages = {
   layout: {
     defaultTitle: "KCode",
     defaultDescription:
-      "KCode é o seu sistema operacional agêntico: um único painel de controle para agentes de programação em todas as suas máquinas, no desktop, na web e no celular.",
+      "O KCode é o seu sistema operacional agêntico: um único painel de controle para agentes de programação em todas as suas máquinas, no desktop, na web e no celular.",
     socialImageAlt:
       "KCode: seu sistema operacional agêntico. Um único painel de controle para cada agente, em cada máquina.",
     homeLabel: "Página inicial do KCode",
@@ -24,10 +24,10 @@ export const ptBR: Messages = {
   home: {
     title: "KCode | Seu sistema operacional agêntico",
     description:
-      "KCode é o seu sistema operacional agêntico: um único painel de controle para agentes de programação em todas as suas máquinas, no desktop, na web e no celular.",
+      "O KCode é o seu sistema operacional agêntico: um único painel de controle para agentes de programação em todas as suas máquinas, no desktop, na web e no celular.",
     heroTitle: ["Seu sistema operacional", "agêntico."],
     heroSub:
-      "Execute Claude Code, Codex, Antigravity, OpenCode, Pi e outros a partir de um único painel de controle, em todas as suas máquinas. O Maestro coordena a frota, as Suites perseguem objetivos de longo prazo e uma wiki que cita as fontes guarda o que seus agentes aprendem.",
+      "Execute Claude Code, Codex, Antigravity, OpenCode, Pi e outros a partir de um único painel de controle, em todas as suas máquinas. O Maestro coordena seus agentes, as Suites perseguem objetivos de longo prazo e uma wiki que cita as fontes guarda o que eles aprendem.",
     downloadForMac: "Baixar para macOS",
     downloadForWindows: "Baixar para Windows",
     downloadForLinux: "Baixar para Linux",

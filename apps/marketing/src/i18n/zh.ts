@@ -26,7 +26,7 @@ export const zh: Messages = {
       "KCode 是你的智能体操作系统：一个控制中心，在桌面端、网页端和移动端管理所有设备上的编程智能体。",
     heroTitle: ["你的智能体", "操作系统。"],
     heroSub:
-      "用一个控制中心，在你的所有设备上运行 Claude Code、Codex、Antigravity、OpenCode、Pi 等。Maestro 统筹所有智能体，Suites 承担长期目标，引用来源的 Wiki 保存智能体学到的东西。",
+      "用一个控制中心，在你的所有设备上运行 Claude Code、Codex、Antigravity、OpenCode、Pi 等。Maestro 统筹所有智能体，Suites 承担长期目标，标注来源的 Wiki 保存智能体学到的东西。",
     downloadForMac: "下载 macOS 版",
     downloadForWindows: "下载 Windows 版",
     downloadForLinux: "下载 Linux 版",

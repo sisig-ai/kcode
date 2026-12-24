@@ -31,8 +31,7 @@ function sidebarFromReadme() {
 
 export default defineConfig({
   title: "KCode Docs",
-  description:
-    "How to install, use, and run KCode, your Agentic Operating System for coding agents.",
+  description: "How to install, use, and run KCode, your Agentic Operating System.",
   logo: { image: "/logo.svg", text: "Code", href: "https://kcode.local" },
   github: { owner: "kcode", repo: "kcode", dir: "apps/docs" },
   theme: { mode: "dark", toggle: false },

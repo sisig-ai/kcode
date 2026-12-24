@@ -27,7 +27,7 @@ export const fr: Messages = {
       "KCode est votre système d'exploitation agentique : un seul poste de pilotage pour agents de codage sur toutes vos machines, sur ordinateur, sur le web et sur mobile.",
     heroTitle: ["Votre système", "d'exploitation", "agentique."],
     heroSub:
-      "Lancez Claude Code, Codex, Antigravity, OpenCode, Pi et d'autres depuis un seul poste de pilotage, sur toutes vos machines. Maestro coordonne la flotte, les Suites poursuivent des objectifs au long cours et un wiki qui cite ses sources conserve ce que vos agents apprennent.",
+      "Lancez Claude Code, Codex, Antigravity, OpenCode, Pi et d'autres depuis un seul poste de pilotage, sur toutes vos machines. Maestro coordonne vos agents, les Suites poursuivent des objectifs au long cours et un wiki qui cite ses sources conserve ce qu'ils apprennent.",
     downloadForMac: "Télécharger pour macOS",
     downloadForWindows: "Télécharger pour Windows",
     downloadForLinux: "Télécharger pour Linux",

@@ -10,7 +10,7 @@
 
 <p align="center">
   A centralized control plane for autonomous coding agents, across every machine you work on.<br />
-  Maestro coordinates the fleet. Suites carry the long goals. A cited wiki, memories, and Artifacts keep what your agents learn.
+  Maestro coordinates your agents. Suites hold long-running goals. A cited wiki, memories, and Artifacts keep what they learn.
 </p>
 
 <p align="center">
@@ -64,7 +64,7 @@ Connect over your local network, Tailscale, or SSH. See [remote access](./docs/u
 
 ### Maestro and Suites
 
-**Maestro** is the coordinator for everything you run. It starts, steers, and reads threads across projects and linked machines, and it remembers how you like to work. It has no shell and cannot edit files, so every change arrives through a thread you can inspect.
+**Maestro** is the coordinator for everything you run. It starts, steers, and reads threads across projects and linked machines, and it remembers how you like to work. It delegates code work instead of doing it, so code changes arrive through threads you can inspect.
 
 **[Suites](./docs/user/suites.md)** are for goals that outlast one conversation. Each Suite has a coordinator agent, member threads, and its own shared record.
 
@@ -75,7 +75,7 @@ Connect over your local network, Tailscale, or SSH. See [remote access](./docs/u
 
 ### Knowledge
 
-What your agents learn stays available to the next one. Every Suite has its own knowledge, and so can every [project](./docs/user/project-knowledge.md).
+What one agent learns is available to the next. Every Suite has its own knowledge, and so can every [project](./docs/user/project-knowledge.md).
 
 | Layer         | What it does                                                                                                                               |
 | ------------- | ------------------------------------------------------------------------------------------------------------------------------------------ |
@@ -85,11 +85,11 @@ What your agents learn stays available to the next one. Every Suite has its own 
 | **Search**    | Finds all of it by meaning as well as by keyword, using an embedding model that runs on your machine.                                      |
 | **Snapshots** | Pack a project's memory, Artifacts, and wiki into one JSON file, then import it on another machine.                                        |
 
-The [wiki](./docs/user/suite-wiki.md) reads only new and changed sources and composes pages in parallel. It can compile and apply itself every day. Pages that touch your recorded decisions, or whose sources disagree, wait for your review, and you can undo a run.
+The [wiki](./docs/user/suite-wiki.md) is off until you turn it on. It reads only new and changed sources and composes pages in parallel, and it can compile and apply itself every day. Pages that would change your recorded decisions or mix them with other sources, or whose sources disagree, wait for your review. You can undo a run.
 
 ### Agents
 
-Run different agents side by side, switch models in the middle of a thread, or let one agent [delegate](./docs/user/subagents.md) to a swarm of others. A delegate can work in its own Git worktree or on a linked machine.
+Run different agents side by side, switch models in the middle of a thread, or let one agent [delegate](./docs/user/subagents.md) to several others at once. A delegate can work in its own Git worktree or on a linked machine.
 
 [Claude Code](./docs/user/providers-claude.md) · [Codex](./docs/user/providers-codex.md) · [Antigravity (Gemini)](./docs/user/providers-antigravity.md) · [OpenCode](./docs/user/providers-opencode.md) · [Pi](./docs/user/providers-pi.md) · [Grok Build](./docs/user/providers-grok.md) · [Kiro](./docs/user/providers-kiro.md) · [Muse Code](./docs/user/providers-muse.md) · [fx](./docs/user/providers-fx.md) · any [ACP](./docs/user/providers-acp.md) agent
 
@@ -97,11 +97,11 @@ KCode does not resell tokens. You sign in to each agent with your own account.
 
 ### Local first, zero telemetry
 
-Threads, Suites, and knowledge live in SQLite databases on your machines, under `~/.kcode`. KCode has no analytics client and no telemetry export. Code and prompts go from your machine to the agent provider you chose. The [removal inventory](./docs/kcode/telemetry-removal.md) lists what was taken out and what remains local.
+Threads, Suites, and knowledge live in SQLite databases on your machines, under `~/.kcode`. KCode has no analytics client and no telemetry export. Code and prompts go from your machine to the agent provider you chose. The [removal inventory](./docs/kcode/telemetry-removal.md) lists what was removed, what stays local, and which outside services KCode can still contact.
 
 ## Quick start
 
-KCode is built from source. You need Git and [Vite+](https://viteplus.dev/guide/), which provides the pinned Node version.
+KCode is built from source; there are no published installers, packages, or store builds. You need Git and [Vite+](https://viteplus.dev/guide/), which provides the pinned Node version.
 
 ```bash
 git clone https://github.com/sisig-ai/kcode.git
@@ -119,7 +119,7 @@ Desktop builds also need a Rust toolchain. They are unsigned and land in `releas
 ```bash
 vp run dist:desktop:dmg    # macOS
 vp run dist:desktop:win    # Windows
-vp run dist:desktop:linux  # Linux
+vp run dist:desktop:linux  # Linux x64
 ```
 
 ### Web
@@ -155,4 +155,4 @@ The source code is available under the [MIT License](./LICENSE). Names, logos, a
 
 KCode began as a fork of [T3 Code](https://github.com/pingdotgg/t3code) and still merges its stable releases. Thank you to its maintainers and contributors. KCode is an independent project and is not affiliated with or endorsed by them.
 
-It also builds on [Effect](https://effect.website), [Electron](https://www.electronjs.org), [React](https://react.dev), [Expo](https://expo.dev), [Vite+](https://viteplus.dev), and many other open source projects. Their notices are in [third-party-licenses](./third-party-licenses).
+It also builds on [Effect](https://effect.website), [Electron](https://www.electronjs.org), [React](https://react.dev), [Expo](https://expo.dev), [Vite+](https://viteplus.dev), and many other open source projects. Their notices are [in the app](./docs/user/open-source-licenses.md).

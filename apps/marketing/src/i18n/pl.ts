@@ -5,9 +5,9 @@ export const pl: Messages = {
   layout: {
     defaultTitle: "KCode",
     defaultDescription:
-      "KCode to Twój agentowy system operacyjny: jedna płaszczyzna sterowania dla agentów kodujących na każdej maszynie, na komputerze, w wersji webowej i na telefonie.",
+      "KCode to Twój agentowy system operacyjny: jedna płaszczyzna sterowania dla agentów kodujących na wszystkich Twoich komputerach, w aplikacji desktopowej, w przeglądarce i na telefonie.",
     socialImageAlt:
-      "KCode: Twój agentowy system operacyjny. Jedna płaszczyzna sterowania dla każdego agenta, na każdej maszynie.",
+      "KCode: Twój agentowy system operacyjny. Jedna płaszczyzna sterowania dla każdego agenta, na każdym komputerze.",
     homeLabel: "Strona główna KCode",
     docs: "Dokumentacja",
     webApp: "Wersja webowa",
@@ -25,10 +25,10 @@ export const pl: Messages = {
   home: {
     title: "KCode | Twój agentowy system operacyjny",
     description:
-      "KCode to Twój agentowy system operacyjny: jedna płaszczyzna sterowania dla agentów kodujących na każdej maszynie, na komputerze, w wersji webowej i na telefonie.",
+      "KCode to Twój agentowy system operacyjny: jedna płaszczyzna sterowania dla agentów kodujących na wszystkich Twoich komputerach, w aplikacji desktopowej, w przeglądarce i na telefonie.",
     heroTitle: ["Twój agentowy", "system operacyjny."],
     heroSub:
-      "Uruchamiaj Claude Code, Codex, Antigravity, OpenCode, Pi i inne narzędzia z jednej płaszczyzny sterowania na wszystkich swoich maszynach. Maestro koordynuje flotę, Suites realizują długoterminowe cele, a wiki z cytowanymi źródłami przechowuje to, czego uczą się Twoi agenci.",
+      "Uruchamiaj Claude Code, Codex, Antigravity, OpenCode, Pi i innych agentów z jednej płaszczyzny sterowania na wszystkich swoich komputerach. Maestro koordynuje Twoich agentów, Suites realizują długoterminowe cele, a wiki z cytowanymi źródłami przechowuje to, czego się uczą.",
     downloadForMac: "Pobierz na macOS",
     downloadForWindows: "Pobierz na Windows",
     downloadForLinux: "Pobierz na Linuksa",

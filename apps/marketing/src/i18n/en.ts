@@ -27,7 +27,7 @@ export const en = {
       "KCode is your Agentic Operating System: one control plane for coding agents across every machine, on desktop, web, and mobile.",
     heroTitle: ["Your Agentic", "Operating System."],
     heroSub:
-      "Run Claude Code, Codex, Antigravity, OpenCode, Pi, and more from one control plane across all your machines. Maestro coordinates the fleet, Suites carry the long goals, and a cited wiki keeps what your agents learn.",
+      "Run Claude Code, Codex, Antigravity, OpenCode, Pi, and more from one control plane across all your machines. Maestro coordinates your agents, Suites hold long-running goals, and a cited wiki keeps what they learn.",
     downloadForMac: "Download for macOS",
     downloadForWindows: "Download for Windows",
     downloadForLinux: "Download for Linux",

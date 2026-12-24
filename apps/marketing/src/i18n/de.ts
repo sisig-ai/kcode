@@ -4,9 +4,9 @@ export const de: Messages = {
   layout: {
     defaultTitle: "KCode",
     defaultDescription:
-      "KCode ist dein agentisches Betriebssystem: eine einzige Steuerzentrale für Coding-Agenten auf allen deinen Maschinen, am Desktop, im Web und mobil.",
+      "KCode ist dein agentisches Betriebssystem: eine einzige Steuerzentrale für Coding-Agenten auf allen deinen Rechnern, am Desktop, im Web und mobil.",
     socialImageAlt:
-      "KCode: dein agentisches Betriebssystem. Eine einzige Steuerzentrale für jeden Agenten, auf jeder Maschine.",
+      "KCode: dein agentisches Betriebssystem. Eine einzige Steuerzentrale für jeden Agenten, auf jedem Rechner.",
     homeLabel: "Startseite von KCode",
     docs: "Doku",
     webApp: "Web-App",
@@ -24,10 +24,10 @@ export const de: Messages = {
   home: {
     title: "KCode | Dein agentisches Betriebssystem",
     description:
-      "KCode ist dein agentisches Betriebssystem: eine einzige Steuerzentrale für Coding-Agenten auf allen deinen Maschinen, am Desktop, im Web und mobil.",
+      "KCode ist dein agentisches Betriebssystem: eine einzige Steuerzentrale für Coding-Agenten auf allen deinen Rechnern, am Desktop, im Web und mobil.",
     heroTitle: ["Dein agentisches", "Betriebssystem."],
     heroSub:
-      "Starte Claude Code, Codex, Antigravity, OpenCode, Pi und mehr von einer einzigen Steuerzentrale aus, auf allen deinen Maschinen. Maestro koordiniert die Flotte, Suites verfolgen langfristige Ziele, und ein Wiki mit Quellenangaben bewahrt, was deine Agenten lernen.",
+      "Starte Claude Code, Codex, Antigravity, OpenCode, Pi und mehr von einer einzigen Steuerzentrale aus, auf allen deinen Rechnern. Maestro koordiniert deine Agenten, Suites verfolgen langfristige Ziele, und ein Wiki mit Quellenangaben bewahrt, was sie lernen.",
     downloadForMac: "Für macOS herunterladen",
     downloadForWindows: "Für Windows herunterladen",
     downloadForLinux: "Für Linux herunterladen",

@@ -27,7 +27,7 @@ export const es: Messages = {
       "KCode es tu sistema operativo agéntico: un solo panel de control para agentes de programación en todas tus máquinas, en escritorio, web y móvil.",
     heroTitle: ["Tu sistema operativo", "agéntico."],
     heroSub:
-      "Ejecuta Claude Code, Codex, Antigravity, OpenCode, Pi y más desde un solo panel de control en todas tus máquinas. Maestro coordina la flota, las Suites persiguen objetivos a largo plazo y una wiki que cita sus fuentes conserva lo que aprenden tus agentes.",
+      "Ejecuta Claude Code, Codex, Antigravity, OpenCode, Pi y más desde un solo panel de control en todas tus máquinas. Maestro coordina a tus agentes, las Suites persiguen objetivos a largo plazo y una wiki que cita sus fuentes conserva lo que aprenden.",
     downloadForMac: "Descargar para macOS",
     downloadForWindows: "Descargar para Windows",
     downloadForLinux: "Descargar para Linux",

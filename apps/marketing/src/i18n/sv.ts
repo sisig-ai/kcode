@@ -4,9 +4,9 @@ export const sv: Messages = {
   layout: {
     defaultTitle: "KCode",
     defaultDescription:
-      "KCode är ditt agentiska operativsystem: en gemensam kontrollpanel för kodagenter på alla dina maskiner, på dator, webb och mobil.",
+      "KCode är ditt agentiska operativsystem: en gemensam kontrollpanel för kodagenter på alla dina datorer, via skrivbordsapp, webb och mobil.",
     socialImageAlt:
-      "KCode: ditt agentiska operativsystem. En gemensam kontrollpanel för varje agent, på varje maskin.",
+      "KCode: ditt agentiska operativsystem. En gemensam kontrollpanel för varje agent, på varje dator.",
     homeLabel: "KCodes startsida",
     docs: "Dokumentation",
     webApp: "Webbapp",
@@ -24,10 +24,10 @@ export const sv: Messages = {
   home: {
     title: "KCode | Ditt agentiska operativsystem",
     description:
-      "KCode är ditt agentiska operativsystem: en gemensam kontrollpanel för kodagenter på alla dina maskiner, på dator, webb och mobil.",
+      "KCode är ditt agentiska operativsystem: en gemensam kontrollpanel för kodagenter på alla dina datorer, via skrivbordsapp, webb och mobil.",
     heroTitle: ["Ditt agentiska", "operativsystem."],
     heroSub:
-      "Kör Claude Code, Codex, Antigravity, OpenCode, Pi med flera från en och samma kontrollpanel, på alla dina maskiner. Maestro koordinerar agenterna, Suites driver långsiktiga mål och en wiki med källhänvisningar bevarar det dina agenter lär sig.",
+      "Kör Claude Code, Codex, Antigravity, OpenCode, Pi med flera från en och samma kontrollpanel, på alla dina datorer. Maestro koordinerar agenterna, Suites driver långsiktiga mål och en wiki med källhänvisningar bevarar det dina agenter lär sig.",
     downloadForMac: "Ladda ned för macOS",
     downloadForWindows: "Ladda ned för Windows",
     downloadForLinux: "Ladda ned för Linux",

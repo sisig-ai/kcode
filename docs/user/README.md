@@ -19,7 +19,7 @@ KCode is your Agentic Operating System: a centralized, multi-machine control pla
 - **KCode is not a harness on its own**: It drives the agent harnesses you already have—Claude Code, Codex, Grok Build, Google Antigravity, OpenCode, Kiro, Pi, Muse Code, fx, or any [ACP](./providers-acp.md) agent. You can switch providers or models mid-thread and even let one agent delegate tasks to another.
 - **Projects**: A project points to a folder on an environment (a single Git repo, a [multi-repo folder](./multi-repo-projects.md), or a plain folder). You can also start scratch threads [without a project](./thread-sidebar.md#start-without-a-project).
 - **Threads & Worktrees**: Each task gets its own **thread**. Run a thread in the project's main checkout, or choose **New worktree** to give it an isolated Git branch and working directory so multiple agents can work in parallel without stepping on each other.
-- **Maestro**: The coordinator across all your projects and linked machines. It starts, steers, and reads threads for you, and never edits files itself.
+- **Maestro**: The coordinator across all your projects and linked machines. It starts, steers, and reads threads for you, and leaves code changes to them.
 - **Suites**: Goals that run across several threads and days. Each [Suite](./suites.md) has its own agent, member threads, Kanban board, commitments, and a shared record of [wiki](./suite-wiki.md) pages, memories, and Artifacts.
 - **Permission modes**: Control per thread whether an agent asks before acting (**Supervised**), auto-approves file edits (**Auto-accept edits**), uses provider auto-review (**Auto**), or runs without prompts (**Full access**).
 
