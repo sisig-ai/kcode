@@ -155,9 +155,11 @@ export const makeDirectApiClient = Effect.fn("DirectApiClient.make")(function* (
             redact,
           });
         }
-        return connection.protocol === "openai"
-          ? parseOpenAIModels(decoded.value)
-          : parseAnthropicModels(decoded.value);
+        const listed =
+          connection.protocol === "openai"
+            ? parseOpenAIModels(decoded.value)
+            : parseAnthropicModels(decoded.value);
+        return listed.filter((model) => redact(model.id) === model.id);
       }),
     );
   }).pipe(

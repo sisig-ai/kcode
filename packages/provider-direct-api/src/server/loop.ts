@@ -286,11 +286,12 @@ const freshCallId = Effect.gen(function* () {
 const normalizeToolCalls = Effect.fnUntraced(function* (
   calls: ReadonlyArray<ToolCall>,
   used: Set<string>,
+  redact: Redact,
 ) {
   const normalized: Array<ToolCall> = [];
   for (const call of calls) {
     let id = call.id;
-    if (id.length === 0 || used.has(id)) {
+    if (id.length === 0 || used.has(id) || redact(call.id) !== call.id) {
       do {
         id = yield* freshCallId;
       } while (used.has(id));
@@ -402,8 +403,8 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
               yield* logNative(`direct_api.event.${event.type}`, event);
               switch (event.type) {
                 case "model":
-                  servedModel = event.model;
-                  yield* input.onEvent({ type: "model", model: event.model });
+                  servedModel = input.redact(event.model);
+                  yield* input.onEvent({ type: "model", model: servedModel });
                   break;
                 case "text":
                   rawText += event.delta;
@@ -493,7 +494,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
       const dropCalls = done.stopReason === "length" || done.stopReason === "content_filter";
       const normalizedCalls = dropCalls
         ? []
-        : yield* normalizeToolCalls(done.toolCalls, usedCallIds);
+        : yield* normalizeToolCalls(done.toolCalls, usedCallIds, input.redact);
       const emptyReply =
         normalizedCalls.length === 0 && finalText.trim().length === 0 && !dropCalls;
       const persistAssistant =

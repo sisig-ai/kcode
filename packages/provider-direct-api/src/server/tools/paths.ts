@@ -25,7 +25,7 @@ export class PathAccessError extends Schema.TaggedError<PathAccessError>()("Path
 
 const MAX_SYMLINK_HOPS = 40;
 
-function pathWithinRoot(target: string, root: string, path: Path.Path): boolean {
+export function pathWithinRoot(target: string, root: string, path: Path.Path): boolean {
   const relative = path.relative(root, target);
   return (
     relative === "" ||

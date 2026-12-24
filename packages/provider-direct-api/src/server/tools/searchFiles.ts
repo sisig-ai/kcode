@@ -24,6 +24,7 @@ import {
   denyReason,
   makeDeniedToolCall,
   parseToolArguments,
+  pathWithinRoot,
   resolveInRoots,
   toDisplayPath,
   type ToolServices,
@@ -270,6 +271,10 @@ function displayFromAbsolute(absolutePath: string, cwd: string, path: Path.Path)
   return relative;
 }
 
+function withinWorkspaceRoots(target: string, context: ToolContext, path: Path.Path): boolean {
+  return [context.cwd, ...context.extraRoots].some((root) => pathWithinRoot(target, root, path));
+}
+
 const collectFallbackFiles = Effect.fnUntraced(function* (
   rootDirectory: string,
   context: ToolContext,
@@ -427,7 +432,12 @@ export const prepareListFiles = Effect.fn("tools.prepareListFiles")(function* (
             walkTruncated = walked.truncated;
           }
 
-          const relativeEntries = entries.filter((entry) => matchesGlob(entry)).sort();
+          const relativeEntries = entries
+            .filter((entry) => {
+              const absolute = path.resolve(directory, entry);
+              return withinWorkspaceRoots(absolute, context, path) && matchesGlob(entry);
+            })
+            .sort();
           const displayPaths = relativeEntries.map((entry) =>
             context.redact(displayFromAbsolute(path.join(directory, entry), context.cwd, path)),
           );
@@ -486,7 +496,8 @@ function parseGitGrepOutput(input: {
     }
     const lineNumber = Number(parts[1]);
     const text = parts.slice(2).join("\0");
-    const absolute = input.path.join(input.baseDirectory, relativePath);
+    const absolute = input.path.resolve(input.baseDirectory, relativePath);
+    if (!withinWorkspaceRoots(absolute, input.context, input.path)) continue;
     matches.push({
       path: input.context.redact(displayFromAbsolute(absolute, input.context.cwd, input.path)),
       line: Number.isFinite(lineNumber) ? lineNumber : 0,
@@ -586,7 +597,7 @@ export const prepareSearchFiles = Effect.fn("tools.prepareSearchFiles")(function
           const matchesGlob = globMatcher.success;
 
           const baseDirectory = isFile ? path.dirname(target) : target;
-          const pathspec = isFile ? path.basename(target) : ".";
+          const pathspec = isFile ? `:(literal)${path.basename(target)}` : ".";
           const repoCheck = yield* runGit(
             [...GIT_CONFIG_ARGS, "rev-parse", "--is-inside-work-tree"],
             baseDirectory,

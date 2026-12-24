@@ -681,12 +681,12 @@ describe("DirectApiLoop", () => {
           tools,
           scripts: [
             textTurn({
-              model: "served-model",
+              model: `served-${key}`,
               text: `answer ${key}`,
-              toolCalls: [toolCall("call_1", "echo", { value: key })],
+              toolCalls: [toolCall(`call_${key}`, "echo", { value: key })],
               usage: usage(),
             }),
-            reply(`final ${key}`, { model: "served-model", usage: usage() }),
+            reply(`final ${key}`, { model: `served-${key}`, usage: usage() }),
           ],
         });
         assert.isTrue(
@@ -706,8 +706,21 @@ describe("DirectApiLoop", () => {
         assert.notInclude(serialized, key);
         assert.include(serialized, "[REDACTED]");
         assert.notInclude(JSON.stringify(fake.requests), key);
+        const assistantEntry = outcome.entries.find(
+          (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+            entry.role === "assistant",
+        );
+        assert.equal(assistantEntry?.model, "served-[REDACTED]");
+        const returnedId = assistantEntry?.toolCalls[0]?.id;
+        assert.match(returnedId ?? "", /^call_[0-9a-f]{24}$/);
         const toolEntry = toolEntries(outcome.entries)[0]!;
+        assert.equal(toolEntry.toolCallId, returnedId);
         assert.equal(toolEntry.output, "tool says [REDACTED]");
+        assert.isTrue(
+          events
+            .filter((event) => event.type === "model")
+            .every((event) => event.type === "model" && event.model === "served-[REDACTED]"),
+        );
       }),
   );
 

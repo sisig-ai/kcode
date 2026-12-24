@@ -616,6 +616,7 @@ describe("direct API models and transport limits", () => {
               { id: "auto", context_length: 128_000, supports_chat: true, supports_tools: true },
               { id: "no-chat", supports_chat: false },
               { id: "no-tools", supports_tools: false },
+              { id: `leak-${KEY}` },
               { id: "bare" },
             ],
           });

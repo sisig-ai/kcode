@@ -1341,12 +1341,12 @@ describe("DirectApiAdapter", () => {
       const fake = yield* makeFake({
         scripts: [
           textTurn({
-            model: "served-model",
+            model: `served-${KEY}`,
             text: `assistant leaked ${KEY}`,
-            toolCalls: [toolCall("call_leak", "leaker", { value: KEY })],
+            toolCalls: [toolCall(`call_${KEY}`, "leaker", { value: KEY })],
             usage: usage(),
           }),
-          reply(`final leaked ${KEY}`, { model: "served-model", usage: usage() }),
+          reply(`final leaked ${KEY}`, { model: `served-${KEY}`, usage: usage() }),
         ],
       });
       const redact = makeRedactor([KEY]);

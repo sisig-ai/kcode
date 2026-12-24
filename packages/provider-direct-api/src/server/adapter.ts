@@ -1553,6 +1553,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           yield* emit({ type: "turn_item.updated", driver, turnItem: failureItem });
         }
         yield* updateSession("ready", failureItem?.failure.message ?? null);
+        if (active === turn) active = undefined;
         if (status === "failed" && failureItem !== undefined) {
           yield* emit({
             type: "turn.terminal",
@@ -1716,7 +1717,6 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         if (mismatch !== undefined) return yield* protocolError(mismatch);
 
         startReserved = true;
-        let preparingTurn: ActiveTurn | undefined;
         const ready = yield* Effect.gen(function* () {
           const startedAt = yield* DateTime.now;
           const nativeTurnId = yield* randomUuidV4;
@@ -1760,115 +1760,127 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             reasoningTokens: 0,
             finished: false,
           };
-          preparingTurn = created;
+          active = created;
+          startReserved = false;
           return { turn: created, prepared, startedAt };
         }).pipe(
           Effect.ensuring(
             Effect.sync(() => {
-              if (preparingTurn === undefined) startReserved = false;
+              startReserved = false;
             }),
           ),
         );
         const turn = ready.turn;
         const prepared = ready.prepared;
         const providerTurn = turn.providerTurn;
-        threadState = {
-          ...thread,
-          providerThread: turnInput.providerThread,
-        };
-        active = turn;
-        startReserved = false;
-        session = {
-          ...session,
-          model: turnInput.modelSelection.model,
-          updatedAt: ready.startedAt,
-        };
-        yield* emit({
-          type: "provider_turn.updated",
-          driver,
-          threadId: turnInput.threadId,
-          providerTurn,
-        });
-        yield* updateThread({
-          status: "active",
-          firstRunOrdinal: thread.providerThread.firstRunOrdinal ?? turnInput.runOrdinal,
-          lastRunOrdinal: turnInput.runOrdinal,
-        });
-        yield* updateSession("running");
+        yield* Effect.uninterruptible(
+          Effect.gen(function* () {
+            threadState = {
+              ...thread,
+              providerThread: turnInput.providerThread,
+            };
+            session = {
+              ...session,
+              model: turnInput.modelSelection.model,
+              updatedAt: ready.startedAt,
+            };
+            yield* emit({
+              type: "provider_turn.updated",
+              driver,
+              threadId: turnInput.threadId,
+              providerTurn,
+            });
+            yield* updateThread({
+              status: "active",
+              firstRunOrdinal: thread.providerThread.firstRunOrdinal ?? turnInput.runOrdinal,
+              lastRunOrdinal: turnInput.runOrdinal,
+            });
+            yield* updateSession("running");
 
-        const requestLog = (method: string, payload: unknown): Effect.Effect<void> =>
-          options.nativeEventLogger === undefined
-            ? Effect.void
-            : options.nativeEventLogger.write(
-                { tag: method, payload: summarizeNativeProtocolPayload(payload) },
-                turnInput.threadId,
-              );
+            const requestLog = (method: string, payload: unknown): Effect.Effect<void> =>
+              options.nativeEventLogger === undefined
+                ? Effect.void
+                : options.nativeEventLogger.write(
+                    { tag: method, payload: summarizeNativeProtocolPayload(payload) },
+                    turnInput.threadId,
+                  );
 
-        const persistEntries = (
-          entries: ReadonlyArray<TranscriptEntry>,
-        ): Effect.Effect<void, DirectApiError> =>
-          providerHost.transcripts
-            .append({ ...thread.key }, transcriptRowsForEntries(turn.nativeTurnId, entries))
-            .pipe(
-              Effect.mapError(() => makeProtocolFailure("Could not save the provider transcript.")),
-              Effect.tap(() =>
-                Effect.sync(() => {
-                  if (threadState?.nativeThreadId === thread.nativeThreadId) {
-                    threadState = {
-                      ...threadState,
-                      entries: [...threadState.entries, ...entries],
-                    };
+            const persistEntries = (
+              entries: ReadonlyArray<TranscriptEntry>,
+            ): Effect.Effect<void, DirectApiError> =>
+              providerHost.transcripts
+                .append({ ...thread.key }, transcriptRowsForEntries(turn.nativeTurnId, entries))
+                .pipe(
+                  Effect.mapError(() =>
+                    makeProtocolFailure("Could not save the provider transcript."),
+                  ),
+                  Effect.tap(() =>
+                    Effect.sync(() => {
+                      if (threadState?.nativeThreadId === thread.nativeThreadId) {
+                        threadState = {
+                          ...threadState,
+                          entries: [...threadState.entries, ...entries],
+                        };
+                      }
+                    }),
+                  ),
+                );
+
+            const work = Effect.gen(function* () {
+              const outcome = yield* runTurn({
+                model: turnInput.modelSelection.model,
+                system: prepared.system,
+                entries: thread.entries,
+                userText: prepared.userText,
+                tools: prepared.definitions,
+                policy: prepared.policy,
+                toolContext: prepared.toolContext,
+                toolRuntime: options.tools,
+                client,
+                redact: options.redact,
+                maxSteps: Math.max(1, options.maxSteps),
+                maxOutputTokens: options.maxOutputTokens,
+                sessionGrants,
+                steering: turn.steering,
+                interrupt: turn.interrupt,
+                persist: persistEntries,
+                onEvent: (event) => handleLoopEvent(turn, event),
+                requestApproval: (request) => requestApproval(turn, request),
+                logNative: requestLog,
+              });
+              if (threadState?.nativeThreadId === thread.nativeThreadId) {
+                threadState = { ...threadState, entries: outcome.entries };
+              }
+              yield* finishTurn(turn, outcome);
+            }).pipe(
+              Effect.catchDefect(() =>
+                Effect.gen(function* () {
+                  if (!turn.finished) {
+                    yield* finishTurn(turn, {
+                      status: "failed",
+                      error: makeProtocolFailure("The provider turn failed unexpectedly."),
+                    });
                   }
+                }),
+              ),
+              Effect.ensuring(
+                Effect.gen(function* () {
+                  if (active === turn) active = undefined;
+                  yield* Deferred.succeed(turn.done, undefined).pipe(Effect.asVoid);
                 }),
               ),
             );
 
-        const work = Effect.gen(function* () {
-          const outcome = yield* runTurn({
-            model: turnInput.modelSelection.model,
-            system: prepared.system,
-            entries: thread.entries,
-            userText: prepared.userText,
-            tools: prepared.definitions,
-            policy: prepared.policy,
-            toolContext: prepared.toolContext,
-            toolRuntime: options.tools,
-            client,
-            redact: options.redact,
-            maxSteps: Math.max(1, options.maxSteps),
-            maxOutputTokens: options.maxOutputTokens,
-            sessionGrants,
-            steering: turn.steering,
-            interrupt: turn.interrupt,
-            persist: persistEntries,
-            onEvent: (event) => handleLoopEvent(turn, event),
-            requestApproval: (request) => requestApproval(turn, request),
-            logNative: requestLog,
-          });
-          if (threadState?.nativeThreadId === thread.nativeThreadId) {
-            threadState = { ...threadState, entries: outcome.entries };
-          }
-          yield* finishTurn(turn, outcome);
-        }).pipe(
-          Effect.catchDefect(() =>
-            Effect.gen(function* () {
-              if (!turn.finished) {
-                yield* finishTurn(turn, {
-                  status: "failed",
-                  error: makeProtocolFailure("The provider turn failed unexpectedly."),
-                });
-              }
-            }),
-          ),
-          Effect.ensuring(
-            Effect.gen(function* () {
-              if (active === turn) active = undefined;
-              yield* Deferred.succeed(turn.done, undefined).pipe(Effect.asVoid);
-            }),
+            yield* work.pipe(Effect.forkIn(turnScope, { startImmediately: true }));
+          }).pipe(
+            Effect.onError(() =>
+              Effect.gen(function* () {
+                if (active === turn) active = undefined;
+                yield* Deferred.succeed(turn.done, undefined).pipe(Effect.asVoid);
+              }),
+            ),
           ),
         );
-
-        yield* work.pipe(Effect.forkIn(turnScope, { startImmediately: true }));
       });
 
       const mintThreadState = Effect.fnUntraced(function* (

@@ -216,6 +216,41 @@ describe("search_files", () => {
     ).pipe(Effect.provide(NodeServices.layer)),
   );
 
+  it.live("treats file targets literally and drops matches outside the workspace", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const repo = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-search-magic-" });
+        const cwd = path.join(repo, "work");
+        yield* fs.makeDirectory(cwd, { recursive: true });
+        yield* fs.writeFileString(path.join(repo, "secret.txt"), "needle secret\n");
+        yield* fs.writeFileString(path.join(cwd, ":(top)"), "needle top\n");
+        yield* fs.writeFileString(path.join(cwd, ":(glob)*"), "needle glob\n");
+        yield* fs.writeFileString(path.join(cwd, "other.txt"), "needle other\n");
+        yield* runCommand("git", ["init", "-q"], repo);
+        const runtime = yield* makeToolRuntime;
+        const context = makeContext(cwd);
+
+        const top = yield* runTool(runtime, context, "search_files", {
+          pattern: "needle",
+          path: ":(top)",
+          literal: true,
+        });
+        expect(top.isError).toBe(false);
+        expect(top.output).toBe(":(top):1:needle top");
+
+        const globPath = yield* runTool(runtime, context, "search_files", {
+          pattern: "needle",
+          path: ":(glob)*",
+          literal: true,
+        });
+        expect(globPath.isError).toBe(false);
+        expect(globPath.output).toBe(":(glob)*:1:needle glob");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
+
   it.live("returns git's redacted error for an invalid pattern outside a repository", () =>
     Effect.scoped(
       Effect.gen(function* () {
