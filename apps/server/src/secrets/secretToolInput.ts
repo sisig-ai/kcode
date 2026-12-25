@@ -351,6 +351,11 @@ export function scrubSecretToolTurnItem(item: OrchestrationV2TurnItem): Orchestr
     ...(output.changed ? { output: output.value as typeof item.output } : {}),
   };
 }
+export function scrubSecretToolHistoryRow(payload: unknown): unknown {
+  const ctx = makeContext(false);
+  const scrubbed = walk(payload, ctx, 0, "plain");
+  return scrubbed.changed ? replaceSecrets(scrubbed.value, ctx) : payload;
+}
 export function scrubSecretToolLogRecord(event: unknown): unknown {
   try {
     const ctx = makeContext(true);

@@ -1,3 +1,4 @@
+import { scrubSecretToolHistoryRow } from "../secrets/secretToolInput.ts";
 import { ProviderTranscriptError } from "@kcode/provider-core/server/errors";
 import type * as ProviderHost from "@kcode/provider-core/server/ProviderHost";
 import * as DateTime from "effect/DateTime";
@@ -94,7 +95,7 @@ export const make = (sql: SqlClient.SqlClient): ProviderHost.ProviderTranscripts
           let sequence = last?.last ?? 0;
           for (const row of rows) {
             sequence += 1;
-            const payloadJson = yield* encodeJson(row.payload);
+            const payloadJson = yield* encodeJson(scrubSecretToolHistoryRow(row.payload));
             yield* sql`
               INSERT INTO provider_transcript_entries (
                 provider_instance_id, native_thread_id, thread_id, sequence, native_turn_id,

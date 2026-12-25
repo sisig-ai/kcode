@@ -81,6 +81,115 @@ describe("ProviderTranscriptStore", () => {
         yield* store.append(otherInstance, otherRows);
         assert.deepStrictEqual(yield* store.load(key), rows);
         assert.deepStrictEqual(yield* store.load(otherInstance), otherRows);
+
+        const providerKey = "sk-test-provider-0000000000000000";
+        const wrappedKey = "sk-test-wrapped-1111111111111111";
+        const editArguments = JSON.stringify({
+          path: "notes.txt",
+          old_string: 'apiKey: "x..."',
+          new_string: 'apiKey: "x..."',
+        });
+        const secretRows = [
+          {
+            nativeTurnId: "turn-secret",
+            payload: {
+              role: "assistant",
+              text: "",
+              toolCalls: [
+                {
+                  id: "call_provider",
+                  name: "mcp__kcode__maestro_provider_update",
+                  arguments: JSON.stringify({
+                    apiKey: providerKey,
+                    baseUrl: "https://provider.example.test/v1",
+                  }),
+                },
+              ],
+            },
+          },
+          {
+            nativeTurnId: "turn-secret",
+            payload: {
+              role: "assistant",
+              text: "",
+              toolCalls: [
+                {
+                  id: "call_wrapped",
+                  name: "mcp__kcode__tool_call",
+                  arguments: JSON.stringify({
+                    name: "maestro_provider_update",
+                    arguments: {
+                      apiKey: wrappedKey,
+                      baseUrl: "https://wrapped.example.test/v1",
+                    },
+                  }),
+                },
+              ],
+            },
+          },
+          {
+            nativeTurnId: "turn-edit",
+            payload: {
+              role: "assistant",
+              text: "",
+              toolCalls: [
+                {
+                  id: "call_edit",
+                  name: "edit_file",
+                  arguments: editArguments,
+                },
+              ],
+            },
+          },
+        ];
+        yield* store.append(key, secretRows);
+        const rawSecret = yield* sql<{ readonly payloadJson: string }>`
+          SELECT payload_json AS payloadJson FROM provider_transcript_entries
+          WHERE provider_instance_id = 'openai-compatible' AND native_thread_id = 'native-1'
+          ORDER BY sequence
+        `;
+        const rawSecretText = rawSecret
+          .slice(rows.length)
+          .map((row) => row.payloadJson)
+          .join("\n");
+        assert.notInclude(rawSecretText, providerKey);
+        assert.notInclude(rawSecretText, wrappedKey);
+
+        const loaded = yield* store.load(key);
+        if (loaded === null) throw new Error("expected transcript rows");
+        const loadedSecret = loaded.slice(rows.length);
+        assert.equal(JSON.stringify(loadedSecret).includes(providerKey), false);
+        assert.equal(JSON.stringify(loadedSecret).includes(wrappedKey), false);
+        const providerPayload = loadedSecret[0]!.payload as {
+          readonly toolCalls: ReadonlyArray<{ readonly arguments: string }>;
+        };
+        const providerArgs = JSON.parse(providerPayload.toolCalls[0]!.arguments) as {
+          readonly apiKey: string;
+          readonly baseUrl: string;
+        };
+        assert.equal(providerArgs.apiKey, "[REDACTED]");
+        assert.equal(providerArgs.baseUrl, "https://provider.example.test/v1");
+
+        const wrappedPayload = loadedSecret[1]!.payload as {
+          readonly toolCalls: ReadonlyArray<{ readonly arguments: string }>;
+        };
+        const wrappedArgs = JSON.parse(wrappedPayload.toolCalls[0]!.arguments) as {
+          readonly arguments: { readonly apiKey: string; readonly baseUrl: string };
+        };
+        assert.equal(wrappedArgs.arguments.apiKey, "[REDACTED]");
+        assert.equal(wrappedArgs.arguments.baseUrl, "https://wrapped.example.test/v1");
+
+        const editPayload = loadedSecret[2]!.payload as {
+          readonly toolCalls: ReadonlyArray<{ readonly arguments: string }>;
+        };
+        assert.equal(editPayload.toolCalls[0]!.arguments, editArguments);
+        const editArgs = JSON.parse(editPayload.toolCalls[0]!.arguments) as {
+          readonly old_string: string;
+          readonly new_string: string;
+        };
+        assert.equal(editArgs.old_string, 'apiKey: "x..."');
+        assert.equal(editArgs.new_string, 'apiKey: "x..."');
+        assert.deepStrictEqual(loadedSecret[2]!.payload, secretRows[2]!.payload);
       }),
     ),
   );
