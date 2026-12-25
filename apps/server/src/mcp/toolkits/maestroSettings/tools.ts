@@ -143,7 +143,7 @@ const MaestroSettingsReadTool = Tool.make("maestro_settings_read", {
 
 const MaestroSettingsUpdateTool = Tool.make("maestro_settings_update", {
   description:
-    "Change KCode user settings on this machine or a linked one: pass `patch` for server settings, or `providers`, `agentInstructions`, `keybindings`, `clientSettings`. Everything is checked before anything is written. Themes use kcode_theme_set; linking environments stays with the user. Full access is required.",
+    "Change KCode user settings on this machine or a linked one: pass `patch` for server settings, or `providers`, `agentInstructions`, `keybindings`, `clientSettings`. `providers` here only turns a provider on or off or renames it; add or remove providers or change endpoints, keys, or models with maestro_provider_update. Everything is checked before anything is written. Themes use kcode_theme_set; linking environments stays with the user. Full access is required.",
   parameters: MaestroSettingsUpdateInput,
   success: MaestroSettingsUpdateResult,
   failure: OrchestratorMcpFailure,

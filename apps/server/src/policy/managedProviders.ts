@@ -26,23 +26,42 @@ import { kiroClient } from "@kcode/provider-kiro/client";
 import { museClient } from "@kcode/provider-muse/client";
 import { openCodeClient } from "@kcode/provider-opencode/client";
 import { piClient } from "@kcode/provider-pi/client";
-import type { ProviderClientDefinition } from "@kcode/provider-core/client";
+import type { ProviderClientDefinition, ProviderSettingsSchema } from "@kcode/provider-core/client";
+
+type ProviderConfigPresets = NonNullable<ProviderClientDefinition["presets"]>;
 
 interface KnownDriver {
   readonly label: string;
   readonly configFields: ReadonlySet<string>;
+  readonly hasDefaultInstance: boolean;
+  readonly settingsSchema: ProviderSettingsSchema;
+  readonly presets: ProviderConfigPresets;
+}
+
+export interface KnownDriverDefinition {
+  readonly driver: ProviderDriverKind;
+  readonly label: string;
+  readonly settingsSchema: ProviderSettingsSchema;
+  readonly presets: ProviderConfigPresets;
   readonly hasDefaultInstance: boolean;
 }
 
 const known = (
   driverKind: string,
   label: string,
-  settingsSchema: { readonly fields: object },
+  settingsSchema: ProviderSettingsSchema,
   hasDefaultInstance = true,
+  presets: ProviderConfigPresets = [],
 ) =>
   [
     ProviderDriverKind.make(driverKind),
-    { label, configFields: new Set(Object.keys(settingsSchema.fields)), hasDefaultInstance },
+    {
+      label,
+      configFields: new Set(Object.keys(settingsSchema.fields)),
+      hasDefaultInstance,
+      settingsSchema,
+      presets,
+    },
   ] as const;
 
 const PACKAGED_CLIENTS: ReadonlyArray<ProviderClientDefinition> = [
@@ -77,9 +96,25 @@ const KNOWN_DRIVERS: ReadonlyMap<ProviderDriverKind, KnownDriver> = new Map([
   known("claudeAgent", "Claude", ClaudeSettings),
   known("antigravity", "Antigravity", AntigravitySettings),
   ...PACKAGED_CLIENTS.map((client) =>
-    known(client.driverKind, client.label, client.settingsSchema, client.hasDefaultInstance),
+    known(
+      client.driverKind,
+      client.label,
+      client.settingsSchema,
+      client.hasDefaultInstance,
+      client.presets,
+    ),
   ),
 ]);
+
+/** Each driver a policy or tool may name, with everything it declares. */
+export const knownProviderDrivers = (): ReadonlyArray<KnownDriverDefinition> =>
+  Array.from(KNOWN_DRIVERS, ([driver, { label, settingsSchema, presets, hasDefaultInstance }]) => ({
+    driver,
+    label,
+    settingsSchema,
+    presets,
+    hasDefaultInstance,
+  }));
 
 /** Each driver a policy may name, with the label users see. */
 export const knownDriverLabels = () =>

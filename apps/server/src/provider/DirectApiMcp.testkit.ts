@@ -5,6 +5,7 @@ import {
   DEFAULT_SERVER_SETTINGS,
   EnvironmentId,
   EventId,
+  type ExecutionEnvironmentDescriptor,
   McpServerName,
   MessageId,
   type OrchestrationV2DomainEvent,
@@ -21,8 +22,16 @@ import {
 } from "@kcode/contracts";
 import * as McpProviderSessions from "@kcode/provider-core/server/McpProviderSessions";
 import * as ProviderEventLoggers from "@kcode/provider-core/server/ProviderEventLoggers";
+import * as ProviderLatestVersions from "@kcode/provider-core/server/ProviderLatestVersions";
+import {
+  AnthropicCompatibleDriver,
+  OpenAICompatibleDriver,
+} from "@kcode/provider-direct-api/server/driver";
 import * as TestProviderHost from "@kcode/provider-testing/TestProviderHost";
 import { NodeHttpServer } from "@effect/platform-node";
+import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
+import * as NodeServices from "@effect/platform-node/NodeServices";
+import * as HostProcess from "@kcode/shared/HostProcess";
 import * as Context from "effect/Context";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
@@ -31,6 +40,7 @@ import * as Effect from "effect/Effect";
 import { HttpRouter, HttpServer } from "effect/http";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
+import * as Logger from "effect/Logger";
 import * as NetAddress from "effect/net/NetAddress";
 import * as Option from "effect/Option";
 import * as Ref from "effect/Ref";
@@ -38,26 +48,49 @@ import * as Scope from "effect/Scope";
 import * as SqlClient from "effect/sql/SqlClient";
 import { McpProtocol, McpSchema, McpServer } from "effect/ai";
 
+import * as ServerSecretStore from "../auth/ServerSecretStore.ts";
+import * as ServerConfig from "../config.ts";
 import * as ControlPlane from "../controlPlane/ControlPlane.ts";
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
 import * as MaestroMemoryHandlers from "../mcp/toolkits/maestroMemory/handlers.ts";
 import { MaestroMemoryToolkit } from "../mcp/toolkits/maestroMemory/tools.ts";
+import * as MaestroProvidersHandlers from "../mcp/toolkits/maestroProviders/handlers.ts";
+import { MaestroProvidersToolkit } from "../mcp/toolkits/maestroProviders/tools.ts";
 import * as SuiteMemoryHandlers from "../mcp/toolkits/suiteMemory/handlers.ts";
 import { SuiteMemoryToolkit } from "../mcp/toolkits/suiteMemory/tools.ts";
 import * as SuiteWikiHandlers from "../mcp/toolkits/suiteWiki/handlers.ts";
 import { SuiteWikiToolkit } from "../mcp/toolkits/suiteWiki/tools.ts";
+import * as CommandReceiptStore from "../orchestration-v2/CommandReceiptStore.ts";
 import * as EventSink from "../orchestration-v2/EventSink.ts";
+import * as EventStore from "../orchestration-v2/EventStore.ts";
 import * as ProjectStore from "../orchestration-v2/ProjectStore.ts";
+import * as ProjectionStore from "../orchestration-v2/ProjectionStore.ts";
+import * as ProviderAdapterRegistry from "../orchestration-v2/ProviderAdapterRegistry.ts";
+import * as ProviderEventIngestor from "../orchestration-v2/ProviderEventIngestor.ts";
+import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as SqlitePersistence from "../persistence/Sqlite.ts";
+import * as ManagedPolicy from "../policy/ManagedPolicy.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as EventNdjsonLogger from "../provider/EventNdjsonLogger.ts";
+import * as ModelManifest from "../provider/ModelManifest.ts";
+import * as ProviderInstanceRegistry from "../provider/ProviderInstanceRegistry.ts";
+import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
+import * as PeerLinks from "../peer/PeerLinks.ts";
+import * as PeerMcpClient from "../peer/PeerMcpClient.ts";
+import * as SecretResolver from "../secrets/SecretResolver.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteMirror from "../suite/SuiteMirror.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import * as MaestroConsolidation from "../consolidation/MaestroConsolidation.ts";
 import * as ProjectWiki from "../wiki/ProjectWiki.ts";
 import * as SuiteWiki from "../wiki/SuiteWiki.ts";
+import * as ProviderReplayHarness from "../../testkit/ProviderReplayHarness.ts";
 import * as McpToolkitSupport from "../../testkit/McpToolkitSupport.ts";
 import * as ProviderRegistryMock from "./testUtils/providerRegistryMock.ts";
 
@@ -83,9 +116,16 @@ export interface ModelRequestRecord {
   readonly body: Record<string, unknown>;
 }
 
+export interface FakeModelServerProbe {
+  readonly method: string;
+  readonly url: string;
+  readonly headers: Readonly<Record<string, string | ReadonlyArray<string> | undefined>>;
+}
+
 export interface FakeModelServer {
   readonly url: string;
   readonly requests: Array<ModelRequestRecord>;
+  readonly probes: Array<FakeModelServerProbe>;
   push: (step: ModelStep) => void;
 }
 
@@ -153,9 +193,11 @@ export const startFakeModelServer = (
 ): Effect.Effect<FakeModelServer, never, Scope.Scope> => {
   const steps = [...initial];
   const requests: Array<ModelRequestRecord> = [];
+  const probes: Array<FakeModelServerProbe> = [];
   const acquire: Effect.Effect<FakeModelServerHandle> = Effect.callback((resume) => {
     const server = NodeHttp.createServer((request, response) => {
       if (request.method === "GET" && request.url?.endsWith("/models")) {
+        probes.push({ method: request.method, url: request.url, headers: request.headers });
         response.writeHead(200, { "content-type": "application/json" });
         response.end(JSON.stringify({ data: [{ id: MODEL_NAME }] }));
         return;
@@ -196,6 +238,7 @@ export const startFakeModelServer = (
         Effect.succeed({
           url: `http://127.0.0.1:${address.port}/v1`,
           requests,
+          probes,
           push: (step: ModelStep) => {
             steps.push(step);
           },
@@ -295,6 +338,158 @@ export const withDirectApiApp = <A, E>(
         }).pipe(Layer.provideMerge(registryLayer), Layer.provide(infraLayer), Layer.orDie),
       );
       return yield* effect.pipe(Effect.provide(Context.merge(infraContext, runtimeContext)));
+    }),
+  );
+
+const TEST_ENVIRONMENT_DESCRIPTOR: ExecutionEnvironmentDescriptor = {
+  environmentId: TEST_ENVIRONMENT_ID,
+  label: "Test",
+  platform: { os: "linux", arch: "x64" },
+  serverVersion: "0.0.0",
+  capabilities: { repositoryIdentity: false },
+};
+
+const layerMaestroProvidersBase = (logs: string[]) => {
+  const logger = Logger.make((entry) => {
+    logs.push(Logger.formatLogFmt.log(entry));
+  });
+  const layerPlatform = Layer.mergeAll(
+    NodeServices.layer,
+    NodeCrypto.layer,
+    FetchHttpClient.layer,
+    Logger.layer([logger], { mergeWithExisting: false }),
+    NodeHttpServer.layer(NodeHttp.createServer, { port: 0, host: "127.0.0.1" }),
+    Layer.succeed(HostProcess.Environment, { PATH: process.env.PATH ?? "" }),
+    Layer.succeed(
+      ServerEnvironment.ServerEnvironment,
+      ServerEnvironment.ServerEnvironment.of({
+        getEnvironmentId: Effect.succeed(TEST_ENVIRONMENT_ID),
+        getDescriptor: Effect.succeed(TEST_ENVIRONMENT_DESCRIPTOR),
+      }),
+    ),
+  );
+  const layerConfig = ServerConfig.layerTest(process.cwd(), {
+    prefix: "kcode-maestro-providers-",
+  }).pipe(Layer.provideMerge(layerPlatform));
+  const layerDatabase = SqlitePersistence.layerMemory.pipe(
+    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+  );
+  const layerStores = Layer.mergeAll(EventStore.layer, ProjectionStore.layer).pipe(
+    Layer.provideMerge(layerDatabase),
+    Layer.provideMerge(layerPlatform),
+  );
+  const layerSecrets = ServerSecretStore.layer.pipe(
+    Layer.provideMerge(layerConfig),
+    Layer.provideMerge(layerPlatform),
+  );
+  const layerManagedPolicy = ManagedPolicy.layerTest();
+  const layerSettings = ServerSettings.layer.pipe(
+    Layer.provideMerge(layerSecrets),
+    Layer.provideMerge(layerManagedPolicy),
+    Layer.provideMerge(layerDatabase),
+    Layer.provideMerge(layerPlatform),
+  );
+  const layerEventLoggers = Layer.effect(
+    ProviderEventLoggers.ProviderEventLoggers,
+    Effect.gen(function* () {
+      const config = yield* ServerConfig.ServerConfig;
+      const store = yield* EventNdjsonLogger.makeEventNdjsonLogStore(config.providerEventLogPath, {
+        batchWindowMs: 0,
+      }).pipe(Effect.orDie);
+      yield* Effect.addFinalizer(() => store.close());
+      return { native: store.logger("native"), canonical: store.logger("canonical") };
+    }),
+  ).pipe(Layer.provideMerge(layerConfig), Layer.provideMerge(layerPlatform));
+  const layerProviderHost = TestProviderHost.layer({
+    settings: DEFAULT_SERVER_SETTINGS,
+    runBackgroundWork: false,
+  }).pipe(Layer.provideMerge(layerPlatform));
+  const layerSecretResolver = SecretResolver.layer.pipe(Layer.provideMerge(layerSettings));
+  const layerOrchestrator = ProviderReplayHarness.layerWithRegistry(
+    { name: "maestro-providers" },
+    ProviderAdapterRegistry.layerFromAdapters([]),
+    { databaseLayer: layerDatabase, runEffectWorker: false },
+  ).pipe(Layer.provideMerge(layerPlatform));
+  const layerThreads = ThreadManagementService.layer.pipe(
+    Layer.provideMerge(CommandReceiptStore.layer.pipe(Layer.provide(layerDatabase))),
+    Layer.provideMerge(Layer.mergeAll(layerOrchestrator, layerSettings, layerManagedPolicy)),
+    Layer.provideMerge(EventSink.layer.pipe(Layer.provide(layerStores))),
+    Layer.provideMerge(layerStores),
+    Layer.provideMerge(layerSecrets),
+    Layer.provide(layerPlatform),
+  );
+  const layerPeerLinks = PeerMcpClient.layer.pipe(
+    Layer.provideMerge(PeerLinks.layer),
+    Layer.provide(layerPlatform),
+  );
+  return McpToolkitSupport.layerMcpToolkitSupport.pipe(
+    Layer.provideMerge(ThreadCommandExecutor.layer),
+    Layer.provideMerge(layerPeerLinks),
+    Layer.provideMerge(layerSecretResolver),
+    Layer.provideMerge(layerEventLoggers),
+    Layer.provideMerge(layerProviderHost),
+    Layer.provideMerge(McpProviderSessions.layer),
+    Layer.provideMerge(layerThreads),
+    Layer.provideMerge(layerPlatform),
+  );
+};
+
+type MaestroProvidersTestServices =
+  | Layer.Success<ReturnType<typeof layerMaestroProvidersBase>>
+  | ProviderRegistry.ProviderRegistry
+  | ProviderInstanceRegistry.ProviderInstanceRegistry
+  | ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator
+  | ProviderEventIngestor.ProviderEventIngestorV2
+  | McpSessionRegistry.McpSessionRegistry;
+
+export const withMaestroProvidersApp = <A, E>(
+  use: (app: {
+    readonly logs: ReadonlyArray<string>;
+    readonly config: ServerConfig.ServerConfig["Service"];
+  }) => Effect.Effect<A, E, MaestroProvidersTestServices | Scope.Scope>,
+): Effect.Effect<A, E, never> =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const logs: string[] = [];
+      const preContext = yield* Layer.build(layerMaestroProvidersBase(logs).pipe(Layer.orDie));
+      const layerRegistry = ProviderRegistry.layer.pipe(
+        Layer.provideMerge(
+          ProviderInstanceRegistry.layer({
+            drivers: [OpenAICompatibleDriver, AnthropicCompatibleDriver],
+            configMap: {},
+          }),
+        ),
+        Layer.provideMerge(ModelManifest.layerTest),
+        Layer.provideMerge(ProviderLatestVersions.layer),
+        Layer.provide(Layer.succeedContext(preContext)),
+        Layer.orDie,
+      );
+      const registryContext = yield* Layer.build(layerRegistry);
+      const eventingContext = Context.merge(preContext, registryContext);
+      const ingestorContext = yield* Layer.build(
+        ProviderEventIngestor.layer.pipe(
+          Layer.provide(Layer.succeedContext(eventingContext)),
+          Layer.orDie,
+        ),
+      );
+      const infraContext = Context.merge(eventingContext, ingestorContext);
+      const infraLayer = Layer.succeedContext(infraContext);
+      const sessionRegistryLayer = McpSessionRegistry.layer.pipe(Layer.provide(infraLayer));
+      const registrations = Layer.mergeAll(
+        McpHttpServer.toolkitRegistration(MaestroProvidersToolkit, MaestroProvidersHandlers.layer),
+        McpHttpServer.layerToolSearch,
+      );
+      const runtimeContext = yield* Layer.build(
+        HttpRouter.serve(McpHttpServer.layerMcpTransport(registrations), {
+          disableListenLog: true,
+          disableLogger: true,
+        }).pipe(Layer.provideMerge(sessionRegistryLayer), Layer.provide(infraLayer), Layer.orDie),
+      );
+      const context = Context.merge(infraContext, runtimeContext);
+      return yield* use({
+        logs,
+        config: Context.get(context, ServerConfig.ServerConfig),
+      }).pipe(Effect.provide(context));
     }),
   );
 

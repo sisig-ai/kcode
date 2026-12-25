@@ -134,6 +134,8 @@ import { MaestroMemoryToolkit } from "./toolkits/maestroMemory/tools.ts";
 import * as MaestroMemoryHandlers from "./toolkits/maestroMemory/handlers.ts";
 import { MaestroSettingsToolkit } from "./toolkits/maestroSettings/tools.ts";
 import * as MaestroSettingsHandlers from "./toolkits/maestroSettings/handlers.ts";
+import { MaestroProvidersToolkit } from "./toolkits/maestroProviders/tools.ts";
+import * as MaestroProvidersHandlers from "./toolkits/maestroProviders/handlers.ts";
 import { MaestroSendToolkit } from "./toolkits/maestroSend/tools.ts";
 import * as MaestroSendHandlers from "./toolkits/maestroSend/handlers.ts";
 import { SuiteSendToolkit } from "./toolkits/suiteSend/tools.ts";
@@ -1812,6 +1814,11 @@ const layerMaestroSettingsToolkit = toolkitRegistration(
   MaestroSettingsHandlers.layer,
 ).pipe(Layer.provide(ThreadCommandExecutor.layer), Layer.provide(Keybindings.layer));
 
+const layerMaestroProvidersToolkit = toolkitRegistration(
+  MaestroProvidersToolkit,
+  MaestroProvidersHandlers.layer,
+).pipe(Layer.provide(ThreadCommandExecutor.layer));
+
 export const layerMaestroSendToolkit = toolkitRegistration(
   MaestroSendToolkit,
   MaestroSendHandlers.layer,
@@ -1880,6 +1887,7 @@ export const layerMaestroToolkits = Layer.mergeAll(
   layerMaestroReadFileToolkit,
   layerMaestroMemoryToolkit,
   layerMaestroSettingsToolkit,
+  layerMaestroProvidersToolkit,
   layerMaestroSendToolkit,
 );
 

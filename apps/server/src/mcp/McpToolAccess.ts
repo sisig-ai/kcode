@@ -60,6 +60,7 @@ let declare: <P, A, E, R>(
   handle: (params: P) => Effect.Effect<A, E, R>,
   remote: RemoteCheck<P> | undefined,
   forwarded?: Forwarded<P, A, E, R>,
+  prepare?: ForwardPrepare,
 ) => Declaration<(params: P) => Effect.Effect<A, E, R>>;
 
 /**
@@ -82,6 +83,18 @@ let forwardedOf: <Handler>(
   declaration: Declaration<Handler>,
 ) => Forwarded<never, unknown, unknown, unknown> | undefined;
 
+interface PreparedForward<P> {
+  readonly params: P;
+  readonly failureNote?: string;
+}
+
+/** Rewrites params before they leave for a linked environment, after the caller check. */
+type ForwardPrepare = (
+  params: never,
+  environmentId: EnvironmentId,
+) => Effect.Effect<PreparedForward<never>, OrchestratorMcpFailure, never>;
+let prepareOf: <Handler>(declaration: Declaration<Handler>) => ForwardPrepare | undefined;
+
 type CheckedHandlerOf<D> = D extends Declaration<infer Handler> ? Handler : never;
 
 interface CheckedHandler extends Struct.Lambda {
@@ -99,28 +112,33 @@ export class Declaration<out Handler> {
   readonly #handle: Handler;
   readonly #remote: RemoteCheck<never> | undefined;
   readonly #forwarded: Forwarded<never, unknown, unknown, unknown> | undefined;
+  readonly #prepare: ForwardPrepare | undefined;
   private constructor(
     token: typeof builtHere,
     handle: Handler,
     remote: RemoteCheck<never> | undefined,
     forwarded: Forwarded<never, unknown, unknown, unknown> | undefined,
+    prepare: ForwardPrepare | undefined,
   ) {
     refuseOutsideConstruction(token);
     this.#handle = handle;
     this.#remote = remote;
     this.#forwarded = forwarded;
+    this.#prepare = prepare;
   }
   static {
-    declare = (handle, remote, forwarded) =>
+    declare = (handle, remote, forwarded, prepare) =>
       new Declaration(
         builtHere,
         handle,
         remote,
         forwarded as Forwarded<never, unknown, unknown, unknown> | undefined,
+        prepare,
       );
     checkedHandler = Struct.lambda<CheckedHandler>((declaration) => declaration.#handle);
     remoteCheckOf = (declaration) => declaration.#remote;
     forwardedOf = (declaration) => declaration.#forwarded;
+    prepareOf = (declaration) => declaration.#prepare;
   }
 }
 
@@ -389,10 +407,26 @@ export const afterForwarding = <P, A, E, R, E2, R2>(
   declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
   forwarded: Forwarded<P, A, E2, R2>,
 ) =>
-  declare(
+  declare<P, A, E | E2, R | R2>(
     checkedHandler(declaration) as (params: P) => Effect.Effect<A, E | E2, R | R2>,
     remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
-    forwarded,
+    forwarded as Forwarded<P, A, E | E2, R | R2>,
+    prepareOf(declaration),
+  );
+
+/** Changes params before a call leaves for a linked environment, after the caller check. */
+export const beforeForwarding = <P, A, E, R, PR>(
+  declaration: Declaration<(params: P) => Effect.Effect<A, E, R>>,
+  prepare: (
+    params: P,
+    environmentId: EnvironmentId,
+  ) => Effect.Effect<PreparedForward<P>, OrchestratorMcpFailure, PR>,
+) =>
+  declare<P, A, E, R>(
+    checkedHandler(declaration) as (params: P) => Effect.Effect<A, E, R>,
+    remoteCheckOf(declaration) as RemoteCheck<P> | undefined,
+    forwardedOf(declaration) as Forwarded<P, A, E, R> | undefined,
+    prepare as unknown as ForwardPrepare,
   );
 
 const fullAccessRequired =
@@ -563,6 +597,7 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
     const forwarded = forwardedOf(declaration) as
       | Forwarded<object, unknown, Tool.Failure<Tools[keyof Tools]>, never>
       | undefined;
+    const prepare = prepareOf(declaration);
     if (remote === undefined)
       return yield* Effect.die(
         `${name} takes a linked environment, but it acts as its calling thread, which is here.`,
@@ -590,6 +625,15 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
         if (scope.linkedEnvironments === false) return yield* PeerForwarding.linkedEnvironmentsOff;
         yield* (remote as RemoteCheck<typeof params>)(params);
         if (Option.isNone(forwarding)) return yield* linksUnavailable;
+        const prepared =
+          prepare === undefined
+            ? { params }
+            : yield* (
+                prepare as unknown as (
+                  input: typeof params,
+                  environment: EnvironmentId,
+                ) => Effect.Effect<PreparedForward<typeof params>, OrchestratorMcpFailure, never>
+              )(params, target);
         // A Suite agent's launch tells the other machine which Suite the new thread joins, so its
         // tools are there before the thread's provider lists them. Whatever the caller put in
         // `suite` is dropped: it is KCode's to set, not an agent's, so an ordinary agent cannot
@@ -602,14 +646,25 @@ const routed = Effect.fn("McpToolAccess.routed")(function* <Tools extends Record
                 suiteTitle: scope.suite.title,
               }
             : undefined;
-        const { suite: _agentSuppliedSuite, ...forwardedParams } = params as {
+        const { suite: _agentSuppliedSuite, ...forwardedParams } = prepared.params as {
           readonly suite?: unknown;
         };
-        const result = yield* forwarding.value.call(scope, tool, target, {
-          ...forwardedParams,
-          environmentId,
-          ...(suiteOrigin === undefined ? {} : { suite: suiteOrigin }),
-        });
+        const result = yield* forwarding.value
+          .call(scope, tool, target, {
+            ...forwardedParams,
+            environmentId,
+            ...(suiteOrigin === undefined ? {} : { suite: suiteOrigin }),
+          })
+          .pipe(
+            Effect.mapError((error) =>
+              prepared.failureNote === undefined
+                ? error
+                : new OrchestratorMcpFailure({
+                    code: error.code,
+                    message: `${error.message} ${prepared.failureNote}`,
+                  }),
+            ),
+          );
         const answer = forwarded === undefined ? result : yield* forwarded(params, target, result);
         if (environmentId !== undefined) yield* briefed.record(answer, environmentId);
         return answer;

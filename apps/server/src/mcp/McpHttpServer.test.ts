@@ -46,7 +46,9 @@ import * as ProjectWiki from "../wiki/ProjectWiki.ts";
 import * as ThreadLaunchService from "../orchestration-v2/ThreadLaunchService.ts";
 import * as AssetSigner from "../assets/AssetSigner.ts";
 import * as DocumentText from "../provider/DocumentText.ts";
+import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as GitVcsDriver from "../vcs/GitVcsDriver.ts";
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import * as McpApiTokenStore from "../auth/McpApiTokenStore.ts";
@@ -1755,6 +1757,9 @@ it.effect(
               }),
               NodeServices.layer,
               NodeCrypto.layer,
+              ProviderRegistry.layerEmpty,
+              Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({}),
+              Layer.mock(SecretRequests.SecretRequests)({}),
               Layer.mock(MaestroMemory.MaestroMemory)({}),
               Layer.mock(MaestroConsolidation.MaestroConsolidation)({}),
               NodeSqliteClient.layer({ filename: ":memory:" }),

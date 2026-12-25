@@ -5,11 +5,10 @@ import {
   ClientSettingsPatch,
   decodePushedClientSetting,
   type GlobalSkillError,
-  MAESTRO_AGENT_ROLE,
-  MAESTRO_PROJECT_ID,
   MAESTRO_SETTINGS_EXCLUDED_KEYS,
   OrchestratorMcpFailure,
   PROVIDER_DISPLAY_NAMES,
+  type ProviderDriverKind,
   type ProviderInstanceConfig,
   type ProviderInstanceId,
   resolveProviderInstanceEnabled,
@@ -31,8 +30,16 @@ import { deriveProviderInstanceConfigMap } from "../../../provider/ProviderInsta
 import * as Settings from "../../../serverSettings.ts";
 import * as McpInvocationContext from "../../McpInvocationContext.ts";
 import * as McpToolAccess from "../../McpToolAccess.ts";
-import * as ThreadAccess from "../../threadAccess.ts";
+import { maestroOnly } from "../../maestroOnly.ts";
 import { unavailable } from "../../threadAccess.ts";
+import {
+  getProviderDriver,
+  looksLikeSecretConfigName,
+  looksLikeSecretEnvironmentName,
+} from "../maestroProviders/drivers.ts";
+import { buildProviderInstance, mergeProviderConfig } from "../maestroProviders/instance.ts";
+import { environmentView, sanitizedProviderConfigEntry } from "../maestroProviders/view.ts";
+import { withProviderWriteLock } from "../maestroProviders/writeLock.ts";
 import {
   MaestroSettingsServerKeys,
   MaestroSettingsToolkit,
@@ -46,27 +53,6 @@ const invalid = (message: string) =>
 
 const encodeServerSettings = Schema.encodeEffect(ServerSettings);
 const decodeClientServerSettingsPatch = Schema.decodeResult(ClientServerSettingsPatch);
-
-const denied = () =>
-  new OrchestratorMcpFailure({
-    code: "capability_denied",
-    message:
-      "Only Maestro can read or change KCode user settings. Suggest to the user that you can message Maestro (kcode_maestro_send) to make this change.",
-  });
-
-/**
- * Maestro's own thread here, or a call forwarded from a linked machine by Maestro there. Discovery
- * already hides these tools from everyone else; this refuses a call that circumvents it.
- */
-const maestroOnly = Effect.fnUntraced(function* () {
-  const scope = yield* McpInvocationContext.McpInvocationContext;
-  if (scope.client?.linked === true) {
-    if (scope.client.senderThread?.agentRole === MAESTRO_AGENT_ROLE) return;
-    return yield* denied();
-  }
-  const caller = yield* ThreadAccess.readCaller();
-  if (caller.caller?.projectId !== MAESTRO_PROJECT_ID) return yield* denied();
-});
 
 const globalSkillFailure = (error: GlobalSkillError) =>
   new OrchestratorMcpFailure({
@@ -93,6 +79,66 @@ const providersView = (settings: ServerSettings) =>
 
 type View = Record<string, unknown>;
 
+const plainRecord = (value: unknown): value is Record<string, unknown> =>
+  value !== null && typeof value === "object" && !Array.isArray(value);
+
+const configValueUnchanged = (saved: unknown, next: unknown): boolean =>
+  saved === next || JSON.stringify(saved) === JSON.stringify(next);
+
+const changedSecretConfigKey = (
+  driver: ProviderDriverKind,
+  config: Readonly<Record<string, unknown>>,
+  savedConfig: unknown,
+): string | undefined => {
+  const info = getProviderDriver(driver);
+  const saved = plainRecord(savedConfig) ? savedConfig : {};
+  for (const [key, value] of Object.entries(config)) {
+    if (value === undefined) continue;
+    if (Object.hasOwn(saved, key) && configValueUnchanged(saved[key], value)) continue;
+    const knownNonSecret =
+      info !== undefined && info.fieldNames.has(key) && !info.secretFields.includes(key);
+    if (!knownNonSecret && looksLikeSecretConfigName(key)) return key;
+  }
+  return undefined;
+};
+
+const secretConfigFailure = (key: string) =>
+  invalid(`Set provider secrets with maestro_provider_update, not in \`config.${key}\`.`);
+
+const providerInstancesView = (
+  settings: ServerSettings,
+  redacted: unknown,
+): Record<string, unknown> => {
+  if (!plainRecord(redacted)) return {};
+  return Object.fromEntries(
+    Object.entries(redacted).map(([instanceId, raw]) => {
+      if (!plainRecord(raw)) return [instanceId, raw];
+      const { environment: _environment, ...rest } = raw;
+      const driver =
+        typeof raw.driver === "string" ? (raw.driver as ProviderDriverKind) : undefined;
+      const config = plainRecord(raw.config)
+        ? Object.fromEntries(
+            Object.entries(raw.config).map(([key, value]) => [
+              key,
+              sanitizedProviderConfigEntry(driver, key, value),
+            ]),
+          )
+        : raw.config;
+      const environment = environmentView(
+        settings.providerInstances[instanceId as ProviderInstanceId]?.environment,
+      );
+      return [
+        instanceId,
+        {
+          ...rest,
+          ...(config === undefined ? {} : { config }),
+          ...(environment === undefined ? {} : { environment }),
+        },
+      ];
+    }),
+  );
+};
+
 /** What `maestro_settings_read` shows, for whatever mix of server keys and sections is asked for. */
 const settingsView = Effect.fn("MaestroSettingsToolkit.view")(function* (
   settings: ServerSettings,
@@ -111,6 +157,8 @@ const settingsView = Effect.fn("MaestroSettingsToolkit.view")(function* (
     if (excluded.has(key)) continue;
     if (key === "providers") {
       view.providers = providersView(settings);
+    } else if (key === "providerInstances") {
+      view.providerInstances = providerInstancesView(settings, redacted.providerInstances);
     } else if (key === "agentInstructions") {
       const instructions = yield* (yield* GlobalSkillService.GlobalSkillService)
         .agentInstructions()
@@ -172,11 +220,6 @@ const decodeSettingsPatch = (raw: Record<string, unknown>) => {
   );
 };
 
-const plainObject = (value: unknown): Record<string, unknown> =>
-  value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as Record<string, unknown>)
-    : {};
-
 /** Every provider change, built from the saved entry so untouched fields survive. */
 const providerWrites = (updates: ReadonlyArray<MaestroProviderUpdate>, current: ServerSettings) => {
   const known = deriveProviderInstanceConfigMap(current);
@@ -198,17 +241,31 @@ const providerWrites = (updates: ReadonlyArray<MaestroProviderUpdate>, current: 
         ),
       );
     }
-    const instance: ProviderInstanceConfig = {
-      ...base,
+    const driver = update.driver ?? base.driver;
+    if (update.config !== undefined) {
+      const secretField = changedSecretConfigKey(driver, update.config, base.config);
+      if (secretField !== undefined) return Result.fail(secretConfigFailure(secretField));
+    }
+    const environment = update.environment?.map((variable) =>
+      looksLikeSecretEnvironmentName(variable.name) && !variable.sensitive
+        ? { ...variable, sensitive: true }
+        : variable,
+    );
+    const built = buildProviderInstance(base, {
       ...(update.driver === undefined ? {} : { driver: update.driver }),
       ...(update.enabled === undefined ? {} : { enabled: update.enabled }),
       ...(update.displayName === undefined ? {} : { displayName: update.displayName }),
-      ...(update.environment === undefined ? {} : { environment: update.environment }),
+      ...(environment === undefined ? {} : { environment }),
       ...(update.config === undefined
         ? {}
-        : { config: { ...plainObject(base.config), ...update.config } }),
-    };
-    writes.push({ instanceId: update.instanceId, instance });
+        : { config: mergeProviderConfig(base.config, update.config) }),
+    });
+    if (update.environment !== undefined && update.environment.length === 0) {
+      const { environment: _removed, ...instance } = built;
+      writes.push({ instanceId: update.instanceId, instance });
+    } else {
+      writes.push({ instanceId: update.instanceId, instance: built });
+    }
   }
   return Result.succeed(writes);
 };
@@ -248,6 +305,10 @@ const update = Effect.fn("MaestroSettingsToolkit.update")(function* (
   const globalSkills = yield* GlobalSkillService.GlobalSkillService;
   const keybindings = yield* Keybindings.Keybindings;
   const current = yield* settingsService.getSettings.pipe(Effect.mapError(unavailable));
+  const redactedCurrent = Settings.redactServerSettingsForClient(current, {
+    secretReferences: true,
+    httpUsageLimitSources: true,
+  });
 
   const patchKeys = input.patch === undefined ? [] : Object.keys(input.patch);
   const providers = hasEntries(input.providers) ? input.providers : undefined;
@@ -284,10 +345,19 @@ const update = Effect.fn("MaestroSettingsToolkit.update")(function* (
     input.patch === undefined
       ? undefined
       : yield* Effect.fromResult(decodeSettingsPatch(input.patch));
+  for (const [instanceId, instance] of Object.entries(patch?.providerInstances ?? {})) {
+    if (!plainRecord(instance.config)) continue;
+    const key = changedSecretConfigKey(
+      instance.driver,
+      instance.config,
+      redactedCurrent.providerInstances[instanceId as ProviderInstanceId]?.config,
+    );
+    if (key !== undefined) return yield* secretConfigFailure(key);
+  }
   const providerPlan =
     providers === undefined
       ? undefined
-      : yield* Effect.fromResult(providerWrites(providers, current));
+      : yield* Effect.fromResult(providerWrites(providers, redactedCurrent));
   if (keybindingChanges !== undefined) {
     yield* Effect.fromResult(keybindingWrites(keybindingChanges.upsert, keybindingChanges.remove));
   }
@@ -397,7 +467,10 @@ export const layer = McpToolAccess.toLayer(MaestroSettingsToolkit, {
       const run = Effect.gen(function* () {
         // The turn may have ended, or the thread's modes changed, while this waited for the lock.
         yield* check;
-        return yield* update(input);
+        const write = update(input);
+        return yield* input.providers !== undefined && input.providers.length > 0
+          ? withProviderWriteLock(write)
+          : write;
       });
       return yield* scope.thread === undefined
         ? run

@@ -109,6 +109,7 @@ import * as DocumentText from "./DocumentText.ts";
 import * as ModelManifest from "./ModelManifest.ts";
 import * as ProviderInstallationGate from "./ProviderInstallationGate.ts";
 import * as ProviderInstanceRegistry from "./ProviderInstanceRegistry.ts";
+import * as ProviderInstanceRegistryMutator from "./ProviderInstanceRegistryMutator.ts";
 import * as ProviderRegistry from "./ProviderRegistry.ts";
 import budget from "./agentContextBudget.json" with { type: "json" };
 
@@ -173,6 +174,7 @@ const layerRoot = Layer.mergeAll(
   ServerSettings.layerTest(),
   ModelManifest.layerTest,
   ProviderRegistry.layerEmpty,
+  Layer.mock(ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator)({}),
   layerEmptyProviderInstanceRegistry,
   ProviderInstallationGate.layer,
   ThreadViewers.layer,

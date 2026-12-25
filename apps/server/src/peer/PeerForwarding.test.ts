@@ -15,6 +15,8 @@ import {
   ProviderInstanceId,
   ProviderTurnId,
   RunId,
+  SecretRef,
+  SecretRequestError,
   type SourceControlCloneRepositoryInput,
   SUITES_PROJECT_ID,
   ThreadId,
@@ -39,9 +41,13 @@ import * as ServerConfig from "../config.ts";
 import * as ServerEnvironment from "../environment/ServerEnvironment.ts";
 import * as GlobalSkillService from "../globalSkills/GlobalSkillService.ts";
 import * as Keybindings from "../keybindings.ts";
+import * as MaestroProvidersHandlers from "../mcp/toolkits/maestroProviders/handlers.ts";
+import { MaestroProvidersToolkit } from "../mcp/toolkits/maestroProviders/tools.ts";
 import * as MaestroSettingsHandlers from "../mcp/toolkits/maestroSettings/handlers.ts";
 import { MaestroSettingsToolkit } from "../mcp/toolkits/maestroSettings/tools.ts";
 import * as ThreadCommandExecutor from "../orchestration-v2/ThreadCommandExecutor.ts";
+import * as ProviderInstanceRegistryMutator from "../provider/ProviderInstanceRegistryMutator.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
 import * as McpHttpServer from "../mcp/McpHttpServer.ts";
 import * as McpInvocationContext from "../mcp/McpInvocationContext.ts";
 import { idleThreadProjection, liveThreadShell } from "../mcp/McpToolAccess.testkit.ts";
@@ -446,6 +452,65 @@ const layerMaestroSettings = McpHttpServer.toolkitRegistration(
   Layer.provide(Layer.mock(GlobalSkillService.GlobalSkillService)({})),
 );
 
+const layerProviderInstanceMutator = Layer.succeed(
+  ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator,
+  ProviderInstanceRegistryMutator.ProviderInstanceRegistryMutator.of({
+    reconcile: () => Effect.void,
+    reloadSecrets: () => Effect.void,
+    rebuild: () => Effect.void,
+    applySecret: () => Effect.succeed([]),
+  }),
+);
+
+interface ProviderSecretTestState {
+  readonly refs: Map<string, string>;
+  readonly files: Map<string, string>;
+  readonly consumed: Array<string>;
+  readonly fileReads: Array<string>;
+  readonly removedFiles: Array<string>;
+}
+
+const layerProviderSecretRequests = (state: ProviderSecretTestState) =>
+  Layer.effect(
+    SecretRequests.SecretRequests,
+    Effect.map(SecretRequests.SecretRequests, (real) =>
+      SecretRequests.SecretRequests.of({
+        ...real,
+        consume: (input) => {
+          const value = state.refs.get(input.ref);
+          if (value === undefined) {
+            return Effect.fail(new SecretRequestError({ reason: "ref_unavailable" }));
+          }
+          state.consumed.push(input.ref);
+          state.refs.delete(input.ref);
+          return Effect.succeed(value);
+        },
+        readFile: (input) => {
+          state.fileReads.push(input.file);
+          const value = state.files.get(input.file);
+          return value === undefined
+            ? Effect.fail(new SecretRequestError({ reason: "file_unavailable" }))
+            : Effect.succeed(value);
+        },
+        removeFile: (input) =>
+          Effect.sync(() => {
+            state.removedFiles.push(input.file);
+            state.files.delete(input.file);
+          }),
+      }),
+    ),
+  );
+
+const makeLayerMaestroProviders = (providerSecrets?: ProviderSecretTestState) => {
+  const base = McpHttpServer.toolkitRegistration(
+    MaestroProvidersToolkit,
+    MaestroProvidersHandlers.layer,
+  ).pipe(Layer.provide(ThreadCommandExecutor.layer), Layer.provide(layerProviderInstanceMutator));
+  return providerSecrets === undefined
+    ? base
+    : base.pipe(Layer.provide(layerProviderSecretRequests(providerSecrets)));
+};
+
 /**
  * The orchestrator and project toolkits on B's real `/mcp`, behind its real
  * OAuth. `linkSession` is filled in once A links, so B's fixture thread reads
@@ -454,7 +519,7 @@ const layerMaestroSettings = McpHttpServer.toolkitRegistration(
 const serveBox = (
   seen: Ref.Ref<Seen>,
   linkSession: Ref.Ref<string>,
-  options: { readonly maestroSettings?: boolean } = {},
+  options: { readonly maestroSettings?: boolean; readonly maestroProviders?: boolean } = {},
 ) =>
   Effect.gen(function* () {
     const layerConfig = ServerConfig.layerTest(process.cwd(), {
@@ -487,6 +552,7 @@ const serveBox = (
       McpHttpServer.layerProjectRegistration,
       McpHttpServer.layerThreadToolkit,
       ...(options.maestroSettings === true ? [layerMaestroSettings] : []),
+      ...(options.maestroProviders === true ? [makeLayerMaestroProviders()] : []),
     ).pipe(
       Layer.provide(DocumentText.layer),
       Layer.provide(wrapBoxThreads(seen, linkSession)),
@@ -568,86 +634,95 @@ const seedLaptopThreads = Layer.effectDiscard(
  * Environment A: its own orchestrator toolkit with forwarding, and a thread
  * caller whose modes the test picks. Its local threads never matter here.
  */
-const makeLaptop = Effect.gen(function* () {
-  const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
-  const layerLaptopCore = layerOrchestrationCore("peer-forwarding-laptop").pipe(
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-  );
-  const layerHere = Layer.mergeAll(
-    McpHttpServer.layerOrchestratorToolkit,
-    McpHttpServer.layerProjectRegistration,
-    McpHttpServer.layerThreadToolkit,
-    layerMaestroSettings,
-  ).pipe(
-    Layer.provide(DocumentText.layer),
-    Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
-    Layer.provide(layerNamedProjectsRoot),
-    Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
-    Layer.provide(seedLaptopThreads),
-    Layer.provide(FetchHttpClient.layer),
-    Layer.provide(Layer.succeedContext(linking)),
-    Layer.provide(layerLaptopCore),
-    Layer.provide(
-      ServerConfig.layerTest(process.cwd(), { prefix: "kcode-peer-forwarding-laptop-" }).pipe(
-        Layer.provide(NodeServices.layer),
-      ),
-    ),
-    Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
-    Layer.fresh,
-  );
-  const here = yield* Layer.build(layerHere);
-  const server = Context.get(here, McpServer.McpServer);
-  const scopeOf = (
-    caller: string,
-    capabilities: ReadonlySet<McpInvocationContext.McpCapability> = new Set(["orchestration"]),
-  ): McpInvocationContext.McpInvocationScope => ({
-    environmentId: laptop.environmentId,
-    requestNamespace: `provider-session:${caller}`,
-    thread: {
-      threadId: ThreadId.make(caller),
-      providerSessionId: `provider-session:${caller}`,
-      providerInstanceId: ProviderInstanceId.make("codex"),
-    },
-    client: undefined,
-    capabilities,
-    issuedAt: 1,
-    // `/mcp` reads this from the calling thread's project; the fixture keeps it to the Maestro one.
-    ...(caller === "thread:laptop-maestro" ? { maestro: true } : {}),
-  });
-  const call = (
-    caller: string,
-    name: string,
-    args: Record<string, unknown>,
-    capabilities?: ReadonlySet<McpInvocationContext.McpCapability>,
-  ) =>
-    server
-      .callTool({ name, arguments: args })
-      .pipe(
-        Effect.provideService(
-          McpInvocationContext.McpInvocationContext,
-          scopeOf(caller, capabilities),
+const makeLaptop = (options: { readonly providerSecrets?: ProviderSecretTestState } = {}) =>
+  Effect.gen(function* () {
+    const linking = yield* layerLinkingEnvironment(laptop).pipe(Layer.build);
+    const layerLaptopCore = layerOrchestrationCore("peer-forwarding-laptop").pipe(
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+    );
+    const laptopCoreContext = yield* Layer.build(layerLaptopCore);
+    const layerMaestroProviders = makeLayerMaestroProviders(options.providerSecrets);
+    const layerHere = Layer.mergeAll(
+      McpHttpServer.layerOrchestratorToolkit,
+      McpHttpServer.layerProjectRegistration,
+      McpHttpServer.layerThreadToolkit,
+      layerMaestroSettings,
+      layerMaestroProviders,
+    ).pipe(
+      Layer.provide(DocumentText.layer),
+      Layer.provideMerge(McpHttpServer.layerInProcessMcpServer),
+      Layer.provide(layerNamedProjectsRoot),
+      Layer.provide(McpToolkitSupport.layerMcpToolkitSupport),
+      Layer.provide(seedLaptopThreads),
+      Layer.provide(FetchHttpClient.layer),
+      Layer.provide(Layer.succeedContext(linking)),
+      Layer.provide(Layer.succeedContext(laptopCoreContext)),
+      Layer.provide(
+        ServerConfig.layerTest(process.cwd(), { prefix: "kcode-peer-forwarding-laptop-" }).pipe(
+          Layer.provide(NodeServices.layer),
         ),
+      ),
+      Layer.provide(Layer.mergeAll(NodeServices.layer, NodeCrypto.layer)),
+      Layer.fresh,
+    );
+    const here = yield* Layer.build(layerHere);
+    const server = Context.get(here, McpServer.McpServer);
+    const scopeOf = (
+      caller: string,
+      capabilities: ReadonlySet<McpInvocationContext.McpCapability> = new Set(["orchestration"]),
+    ): McpInvocationContext.McpInvocationScope => ({
+      environmentId: laptop.environmentId,
+      requestNamespace: `provider-session:${caller}`,
+      thread: {
+        threadId: ThreadId.make(caller),
+        providerSessionId: `provider-session:${caller}`,
+        providerInstanceId: ProviderInstanceId.make("codex"),
+      },
+      client: undefined,
+      capabilities,
+      issuedAt: 1,
+      // `/mcp` reads this from the calling thread's project; the fixture keeps it to the Maestro one.
+      ...(caller === "thread:laptop-maestro" ? { maestro: true } : {}),
+    });
+    const call = (
+      caller: string,
+      name: string,
+      args: Record<string, unknown>,
+      capabilities?: ReadonlySet<McpInvocationContext.McpCapability>,
+    ) =>
+      server
+        .callTool({ name, arguments: args })
+        .pipe(
+          Effect.provideService(
+            McpInvocationContext.McpInvocationContext,
+            scopeOf(caller, capabilities),
+          ),
+          Effect.provideService(McpSchema.McpServerClient, mcpClient),
+        );
+    const callAsClient = (name: string, args: Record<string, unknown>) =>
+      server.callTool({ name, arguments: args }).pipe(
+        Effect.provideService(McpInvocationContext.McpInvocationContext, {
+          ...scopeOf("outside-client"),
+          requestNamespace: "client:session-1",
+          thread: undefined,
+          client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
+        }),
         Effect.provideService(McpSchema.McpServerClient, mcpClient),
       );
-  const callAsClient = (name: string, args: Record<string, unknown>) =>
-    server.callTool({ name, arguments: args }).pipe(
-      Effect.provideService(McpInvocationContext.McpInvocationContext, {
-        ...scopeOf("outside-client"),
-        requestNamespace: "client:session-1",
-        thread: undefined,
-        client: { sessionId: "session-1", label: "claude.ai", access: "read-only" },
-      }),
-      Effect.provideService(McpSchema.McpServerClient, mcpClient),
-    );
-  return { links: Context.get(linking, PeerLinks.PeerLinks), call, callAsClient };
-});
+    return {
+      links: Context.get(linking, PeerLinks.PeerLinks),
+      settings: Context.get(laptopCoreContext, ServerSettings.ServerSettingsService),
+      call,
+      callAsClient,
+    };
+  });
 
 const setupLinked = (access: AuthMcpClientAccess = "auto") =>
   Effect.gen(function* () {
     const seen = yield* Ref.make<Seen>(nothingSeen);
     const linkSession = yield* Ref.make("");
     const b = yield* serveBox(seen, linkSession);
-    const a = yield* makeLaptop;
+    const a = yield* makeLaptop();
     yield* linkTo(a.links, b, access);
     yield* Ref.set(linkSession, (yield* b.linkedSessions)[0]!.sessionId);
     return { a, b, seen };
@@ -1107,7 +1182,7 @@ it.effect("changes a linked environment's settings from Maestro here", () =>
       const seen = yield* Ref.make<Seen>(nothingSeen);
       const linkSession = yield* Ref.make("");
       const b = yield* serveBox(seen, linkSession, { maestroSettings: true });
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       // Full access there is what changing its settings needs.
       yield* linkTo(a.links, b, "full-access");
 
@@ -1137,7 +1212,7 @@ it.effect("refuses a non-Maestro caller's settings change on a linked environmen
       const seen = yield* Ref.make<Seen>(nothingSeen);
       const linkSession = yield* Ref.make("");
       const b = yield* serveBox(seen, linkSession, { maestroSettings: true });
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b, "full-access");
 
       // Its own thread is not Maestro's, so this laptop never offers it the tool at all.
@@ -1167,7 +1242,7 @@ it.effect("tells the agent when a linked environment runs an older KCode", () =>
       const linkSession = yield* Ref.make("");
       // No settings toolkit there: what a peer from before this feature looks like.
       const b = yield* serveBox(seen, linkSession);
-      const a = yield* makeLaptop;
+      const a = yield* makeLaptop();
       yield* linkTo(a.links, b, "full-access");
 
       const refused = yield* a.call("thread:laptop-maestro", "maestro_settings_update", {
@@ -1178,6 +1253,273 @@ it.effect("tells the agent when a linked environment runs an older KCode", () =>
         code: "invalid_request",
         message: expect.stringContaining("older KCode without maestro_settings_update"),
       });
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+const providerSecretState = (refs: Readonly<Record<string, string>> = {}) => ({
+  refs: new Map(Object.entries(refs)),
+  files: new Map<string, string>(),
+  consumed: [] as Array<string>,
+  fileReads: [] as Array<string>,
+  removedFiles: [] as Array<string>,
+});
+
+const linkedProviderKey = "sk-test-linked-0000000000000000";
+const linkedFileKey = "sk-test-linked-file-000000000000";
+const linkedFailedFileKey = "sk-test-linked-failed-0000000000";
+
+it.effect("stores a linked provider key only on the target machine", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const ref = SecretRef.make("secret-ref:dddddddddddddddddddddddddddddddd");
+      const state = providerSecretState({ [ref]: linkedProviderKey });
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession, { maestroProviders: true });
+      const a = yield* makeLaptop({ providerSecrets: state });
+      yield* linkTo(a.links, b, "full-access");
+
+      const changed = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "create",
+        instanceId: "linked-openai",
+        driver: "openaiCompatibleApi",
+        baseUrl: "https://api.example.test/v1",
+        apiKey: { secretRef: ref },
+      });
+      expect(changed.isError).toBe(false);
+      expect(JSON.stringify(changed)).not.toContain(linkedProviderKey);
+      expect(state.consumed).toEqual([ref]);
+      expect(state.refs.has(ref)).toBe(false);
+
+      const retryRef = SecretRef.make("secret-ref:14141414141414141414141414141414");
+      const retryKey = "sk-test-linked-retry-00000000000";
+      state.refs.set(retryRef, retryKey);
+      const failed = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "create",
+        instanceId: "linked-openai",
+        driver: "openaiCompatibleApi",
+        baseUrl: "https://api.example.test/v1",
+        apiKey: { secretRef: retryRef },
+      });
+      expect(failed.isError).toBe(true);
+      expect(failureOf(failed)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("already exists"),
+      });
+      expect(state.consumed).toEqual([ref]);
+      expect(state.refs.get(retryRef)).toBe(retryKey);
+
+      const target = yield* b.settings.getSettings;
+      const targetConfig = target.providerInstances[ProviderInstanceId.make("linked-openai")]
+        ?.config as Record<string, unknown> | undefined;
+      expect(targetConfig?.apiKey).toBe(linkedProviderKey);
+      const local = yield* a.settings.getSettings;
+      expect(local.providerInstances[ProviderInstanceId.make("linked-openai")]).toBeUndefined();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("keeps a secretRef usable when the linked target runs an older KCode", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const ref = SecretRef.make("secret-ref:eeeeeeeeeeeeeeeeeeeeeeeeeeeeeeee");
+      const state = providerSecretState({ [ref]: linkedProviderKey });
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession, { maestroSettings: true });
+      const a = yield* makeLaptop({ providerSecrets: state });
+      yield* linkTo(a.links, b, "full-access");
+
+      const refused = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "create",
+        instanceId: "older-openai",
+        driver: "openaiCompatibleApi",
+        baseUrl: "https://api.example.test/v1",
+        apiKey: { secretRef: ref },
+      });
+      expect(refused.isError).toBe(true);
+      expect(failureOf(refused)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("older KCode"),
+      });
+      expect(state.consumed).toEqual([]);
+      expect(state.refs.get(ref)).toBe(linkedProviderKey);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("deletes a linked secret file only after the update succeeds", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const file = "/tmp/kcode-linked-secret-file";
+      const failedFile = "/tmp/kcode-linked-secret-file-failed";
+      const state = providerSecretState();
+      state.files.set(file, linkedFileKey);
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession, { maestroProviders: true });
+      const a = yield* makeLaptop({ providerSecrets: state });
+      yield* linkTo(a.links, b, "full-access");
+
+      const changed = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "create",
+        instanceId: "linked-file",
+        driver: "openaiCompatibleApi",
+        baseUrl: "https://api.example.test/v1",
+        apiKey: { file },
+      });
+      expect(changed.isError).toBe(false);
+      expect(JSON.stringify(changed)).not.toContain(linkedFileKey);
+      expect(state.removedFiles).toEqual([file]);
+      expect(state.files.has(file)).toBe(false);
+      const target = yield* b.settings.getSettings;
+      const targetConfig = target.providerInstances[ProviderInstanceId.make("linked-file")]
+        ?.config as Record<string, unknown> | undefined;
+      expect(targetConfig?.apiKey).toBe(linkedFileKey);
+
+      state.files.set(failedFile, linkedFailedFileKey);
+      const failed = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "create",
+        instanceId: "codex",
+        driver: "openaiCompatibleApi",
+        baseUrl: "https://api.example.test/v1",
+        apiKey: { file: failedFile },
+      });
+      expect(failed.isError).toBe(true);
+      expect(state.fileReads).toEqual([file]);
+      expect(state.removedFiles).toEqual([file]);
+      expect(state.files.get(failedFile)).toBe(linkedFailedFileKey);
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("refuses a forwarded remove with extra fields before reading the ref or file", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const ref = SecretRef.make("secret-ref:16161616161616161616161616161616");
+      const file = "/tmp/kcode-linked-remove-file";
+      const state = providerSecretState({ [ref]: linkedProviderKey });
+      state.files.set(file, linkedFileKey);
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession, { maestroProviders: true });
+      const a = yield* makeLaptop({ providerSecrets: state });
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "create",
+        instanceId: "linked-keep",
+        driver: "openaiCompatibleApi",
+        baseUrl: "https://api.example.test/v1",
+      });
+
+      for (const extra of [
+        { apiKey: { secretRef: ref } },
+        { apiKey: { file } },
+        { config: { maxSteps: "5" } },
+      ]) {
+        const refused = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+          environmentId: box.environmentId,
+          action: "remove",
+          instanceId: "linked-keep",
+          ...extra,
+        });
+        expect(failureOf(refused)).toMatchObject({
+          code: "invalid_request",
+          message: expect.stringContaining(Object.keys(extra)[0]!),
+        });
+      }
+      expect(state.consumed).toEqual([]);
+      expect(state.fileReads).toEqual([]);
+      expect(state.removedFiles).toEqual([]);
+      expect(state.refs.get(ref)).toBe(linkedProviderKey);
+      expect(state.files.get(file)).toBe(linkedFileKey);
+      const target = yield* b.settings.getSettings;
+      expect(target.providerInstances[ProviderInstanceId.make("linked-keep")]).toBeDefined();
+    }),
+  ).pipe(Effect.provide(NodeHttpServer.layerTest)),
+);
+
+it.effect("keeps a ref usable when a forwarded update fails against the target driver", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const ref = SecretRef.make("secret-ref:17171717171717171717171717171717");
+      const state = providerSecretState({ [ref]: linkedProviderKey });
+      const seen = yield* Ref.make<Seen>(nothingSeen);
+      const linkSession = yield* Ref.make("");
+      const b = yield* serveBox(seen, linkSession, { maestroProviders: true });
+      const a = yield* makeLaptop({ providerSecrets: state });
+      yield* linkTo(a.links, b, "full-access");
+      yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "create",
+        instanceId: "linked-anthropic",
+        driver: "anthropicCompatibleApi",
+        baseUrl: "https://api.example.test",
+      });
+
+      const refused = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "update",
+        instanceId: "linked-anthropic",
+        apiKey: { secretRef: ref },
+        apiFormat: "responses",
+      });
+      expect(failureOf(refused)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("apiFormat"),
+      });
+      expect(state.consumed).toEqual([]);
+      expect(state.refs.get(ref)).toBe(linkedProviderKey);
+
+      const badPreset = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "update",
+        instanceId: "linked-anthropic",
+        apiKey: { secretRef: ref },
+        preset: "no-such-preset",
+      });
+      expect(failureOf(badPreset)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("preset"),
+      });
+      expect(state.consumed).toEqual([]);
+      expect(state.refs.get(ref)).toBe(linkedProviderKey);
+
+      const badFilePath = "/tmp/kcode-linked-bad-preset-file";
+      state.files.set(badFilePath, linkedFileKey);
+      const badFile = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "update",
+        instanceId: "linked-anthropic",
+        apiKey: { file: badFilePath },
+        preset: "no-such-preset",
+      });
+      expect(failureOf(badFile)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("preset"),
+      });
+      expect(state.fileReads).not.toContain(badFilePath);
+      expect(state.files.get(badFilePath)).toBe(linkedFileKey);
+
+      const missing = yield* a.call("thread:laptop-maestro", "maestro_provider_update", {
+        environmentId: box.environmentId,
+        action: "update",
+        instanceId: "linked-missing",
+        apiKey: { secretRef: ref },
+      });
+      expect(failureOf(missing)).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("linked-missing"),
+      });
+      expect(state.consumed).toEqual([]);
+      expect(state.refs.get(ref)).toBe(linkedProviderKey);
     }),
   ).pipe(Effect.provide(NodeHttpServer.layerTest)),
 );

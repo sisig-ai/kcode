@@ -12,6 +12,7 @@ import {
   SUITES_PROJECT_ID,
   ThreadId,
   type RuntimeMode,
+  type ServerSettings,
 } from "@kcode/contracts";
 import { compileResolvedKeybindingRule } from "@kcode/shared/keybindings";
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
@@ -19,6 +20,7 @@ import * as NodeServices from "@effect/platform-node/NodeServices";
 import { expect, it } from "@effect/vitest";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as FileSystem from "effect/FileSystem";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import * as Stream from "effect/Stream";
@@ -149,11 +151,14 @@ const makeHarness = (options: HarnessOptions = {}) =>
         Effect.map((chunks) => chunks.at(-1)?.result),
         Effect.provide(Layer.succeedContext(context)),
       );
+    const config = Context.get(context, ServerConfig.ServerConfig);
+    const fs = Context.get(context, FileSystem.FileSystem);
     return {
       settings: Context.get(context, Settings.ServerSettingsService),
       call,
       settingsOf: (result: unknown) =>
         (result as { readonly settings: Record<string, unknown> }).settings,
+      file: () => fs.readFileString(config.settingsPath),
     };
   });
 
@@ -458,6 +463,150 @@ it.effect("never returns a saved secret", () =>
   ),
 );
 
+it.effect("hides provider instance secrets in providerInstances reads", () =>
+  withHarness({}, (harness) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("secret-view");
+      yield* harness.settings.updateProviderInstance({
+        operation: "create",
+        instanceId,
+        instance: {
+          driver: ProviderDriverKind.make("openaiCompatibleApi"),
+          config: {
+            baseUrl: "https://user:pass@api.example.test/v1?token=query-secret",
+            futureAuthorization: "future-auth-secret",
+            nested: "https://u:p@nested.example.test/a?x=1",
+            maxSteps: "12",
+          },
+          environment: [
+            { name: "PLAIN_TOKEN", value: "hidden-env-secret", sensitive: false },
+            { name: "PLAIN_VALUE", value: "visible-value", sensitive: false },
+          ],
+        },
+      });
+      const result = yield* harness.call("maestro_settings_read", {
+        keys: ["providerInstances"],
+      });
+      const text = JSON.stringify(result);
+      for (const secret of [
+        "user:pass",
+        "query-secret",
+        "future-auth-secret",
+        "u:p",
+        "hidden-env-secret",
+      ]) {
+        expect(text).not.toContain(secret);
+      }
+      expect(harness.settingsOf(result).providerInstances).toMatchObject({
+        [instanceId]: {
+          config: {
+            baseUrl: "https://api.example.test/v1",
+            futureAuthorization: { stored: true },
+            nested: "https://nested.example.test/a",
+            maxSteps: "12",
+          },
+          environment: {
+            PLAIN_TOKEN: { stored: true },
+            PLAIN_VALUE: "visible-value",
+          },
+        },
+      });
+    }),
+  ),
+);
+
+it.effect("refuses changed config secrets from providers and patch", () =>
+  withHarness({}, (harness) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("saved-secret-config");
+      yield* harness.settings.updateProviderInstance({
+        operation: "create",
+        instanceId,
+        instance: {
+          driver: ProviderDriverKind.make("openaiCompatibleApi"),
+          config: {
+            baseUrl: "https://api.example.test/v1",
+            futureAuthorization: "saved-auth",
+          },
+        },
+      });
+
+      const unchanged = yield* harness.call("maestro_settings_update", {
+        providers: [
+          {
+            instanceId,
+            config: { futureAuthorization: "saved-auth", maxSteps: "12" },
+          },
+        ],
+      });
+      expect(unchanged).toMatchObject({ updated: ["providers"] });
+
+      const changed = yield* harness.call("maestro_settings_update", {
+        providers: [{ instanceId, config: { futureAuthorization: "new-auth" } }],
+      });
+      expect(changed).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("maestro_provider_update"),
+      });
+
+      const unknownDriver = yield* harness.call("maestro_settings_update", {
+        providers: [
+          {
+            instanceId: "future-driver",
+            driver: ProviderDriverKind.make("futureDriver"),
+            config: { apiKey: "sk-test-future-driver-000000" },
+          },
+        ],
+      });
+      expect(unknownDriver).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("maestro_provider_update"),
+      });
+
+      const patchUnchanged = yield* harness.call("maestro_settings_update", {
+        patch: {
+          providerInstances: {
+            [instanceId]: {
+              driver: "openaiCompatibleApi",
+              displayName: "Patched",
+              config: {
+                baseUrl: "https://api.example.test/v1",
+                futureAuthorization: "saved-auth",
+                maxSteps: "12",
+              },
+            },
+          },
+        },
+      });
+      expect(patchUnchanged).toMatchObject({ updated: ["providerInstances"] });
+
+      const patchChanged = yield* harness.call("maestro_settings_update", {
+        patch: {
+          providerInstances: {
+            [instanceId]: {
+              driver: "openaiCompatibleApi",
+              config: {
+                baseUrl: "https://api.example.test/v1",
+                futureAuthorization: "patched-auth",
+              },
+            },
+          },
+        },
+      });
+      expect(patchChanged).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("maestro_provider_update"),
+      });
+      expect(
+        (yield* harness.settings.getSettings).providerInstances[instanceId]?.config,
+      ).toMatchObject({
+        futureAuthorization: "saved-auth",
+        maxSteps: "12",
+      });
+    }),
+  ),
+);
+
 it.effect("refuses an invalid per-device value and leaves the saved one", () =>
   withHarness({}, (harness) =>
     Effect.gen(function* () {
@@ -545,6 +694,72 @@ it.effect("refuses a linked Suite sender and a linked caller with no role", () =
   ),
 );
 
+it.effect("keeps a provider key only at the same address and keeps its sensitive environment", () =>
+  withHarness({}, (harness) =>
+    Effect.gen(function* () {
+      const key = "sk-test-old-settings-0000000000000000";
+      const envSecret = "sk-test-old-settings-env-000000000000";
+      const instanceId = ProviderInstanceId.make("old-kept");
+      const openai = ProviderDriverKind.make("openaiCompatibleApi");
+      yield* harness.settings.updateProviderInstance({
+        operation: "create",
+        instanceId,
+        instance: {
+          driver: openai,
+          config: {
+            baseUrl: "https://api.example.test/v1",
+            apiKey: key,
+            futureSetting: "keep-me",
+          },
+          environment: [{ name: "API_TOKEN", value: envSecret, sensitive: true }],
+        },
+      });
+      const keyOf = (settings: ServerSettings) =>
+        (settings.providerInstances[instanceId]?.config as Record<string, unknown> | undefined)
+          ?.apiKey;
+      const envOf = (settings: ServerSettings) =>
+        settings.providerInstances[instanceId]?.environment?.[0]?.value;
+
+      yield* harness.call("maestro_settings_update", {
+        providers: [{ instanceId, displayName: "Renamed", config: { maxSteps: "40" } }],
+      });
+      const kept = yield* harness.settings.getSettings;
+      expect(keyOf(kept)).toBe(key);
+      expect(envOf(kept)).toBe(envSecret);
+      expect(kept.providerInstances[instanceId]?.config).toMatchObject({
+        futureSetting: "keep-me",
+      });
+
+      yield* harness.call("maestro_settings_update", {
+        providers: [{ instanceId, config: { baseUrl: "https://other.example.test/v1" } }],
+      });
+      const moved = yield* harness.settings.getSettings;
+      expect(keyOf(moved)).toBe("");
+      expect(envOf(moved)).toBe(envSecret);
+      expect(JSON.stringify(moved)).toContain(envSecret);
+      expect(moved.providerInstances[instanceId]?.config).toMatchObject({
+        futureSetting: "keep-me",
+      });
+
+      yield* harness.call("maestro_settings_update", {
+        providers: [{ instanceId, environment: [] }],
+      });
+      expect((yield* harness.settings.getSettings).providerInstances[instanceId]?.environment).toBe(
+        undefined,
+      );
+
+      const refused = yield* harness.call("maestro_settings_update", {
+        providers: [{ instanceId, config: { apiKey: key } }],
+      });
+      expect(refused).toMatchObject({
+        code: "invalid_request",
+        message: expect.stringContaining("maestro_provider_update"),
+      });
+      expect(keyOf(yield* harness.settings.getSettings)).toBe("");
+    }),
+  ),
+);
+
 it.effect("reads through a read-only Maestro link but refuses to change anything", () =>
   withHarness({ client: linkedClient("maestro", "read-only") }, (harness) =>
     Effect.gen(function* () {
@@ -555,6 +770,37 @@ it.effect("reads through a read-only Maestro link but refuses to change anything
         yield* harness.call("maestro_settings_update", { patch: { workflowsEnabled: true } }),
       ).toMatchObject({ code: "capability_denied" });
       expect((yield* harness.settings.getSettings).workflowsEnabled).toBe(false);
+    }),
+  ),
+);
+
+it.effect("saves a secret-looking provider environment variable as sensitive", () =>
+  withHarness({}, (harness) =>
+    Effect.gen(function* () {
+      const instanceId = ProviderInstanceId.make("settings-env");
+      const secret = "sk-test-settings-env-000000000000";
+      yield* harness.call("maestro_settings_update", {
+        providers: [
+          {
+            instanceId,
+            driver: ProviderDriverKind.make("openaiCompatibleApi"),
+            config: { baseUrl: "https://api.example.test/v1" },
+            environment: [
+              { name: "API_TOKEN", value: secret, sensitive: false },
+              { name: "DEBUG", value: "1", sensitive: false },
+            ],
+          },
+        ],
+      });
+      const environment = (yield* harness.settings.getSettings).providerInstances[instanceId]
+        ?.environment;
+      expect(environment).toMatchObject([
+        { name: "API_TOKEN", value: secret, sensitive: true },
+        { name: "DEBUG", value: "1", sensitive: false },
+      ]);
+      const file = yield* harness.file();
+      expect(file).not.toContain(secret);
+      expect(file).toContain("DEBUG");
     }),
   ),
 );

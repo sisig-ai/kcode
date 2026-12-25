@@ -2,7 +2,10 @@ import { expect, it } from "@effect/vitest";
 import {
   MAESTRO_PROJECT_ID,
   ProjectId,
+  ProviderInstanceId,
+  ProviderSessionId,
   type ResolvedMcpServer,
+  RunId,
   SUITES_PROJECT_ID,
   ThreadId,
 } from "@kcode/contracts";
@@ -14,14 +17,21 @@ import * as ProviderHost from "@kcode/provider-core/server/ProviderHost";
 import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
+import * as Fiber from "effect/Fiber";
 import * as FileSystem from "effect/FileSystem";
 import * as Path from "effect/Path";
 import * as Scope from "effect/Scope";
+import * as SqlClient from "effect/sql/SqlClient";
+import * as Stream from "effect/Stream";
 
 import * as MaestroMemory from "../maestro/MaestroMemory.ts";
 import * as McpSessionRegistry from "../mcp/McpSessionRegistry.ts";
+import * as ProviderEventIngestor from "../orchestration-v2/ProviderEventIngestor.ts";
 import * as ThreadManagementService from "../orchestration-v2/ThreadManagementService.ts";
+import * as ProviderRegistry from "../provider/ProviderRegistry.ts";
 import * as ProjectKnowledge from "../projectKnowledge/ProjectKnowledge.ts";
+import * as SecretRequests from "../secrets/SecretRequests.ts";
+import * as ServerSettings from "../serverSettings.ts";
 import * as SuiteService from "../suite/SuiteService.ts";
 import {
   DIRECT_API_INSTANCE,
@@ -29,6 +39,7 @@ import {
   MODEL_NAME,
   type FakeModelServer,
   type ModelRequestRecord,
+  type ModelToolCall,
   httpServerConfig,
   makeThreadShell,
   processIsAlive,
@@ -40,6 +51,7 @@ import {
   stdioFixturePath,
   stdioServerConfig,
   withDirectApiApp,
+  withMaestroProvidersApp,
   withMockHttpMcp,
 } from "./DirectApiMcp.testkit.ts";
 
@@ -674,6 +686,556 @@ it.effect(
         }),
       ),
     ),
+);
+
+it.effect(
+  "maestro provider tools are listed and callable only by Maestro over the real MCP server",
+  () =>
+    withMaestroProvidersApp(() =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const root = yield* fs.makeTempDirectoryScoped({
+          prefix: "kcode-maestro-provider-access-",
+        });
+        const scenarios = [
+          { role: "maestro", projectId: MAESTRO_PROJECT_ID },
+          { role: "ordinary", projectId: ProjectId.make("project:ordinary-access") },
+          { role: "suite", projectId: SUITES_PROJECT_ID },
+        ] as const;
+        for (const scenario of scenarios) {
+          const cwd = path.join(root, scenario.role);
+          yield* fs.makeDirectory(cwd, { recursive: true });
+          const threadId = ThreadId.make(`thread:provider-access-${scenario.role}`);
+          yield* seedProject({
+            projectId: scenario.projectId,
+            title: scenario.role,
+            workspaceRoot: cwd,
+          });
+          yield* seedThread(
+            makeThreadShell({
+              threadId,
+              projectId: scenario.projectId,
+              runtimeMode: "full-access",
+            }),
+          );
+          if (scenario.role === "suite") {
+            yield* seedSuite({
+              suiteId: "suite:provider-access",
+              title: "Access Suite",
+              goal: "Check access.",
+              coordinatorThreadId: threadId,
+            });
+          }
+          const calls =
+            scenario.role === "maestro"
+              ? [
+                  {
+                    id: "call_read",
+                    name: "mcp__kcode__maestro_providers_read",
+                    arguments: { catalog: true },
+                  },
+                  {
+                    id: "call_create",
+                    name: "mcp__kcode__maestro_provider_update",
+                    arguments: {
+                      action: "create",
+                      instanceId: "maestro-access",
+                      driver: "openaiCompatibleApi",
+                      baseUrl: "https://api.example.test/v1",
+                      enabled: false,
+                    },
+                  },
+                  {
+                    id: "call_remove",
+                    name: "mcp__kcode__maestro_provider_update",
+                    arguments: { action: "remove", instanceId: "maestro-access" },
+                  },
+                ]
+              : [
+                  {
+                    id: "call_read",
+                    name: "mcp__kcode__maestro_providers_read",
+                    arguments: {},
+                  },
+                  {
+                    id: "call_update",
+                    name: "mcp__kcode__maestro_provider_update",
+                    arguments: { action: "update", instanceId: "codex", displayName: "Denied" },
+                  },
+                  {
+                    id: "call_read_via_call",
+                    name: "mcp__kcode__tool_call",
+                    arguments: { name: "maestro_providers_read", arguments: {} },
+                  },
+                  {
+                    id: "call_update_via_call",
+                    name: "mcp__kcode__tool_call",
+                    arguments: {
+                      name: "maestro_provider_update",
+                      arguments: { action: "update", instanceId: "codex", displayName: "Denied" },
+                    },
+                  },
+                  {
+                    id: "call_read_batch",
+                    name: "mcp__kcode__tool_batch",
+                    arguments: {
+                      calls: [{ name: "maestro_providers_read", arguments: {} }],
+                    },
+                  },
+                  {
+                    id: "call_update_batch",
+                    name: "mcp__kcode__tool_batch",
+                    arguments: {
+                      calls: [
+                        {
+                          name: "maestro_provider_update",
+                          arguments: {
+                            action: "update",
+                            instanceId: "codex",
+                            displayName: "Denied",
+                          },
+                        },
+                      ],
+                    },
+                  },
+                ];
+          const modelServer = yield* startFakeModelServer([
+            { toolCalls: calls },
+            { text: `${scenario.role} done.` },
+          ]);
+          const { harness, thread } = yield* openHarness({
+            modelServer,
+            threadId,
+            cwd,
+            runtimePolicy: {
+              runtimeMode: "full-access",
+              interactionMode: "default",
+              ...(scenario.role === "maestro" ? { agentRole: "maestro" as const } : {}),
+              ...(scenario.role === "suite" ? { agentRole: "suite" as const } : {}),
+            },
+          });
+          const { terminal } = yield* thread.turn("Check provider tool access.");
+          expect(terminal.status, scenario.role).toBe("completed");
+          const firstTools = toolNamesOf(modelServer.requests[0]!);
+          if (scenario.role === "maestro") {
+            expect(firstTools).toEqual(
+              expect.arrayContaining([
+                "mcp__kcode__maestro_providers_read",
+                "mcp__kcode__maestro_provider_update",
+              ]),
+            );
+          } else {
+            expect(firstTools, scenario.role).not.toContain("mcp__kcode__maestro_providers_read");
+            expect(firstTools, scenario.role).not.toContain("mcp__kcode__maestro_provider_update");
+          }
+          const results = toolResultsOf(modelServer.requests[1]!);
+          if (scenario.role === "maestro") {
+            expect(results[0], scenario.role).toContain("providers");
+            expect(results[1], scenario.role).toContain('"action":"create"');
+            expect(results[2], scenario.role).toContain('"action":"remove"');
+            expect(
+              results.some((result) => result.includes("invalid_request")),
+              scenario.role,
+            ).toBe(false);
+          } else {
+            expect(results[0], scenario.role).toContain("Tool 'maestro_providers_read' not found");
+            expect(results[1], scenario.role).toContain("Tool 'maestro_provider_update' not found");
+            expect(results[2], scenario.role).toContain("Tool 'maestro_providers_read' not found");
+            expect(results[3], scenario.role).toContain("Tool 'maestro_provider_update' not found");
+            expect(results[4], scenario.role).toContain(
+              "'maestro_providers_read' is not available to this caller.",
+            );
+            expect(results[5], scenario.role).toContain(
+              "'maestro_provider_update' is not available to this caller.",
+            );
+            const settings = yield* ServerSettings.ServerSettingsService;
+            expect(
+              (yield* settings.getSettings).providerInstances[ProviderInstanceId.make("codex")]
+                ?.displayName,
+              scenario.role,
+            ).not.toBe("Denied");
+          }
+          expect(harness.events().some((event) => event.type === "turn.terminal")).toBe(true);
+        }
+      }),
+    ),
+);
+
+it.effect("Maestro configures direct API providers without exposing keys anywhere", () =>
+  withMaestroProvidersApp((app) =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const sql = yield* SqlClient.SqlClient;
+      const settings = yield* ServerSettings.ServerSettingsService;
+      const secretRequests = yield* SecretRequests.SecretRequests;
+      const registry = yield* ProviderRegistry.ProviderRegistry;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-maestro-providers-flow-" });
+      const projectId = ProjectId.make("project:maestro-providers-flow");
+      const threadId = ThreadId.make("thread:maestro-providers-flow");
+      yield* seedProject({ projectId, title: "Provider flow", workspaceRoot: cwd });
+      yield* seedThread(
+        makeThreadShell({
+          threadId,
+          projectId: MAESTRO_PROJECT_ID,
+          runtimeMode: "full-access",
+        }),
+      );
+      const modelServer = yield* startFakeModelServer();
+      const { harness, thread } = yield* openHarness({
+        modelServer,
+        threadId,
+        cwd,
+        runtimePolicy: {
+          runtimeMode: "full-access",
+          interactionMode: "default",
+          agentRole: "maestro",
+        },
+      });
+
+      const openAiFirst = "sk-test-maestro-openai-0000000000001";
+      const openAiRotated = "sk-test-maestro-openai-0000000000002";
+      const anthropicFirst = "sk-test-maestro-anthropic-0000000001";
+      const anthropicRotated = "sk-test-maestro-anthropic-0000000002";
+      const nexusFirst = "sk-test-maestro-nexus-00000000000001";
+      const nexusRotated = "sk-test-maestro-nexus-00000000000002";
+      const malformedKey = "sk-test-maestro-malformed-000000001";
+      const allKeys = [
+        openAiFirst,
+        openAiRotated,
+        anthropicFirst,
+        anthropicRotated,
+        nexusFirst,
+        nexusRotated,
+        malformedKey,
+      ];
+      const requestNamespace = "maestro-provider-flow";
+      const rotateFile = (requestKey: string, value: string) =>
+        secretRequests.savePasted({ threadId, requestNamespace, requestKey, value });
+      const openAiFile = yield* rotateFile("openai", openAiRotated);
+      const anthropicFile = yield* rotateFile("anthropic", anthropicRotated);
+      const nexusFile = yield* rotateFile("nexus", nexusRotated);
+      for (const file of [openAiFile, anthropicFile, nexusFile]) {
+        expect(yield* fs.readFileString(file)).toMatch(/^sk-test-maestro-/);
+      }
+
+      const changes = yield* settings.subscribeChanges;
+      const changesFiber = yield* Stream.runCollect(Stream.take(changes, 12)).pipe(
+        Effect.forkChild({ startImmediately: true }),
+      );
+      const runTurn = (label: string, calls: ReadonlyArray<ModelToolCall>) =>
+        Effect.gen(function* () {
+          const last = modelServer.requests.at(-1);
+          const previousCount = last === undefined ? 0 : toolResultsOf(last).length;
+          for (const call of calls) modelServer.push({ toolCalls: [call] });
+          modelServer.push({ text: `${label} done.` });
+          const { terminal } = yield* thread.turn(label);
+          expect(terminal.status, label).toBe("completed");
+          return toolResultsOf(modelServer.requests.at(-1)!).slice(previousCount);
+        });
+      const call = (id: string, name: string, args: Record<string, unknown>): ModelToolCall => ({
+        id,
+        name,
+        arguments: args,
+      });
+
+      const createUpdateResults = yield* runTurn("Create and update providers", [
+        call("openai-create", "mcp__kcode__maestro_provider_update", {
+          action: "create",
+          instanceId: "openai-custom",
+          driver: "openaiCompatibleApi",
+          baseUrl: modelServer.url,
+          apiFormat: "responses",
+          displayName: "OpenAI Custom",
+          apiKey: openAiFirst,
+        }),
+        call("openai-update", "mcp__kcode__maestro_provider_update", {
+          action: "update",
+          instanceId: "openai-custom",
+          displayName: "OpenAI Renamed",
+          models: ["model-a", { slug: "model-b", name: "Model B" }],
+          apiKey: { file: openAiFile },
+        }),
+        call("anthropic-create", "mcp__kcode__maestro_provider_update", {
+          action: "create",
+          instanceId: "anthropic-custom",
+          driver: "anthropicCompatibleApi",
+          baseUrl: modelServer.url,
+          displayName: "Anthropic Custom",
+          apiKey: anthropicFirst,
+        }),
+        call("anthropic-update", "mcp__kcode__maestro_provider_update", {
+          action: "update",
+          instanceId: "anthropic-custom",
+          displayName: "Anthropic Renamed",
+          models: ["claude-a"],
+          apiKey: { file: anthropicFile },
+        }),
+        call("nexus-create", "mcp__kcode__maestro_provider_update", {
+          action: "create",
+          instanceId: "nexus-preset",
+          driver: "openaiCompatibleApi",
+          preset: "fireworks-nexus",
+          enabled: false,
+          displayName: "Nexus",
+          apiKey: nexusFirst,
+        }),
+        call("nexus-update", "mcp__kcode__maestro_provider_update", {
+          action: "update",
+          instanceId: "nexus-preset",
+          displayName: "Nexus Renamed",
+          models: ["nexus-model"],
+          apiKey: { file: nexusFile },
+        }),
+        call("read", "mcp__kcode__maestro_providers_read", {}),
+        call("malformed", "mcp__kcode__maestro_provider_update", {
+          action: "create",
+          instanceId: "malformed",
+          driver: "openaiCompatibleApi",
+          baseUrl: modelServer.url,
+          apiKey: { secret: malformedKey },
+        }),
+      ]);
+      expect(createUpdateResults).toHaveLength(8);
+      for (const key of allKeys) {
+        expect(createUpdateResults.join("\n")).not.toContain(key);
+      }
+      const readResult = JSON.parse(createUpdateResults[6] ?? "{}") as {
+        readonly providers: ReadonlyArray<{
+          readonly instanceId: string;
+          readonly status: string;
+          readonly enabled: boolean;
+          readonly hasApiKey?: boolean;
+          readonly baseUrl?: string;
+          readonly apiFormat?: string;
+          readonly models: ReadonlyArray<{ readonly slug: string; readonly name: string }>;
+        }>;
+      };
+      expect(readResult.providers).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({
+            instanceId: "openai-custom",
+            status: "ready",
+            enabled: true,
+            hasApiKey: true,
+            baseUrl: modelServer.url,
+            apiFormat: "responses",
+            models: [
+              { slug: "model-a", name: "model-a" },
+              { slug: "model-b", name: "Model B" },
+            ],
+          }),
+          expect.objectContaining({
+            instanceId: "anthropic-custom",
+            status: "ready",
+            enabled: true,
+            hasApiKey: true,
+            baseUrl: modelServer.url,
+            models: [{ slug: "claude-a", name: "claude-a" }],
+          }),
+          expect.objectContaining({
+            instanceId: "nexus-preset",
+            status: "disabled",
+            enabled: false,
+            hasApiKey: true,
+            baseUrl: "https://api.fireworks.ai/inference/v1",
+            models: [{ slug: "nexus-model", name: "nexus-model" }],
+          }),
+        ]),
+      );
+      expect(createUpdateResults[7]).toContain(
+        "Invalid parameters for tool 'maestro_provider_update'",
+      );
+      expect(JSON.stringify(createUpdateResults[7])).not.toContain(malformedKey);
+      const liveProviders = yield* registry.getProviders;
+      expect(liveProviders).toEqual(
+        expect.arrayContaining([
+          expect.objectContaining({ instanceId: "openai-custom", status: "ready" }),
+          expect.objectContaining({ instanceId: "anthropic-custom", status: "ready" }),
+          expect.objectContaining({ instanceId: "nexus-preset" }),
+        ]),
+      );
+      expect(
+        modelServer.probes.some((probe) => probe.headers.authorization === `Bearer ${openAiFirst}`),
+      ).toBe(true);
+      expect(
+        modelServer.probes.some(
+          (probe) => probe.headers.authorization === `Bearer ${openAiRotated}`,
+        ),
+      ).toBe(true);
+      expect(
+        modelServer.probes.some((probe) => probe.headers["x-api-key"] === anthropicFirst),
+      ).toBe(true);
+      expect(
+        modelServer.probes.some((probe) => probe.headers["x-api-key"] === anthropicRotated),
+      ).toBe(true);
+      expect(JSON.stringify(modelServer.probes)).not.toContain(nexusFirst);
+      expect(JSON.stringify(modelServer.probes)).not.toContain(nexusRotated);
+
+      const saved = yield* settings.getSettings;
+      expect(saved.providerInstances[ProviderInstanceId.make("openai-custom")]).toMatchObject({
+        driver: "openaiCompatibleApi",
+        displayName: "OpenAI Renamed",
+      });
+      expect(
+        saved.providerInstances[ProviderInstanceId.make("openai-custom")]?.config,
+      ).toMatchObject({
+        baseUrl: modelServer.url,
+        apiMode: "responses",
+        apiKey: openAiRotated,
+        customModels: ["model-a", { slug: "model-b", name: "Model B" }],
+      });
+      expect(
+        saved.providerInstances[ProviderInstanceId.make("anthropic-custom")]?.config,
+      ).toMatchObject({
+        baseUrl: modelServer.url,
+        apiKey: anthropicRotated,
+        customModels: ["claude-a"],
+      });
+      const nexus = saved.providerInstances[ProviderInstanceId.make("nexus-preset")];
+      expect(nexus).toMatchObject({ driver: "openaiCompatibleApi", enabled: false });
+      expect(nexus?.config).toMatchObject({
+        baseUrl: "https://api.fireworks.ai/inference/v1",
+        apiKey: nexusRotated,
+        customModels: ["nexus-model"],
+      });
+      expect(yield* fs.exists(openAiFile)).toBe(false);
+      expect(yield* fs.exists(anthropicFile)).toBe(false);
+      expect(yield* fs.exists(nexusFile)).toBe(false);
+      expect(saved.providerInstances[ProviderInstanceId.make("malformed")]).toBeUndefined();
+
+      const readSecretText = Effect.gen(function* () {
+        const entries = yield* fs.readDirectory(app.config.secretsDir, { recursive: true });
+        const texts: Array<string> = [];
+        for (const entry of entries) {
+          const full = path.join(app.config.secretsDir, entry);
+          const info = yield* fs.stat(full);
+          if (info.type === "File") texts.push(yield* fs.readFileString(full));
+        }
+        return texts.join("\n");
+      });
+      const storedAfterUpdate = yield* readSecretText;
+      expect(storedAfterUpdate).toContain(openAiRotated);
+      expect(storedAfterUpdate).toContain(anthropicRotated);
+      expect(storedAfterUpdate).toContain(nexusRotated);
+      const settingsFileAfterUpdate = yield* fs.readFileString(app.config.settingsPath);
+      for (const key of allKeys) expect(settingsFileAfterUpdate).not.toContain(key);
+
+      const clearResults = yield* runTurn("Clear provider keys", [
+        call("openai-clear", "mcp__kcode__maestro_provider_update", {
+          action: "update",
+          instanceId: "openai-custom",
+          apiKey: null,
+        }),
+        call("anthropic-clear", "mcp__kcode__maestro_provider_update", {
+          action: "update",
+          instanceId: "anthropic-custom",
+          apiKey: null,
+        }),
+        call("nexus-clear", "mcp__kcode__maestro_provider_update", {
+          action: "update",
+          instanceId: "nexus-preset",
+          apiKey: null,
+        }),
+      ]);
+      expect(clearResults).toHaveLength(3);
+      for (const result of clearResults) {
+        expect(result).toContain('"hasApiKey":false');
+        for (const key of allKeys) expect(result).not.toContain(key);
+      }
+      const cleared = yield* settings.getSettings;
+      for (const instanceId of ["openai-custom", "anthropic-custom", "nexus-preset"]) {
+        expect(
+          (
+            cleared.providerInstances[ProviderInstanceId.make(instanceId)]?.config as
+              | Record<string, unknown>
+              | undefined
+          )?.apiKey,
+        ).toBeUndefined();
+      }
+      const storedAfterClear = yield* readSecretText;
+      const settingsFileAfterClear = yield* fs.readFileString(app.config.settingsPath);
+      for (const key of allKeys) {
+        expect(storedAfterClear).not.toContain(key);
+        expect(settingsFileAfterClear).not.toContain(key);
+      }
+
+      const removeResults = yield* runTurn("Remove providers", [
+        call("openai-remove", "mcp__kcode__maestro_provider_update", {
+          action: "remove",
+          instanceId: "openai-custom",
+        }),
+        call("anthropic-remove", "mcp__kcode__maestro_provider_update", {
+          action: "remove",
+          instanceId: "anthropic-custom",
+        }),
+        call("nexus-remove", "mcp__kcode__maestro_provider_update", {
+          action: "remove",
+          instanceId: "nexus-preset",
+        }),
+      ]);
+      expect(removeResults).toHaveLength(3);
+      const removed = yield* settings.getSettings;
+      for (const instanceId of ["openai-custom", "anthropic-custom", "nexus-preset"]) {
+        expect(removed.providerInstances[ProviderInstanceId.make(instanceId)]).toBeUndefined();
+      }
+      const storedAfterRemove = yield* readSecretText;
+      for (const key of allKeys) expect(storedAfterRemove).not.toContain(key);
+
+      const settingsChanges = yield* Fiber.join(changesFiber);
+      const changedIds = new Set(
+        settingsChanges.flatMap((change) => Object.keys(change.providerInstances)),
+      );
+      for (const instanceId of ["openai-custom", "anthropic-custom", "nexus-preset"]) {
+        expect(changedIds).toContain(instanceId);
+      }
+
+      const ingestor = yield* ProviderEventIngestor.ProviderEventIngestorV2;
+      const providerSessionId = ProviderSessionId.make("provider-session:maestro-flow");
+      const runId = RunId.make(`run:${threadId}`);
+      for (const event of harness.events()) {
+        if (event.type !== "turn_item.updated") continue;
+        yield* ingestor.ingestNormalized({
+          providerSessionId,
+          providerInstanceId: DIRECT_API_INSTANCE,
+          threadId,
+          runId,
+          event,
+        });
+      }
+
+      yield* Effect.logInfo("maestro-providers-log-capture");
+      const logs = app.logs.join("\n");
+      expect(logs).toContain("maestro-providers-log-capture");
+      const settingsFile = yield* fs.readFileString(app.config.settingsPath);
+      const eventLogDir = path.dirname(app.config.providerEventLogPath);
+      const eventLogFiles = yield* fs.readDirectory(eventLogDir, { recursive: true });
+      const eventLogs: Array<string> = [];
+      for (const file of eventLogFiles) {
+        const full = path.join(eventLogDir, file);
+        const info = yield* fs.stat(full);
+        if (info.type === "File") eventLogs.push(yield* fs.readFileString(full));
+      }
+      expect(eventLogs.length).toBeGreaterThan(0);
+      const eventRows = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_events
+      `;
+      const itemRows = yield* sql<{ readonly payload_json: string }>`
+        SELECT payload_json FROM orchestration_v2_projection_turn_items
+      `;
+      const persisted = [...eventRows, ...itemRows].map((row) => row.payload_json).join("\n");
+      expect(persisted).toContain("maestro_provider_update");
+      const mcpResponses = modelServer.requests.flatMap(toolResultsOf).join("\n");
+      for (const key of allKeys) {
+        expect(mcpResponses).not.toContain(key);
+        expect(settingsFile).not.toContain(key);
+        expect(logs).not.toContain(key);
+        expect(eventLogs.join("\n")).not.toContain(key);
+        expect(persisted).not.toContain(key);
+      }
+    }),
+  ),
 );
 
 it.effect("the thread bearer token is absent from events, transcript rows and model requests", () =>
