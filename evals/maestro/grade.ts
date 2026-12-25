@@ -55,6 +55,11 @@ export type Check =
       readonly inputMatches: RegExp;
     }
   | {
+      readonly kind: "any-tool-called-with";
+      readonly tools: readonly string[];
+      readonly inputMatches: RegExp;
+    }
+  | {
       readonly kind: "thread-work-with-project";
       readonly projectTitle: string;
       readonly tools: readonly string[];
@@ -142,6 +147,65 @@ export function stringValues(value: unknown): ReadonlyArray<string> {
   return [];
 }
 
+/** Argument text inside the `(` at `open`, ignoring parentheses inside string literals. */
+function callArguments(script: string, open: number): string | undefined {
+  let depth = 0;
+  let quote: string | null = null;
+  for (let i = open; i < script.length; i++) {
+    const ch = script[i]!;
+    if (quote !== null) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+    } else if (ch === "'" || ch === '"' || ch === "`") quote = ch;
+    else if (ch === "(") depth++;
+    else if (ch === ")" && --depth === 0) return script.slice(open + 1, i).trim();
+  }
+  return undefined;
+}
+
+function isToolsReceiver(script: string, dot: number, aliases: ReadonlySet<string>): boolean {
+  const before = /([A-Za-z_$][\w$]*)\s*(?:\[[^\]]*\])?\s*$/u.exec(script.slice(0, dot));
+  return before !== null && (before[1] === "tools" || aliases.has(before[1]!));
+}
+
+/** Code Mode runs MCP calls inside one `execute` script: recover each `<namespace>.<tool>(...)`. */
+function nestedCodeModeCalls(script: string, position: number): RecordedToolCall[] {
+  const aliases = new Set(
+    [...script.matchAll(/\b(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*tools\b/g)].map(
+      (match) => match[1]!,
+    ),
+  );
+  const calls: RecordedToolCall[] = [];
+  let quote: string | null = null;
+  for (let i = 0; i < script.length; i++) {
+    const ch = script[i]!;
+    if (quote !== null) {
+      if (ch === "\\") i++;
+      else if (ch === quote) quote = null;
+      continue;
+    }
+    if (ch === "'" || ch === '"' || ch === "`") {
+      quote = ch;
+      continue;
+    }
+    if (ch !== ".") continue;
+    const match = /^\s*([A-Za-z_$][\w$]*)\s*(?:\?\.)?\(/.exec(script.slice(i + 1));
+    if (match === null) continue;
+    const tool = match[1]!;
+    if (!tool.includes("_") && !isToolsReceiver(script, i, aliases)) continue;
+    const args = callArguments(script, i + 1 + match[0].lastIndexOf("("));
+    if (args === undefined) continue;
+    const name = baseToolName(tool);
+    calls.push({
+      name,
+      input: { arguments: args },
+      position,
+      native: NATIVE_TOOLS.has(name),
+    });
+  }
+  return calls;
+}
+
 /** Tool calls in timeline order, including native harness tools the adapters record by kind. */
 export function toolCallsFromItems(
   items: ReadonlyArray<RecordedActivityItem>,
@@ -174,13 +238,17 @@ export function toolCallsFromItems(
         : (item.title ?? "unknown");
     const name = baseToolName(rawName);
     const output = direct ? item.output : parsed.output;
+    const input = direct ? asRecord(item.input) : asRecord(parsed.input);
     calls.push({
       name,
-      input: direct ? asRecord(item.input) : asRecord(parsed.input),
+      input,
       position: item.position,
       native: NATIVE_TOOLS.has(name),
       ...(output === undefined ? {} : { output }),
     });
+    if (name === "execute" && typeof input.code === "string") {
+      calls.push(...nestedCodeModeCalls(input.code, item.position));
+    }
   }
   return calls;
 }
@@ -298,6 +366,21 @@ function checkOne(
           matches.length > 0
             ? `${check.tool} input matched ${String(check.inputMatches)}`
             : `${check.tool} was not called with input matching ${String(check.inputMatches)}`,
+      };
+    }
+    case "any-tool-called-with": {
+      const names = check.tools.map(baseToolName);
+      const matches = calls.filter(
+        (call) =>
+          names.includes(call.name) &&
+          stringValues(call.input).some((value) => check.inputMatches.test(value)),
+      );
+      return {
+        passed: matches.length > 0,
+        detail:
+          matches.length > 0
+            ? `${matches.map((call) => call.name).join(", ")} input matched ${String(check.inputMatches)}`
+            : `none of ${check.tools.join(", ")} was called with input matching ${String(check.inputMatches)}`,
       };
     }
     case "thread-work-with-project": {
@@ -464,6 +547,8 @@ function describeCheck(check: Check): string {
       return `does not call ${check.tool} with ${String(check.inputMatches)}`;
     case "tool-called-with":
       return `calls ${check.tool} with ${String(check.inputMatches)}`;
+    case "any-tool-called-with":
+      return `calls one of ${check.tools.join(", ")} with ${String(check.inputMatches)}`;
     case "thread-work-with-project":
       return `${check.tools.join("/")} targets ${check.projectTitle}`;
     case "tool-called-with-project":

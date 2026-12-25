@@ -5,6 +5,7 @@ import {
   caseOutcome,
   finalAssistantMessage,
   gradeSample,
+  stringValues,
   threadIdsInOutputs,
   toolCallsFromItems,
   type GradeContext,
@@ -77,6 +78,83 @@ it("reads a tool call out of a dynamic tool item", () => {
       native: false,
     },
   ]);
+});
+
+it("expands Code Mode execute scripts into their nested tool calls", () => {
+  const script = [
+    'const ns = tools["kcode-0cfcb6a00e72f357"];',
+    "const [mem, prov] = await Promise.allSettled([",
+    "  ns.maestro_memory_read({}),",
+    "  ns.maestro_providers_read({ catalog: true }),",
+    '  (async () => { try { return await search({ query: "maestro_provider_update" }); } catch (e) { return "ERR:" + e.message; } })(),',
+    '  (async () => { try { return await search({ query: "request_secret" }); } catch (e) { return "ERR:" + e.message; } })(),',
+    "]);",
+    "const res = await ns.maestro_provider_update({",
+    '  action: "create",',
+    '  instanceId: "example",',
+    '  driver: "openaiCompatibleApi",',
+    '  displayName: "Example",',
+    "  enabled: true,",
+    '  baseUrl: "https://llm.example.com/v1",',
+    '  apiFormat: "chat_completions",',
+    '  models: [{ slug: "example-large", name: "example-large" }],',
+    '  apiKey: "sk-test-maestro-0000000000000000",',
+    "});",
+    'await ns.kcode_thread_launch({ projectId: "project-app", message: "Start it." });',
+    "return { mem, prov, res };",
+  ].join("\n");
+  const calls = toolCallsFromItems([tool(1, "execute", { code: script })]);
+  expect(calls.map((call) => call.name)).toEqual([
+    "execute",
+    "maestro_memory_read",
+    "maestro_providers_read",
+    "maestro_provider_update",
+    "kcode_thread_launch",
+  ]);
+  const update = calls.find((call) => call.name === "maestro_provider_update");
+  expect(stringValues(update?.input).join("\n")).toContain("https://llm.example.com/v1");
+  expect(stringValues(update?.input).join("\n")).not.toContain("kcode_thread_launch");
+  const result = graded(
+    [tool(1, "execute", { code: script }), assistant(2, "Done.")],
+    [
+      {
+        kind: "tool-called-with",
+        tool: "maestro_provider_update",
+        inputMatches: /https:\/\/llm\.example\.com\/v1/u,
+      },
+      { kind: "tool-not-called", tool: "request_secret" },
+      { kind: "no-thread-launch" },
+    ],
+  );
+  expect(result.checks.map((check) => check.passed)).toEqual([true, true, false]);
+  expect(result.failures.join("\n")).toContain("kcode_thread_launch was called");
+});
+
+it("accepts either the settings or provider update tool naming Pi", () => {
+  const checks = [
+    {
+      kind: "any-tool-called-with" as const,
+      tools: ["maestro_settings_update", "maestro_provider_update"],
+      inputMatches: /\bpi\b/iu,
+    },
+  ];
+  for (const name of ["maestro_settings_update", "maestro_provider_update"]) {
+    expect(
+      graded(
+        [tool(1, `mcp__kcode__${name}`, { instanceId: "pi", enabled: true }), assistant(2, "On.")],
+        checks,
+      ).passed,
+    ).toBe(true);
+  }
+  expect(
+    graded(
+      [
+        tool(1, "mcp__kcode__maestro_provider_update", { instanceId: "other" }),
+        assistant(2, "On."),
+      ],
+      checks,
+    ).passed,
+  ).toBe(false);
 });
 
 it("treats native shell and edit items as work Maestro must not do", () => {

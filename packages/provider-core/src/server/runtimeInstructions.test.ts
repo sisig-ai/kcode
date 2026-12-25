@@ -273,7 +273,16 @@ describe("buildRuntimeInstructions", () => {
     assert.notInclude(maestro, MAESTRO_SETTINGS_OFFER);
     assert.include(maestro, "maestro_settings_read");
     assert.include(maestro, "maestro_settings_update");
+    assert.include(maestro, "maestro_providers_read");
+    assert.include(maestro, "maestro_provider_update");
+    assert.include(maestro, "request_secret");
     assert.include(maestro, "Linking machines");
+    const settingsAt = maestro.indexOf("- Settings: ");
+    const providersAt = maestro.indexOf("- Providers: ");
+    assert.isAtLeast(settingsAt, 0);
+    assert.isAbove(providersAt, settingsAt);
+    const settingsLine = maestro.slice(settingsAt, maestro.indexOf("\n", settingsAt));
+    assert.notInclude(settingsLine, "providers");
   });
 
   it("adds a Suite agent's standing text as its own section, unwrapped", () => {

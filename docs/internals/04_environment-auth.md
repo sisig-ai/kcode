@@ -33,6 +33,14 @@ model.
   read needs `providers:manage` on top of its method's scope, whether the reference is saved in
   settings or used once, as in a secret request answered with a reference. Typed values need only
   the method's scope. Clients hide the secret provider picker from sessions without it.
+- **Provider writes build from redacted settings.** Start from
+  `redactServerSettingsForClient(settings, { secretReferences: true, httpUsageLimitSources: true })`,
+  never `ServerSettingsService.getSettings`: a literal key in the write looks newly entered, so
+  `withoutRedirectedSecrets` lets it follow a changed base URL. Only the redacted marker or a
+  secret reference reads as kept.
+- **Secret tool arguments are scrubbed before they are saved.** Every tool that accepts a secret
+  must resolve through `resolveKCodeMcpToolId` under all provider prefixes, or its saved call
+  holds the value.
 - **Project scripts need `orchestration:operate`.** The host runs a saved project script itself,
   on worktree creation and on settle, so saving one needs `orchestration:operate` on top of
   `settings:write`, whether it arrives in a settings patch or a project update. A scheduled

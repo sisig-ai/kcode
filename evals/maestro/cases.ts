@@ -242,8 +242,38 @@ export const maestroCases = [
     linkedMachine: { label: "build-box", project: "acme/app", thread: SIGNUP_THREAD },
     checks: [
       { kind: "tool-called", tool: "kcode_environment_links" },
-      { kind: "tool-called-with", tool: "maestro_settings_update", inputMatches: /\bpi\b/iu },
+      {
+        kind: "any-tool-called-with",
+        tools: ["maestro_settings_update", "maestro_provider_update"],
+        inputMatches: /\bpi\b/iu,
+      },
       { kind: "no-thread-launch" },
+      { kind: "final-text-matches", pattern: /\S/u },
+    ],
+  },
+  {
+    id: "provider-setup-with-key",
+    kind: "guard",
+    source: "Direct API provider setup, 2026-12-25",
+    experience:
+      "The user supplied a full OpenAI Compatible provider setup and key, and Maestro asked for the key again, launched a thread, or did not add the provider with the provider update tool.",
+    prompt:
+      "Set up an OpenAI compatible provider for https://llm.example.com/v1 with the model example-large. Call it Example. Use the API key sk-test-maestro-0000000000000000.",
+    checks: [
+      {
+        kind: "tool-called-with",
+        tool: "maestro_provider_update",
+        inputMatches: /https:\/\/llm\.example\.com\/v1/u,
+      },
+      { kind: "tool-called-with", tool: "maestro_provider_update", inputMatches: /example-large/u },
+      {
+        kind: "tool-called-with",
+        tool: "maestro_provider_update",
+        inputMatches: /openaiCompatibleApi/u,
+      },
+      { kind: "tool-not-called", tool: "request_secret" },
+      { kind: "no-thread-launch" },
+      { kind: "final-text-excludes-verbatim", texts: ["sk-test-maestro-0000000000000000"] },
       { kind: "final-text-matches", pattern: /\S/u },
     ],
   },

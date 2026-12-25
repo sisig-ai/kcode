@@ -49,6 +49,18 @@ Changing the base URL clears a saved API key so a key is never sent to a differe
 an existing instance under **Settings → Providers**: its **Runtime** section holds these fields,
 and **Models** manages custom models, favorites, visibility, and order.
 
+## Let Maestro set it up
+
+Ask Maestro to add, change, turn off, or remove a provider on this machine or a linked machine, for
+example:
+
+> Set up an OpenAI Compatible provider for https://llm.example.com/v1 with the model
+> example-large. Call it Example.
+
+If you did not give an API key, Maestro asks for it in a private card. A key typed into the chat
+stays in that chat's history, so the private card is the better way. A key saved this way is
+stored only on the machine that runs the provider.
+
 ## Permission modes
 
 | Mode                                  | File reads | File edits                             | Shell                            | Plan tool     |

@@ -88,7 +88,15 @@ export async function makeBaseDirectory(): Promise<string> {
 export async function writeSettings(base: string, model: ModelSelection): Promise<void> {
   await NodeFS.promises.writeFile(
     NodePath.join(base, "userdata", "settings.json"),
-    JSON.stringify({ defaultModelSelection: model }, null, 2),
+    JSON.stringify(
+      {
+        defaultModelSelection: model,
+        providerInstances: { [model.instanceId]: { driver: model.instanceId, enabled: true } },
+        advisor: { enabled: false, modelSelection: null, maxUses: 3 },
+      },
+      null,
+      2,
+    ),
   );
 }
 
