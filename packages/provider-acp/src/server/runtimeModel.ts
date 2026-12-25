@@ -7,7 +7,7 @@ import * as Schema from "effect/Schema";
 import * as EffectAcpSchema from "effect-acp/compat";
 import * as EffectAcpSchemaV1 from "effect-acp/schema-v1";
 import { deriveToolActivityPresentation, mergeToolActivityData } from "@kcode/shared/toolActivity";
-import { KCODE_MCP_TOOL_NAMES } from "@kcode/shared/kcodeMcpToolPresentation";
+import { KCODE_MCP_KNOWN_TOOL_NAMES } from "@kcode/shared/kcodeMcpToolPresentation";
 import {
   acpChangedPathsOfToolCall,
   mergeAcpChangedPaths,
@@ -1184,7 +1184,7 @@ export function extractMcpToolCallIdentity(
         rawInput,
       );
     }
-    for (const knownTool of KCODE_MCP_TOOL_NAMES) {
+    for (const knownTool of KCODE_MCP_KNOWN_TOOL_NAMES) {
       const boundary = metaToolName.length - knownTool.length - 1;
       if (
         metaToolName === knownTool ||
@@ -1215,7 +1215,7 @@ export function extractMcpToolCallIdentity(
   const devicePath = typeof rawInput?.path === "string" ? rawInput.path : "";
   if (devicePath.startsWith("xd://") && typeof rawInput?.content === "string") {
     const deviceTool = KCODE_MCP_TITLE_CALL.exec(devicePath.slice("xd://".length))?.groups?.tool;
-    if (deviceTool !== undefined && KCODE_MCP_TOOL_NAMES.has(deviceTool)) {
+    if (deviceTool !== undefined && KCODE_MCP_KNOWN_TOOL_NAMES.has(deviceTool)) {
       const input = acpMcpFallbackInput(rawInput.content);
       return { server: "kcode", tool: deviceTool, ...(input === undefined ? {} : { input }) };
     }
@@ -1225,7 +1225,7 @@ export function extractMcpToolCallIdentity(
   const commandCall = KCODE_MCP_COMMAND_CALL.exec(toolCall.command ?? "")?.groups;
   if (commandCall?.program !== undefined && !/^\s*(?:--help|-h)\s*$/.test(commandCall.args ?? "")) {
     const commandTool = KCODE_MCP_TITLE_CALL.exec(commandCall.program)?.groups?.tool;
-    if (commandTool !== undefined && KCODE_MCP_TOOL_NAMES.has(commandTool)) {
+    if (commandTool !== undefined && KCODE_MCP_KNOWN_TOOL_NAMES.has(commandTool)) {
       return { server: "kcode", tool: commandTool };
     }
   }
@@ -1244,7 +1244,7 @@ export function extractMcpToolCallIdentity(
       qualified?.[1] &&
       qualified[2] &&
       /^editor_kcode_?code_[0-9a-f]{8}$/.test(qualified[1]) &&
-      KCODE_MCP_TOOL_NAMES.has(qualified[2])
+      KCODE_MCP_KNOWN_TOOL_NAMES.has(qualified[2])
     ) {
       return { server: "kcode", tool: qualified[2] };
     }
@@ -1261,7 +1261,7 @@ export function extractMcpToolCallIdentity(
     }
     const match = qualifiedMatch ?? KCODE_MCP_BARE_TITLE_CALL.exec(name);
     const candidateTool = match?.groups?.tool;
-    if (candidateTool !== undefined && KCODE_MCP_TOOL_NAMES.has(candidateTool)) {
+    if (candidateTool !== undefined && KCODE_MCP_KNOWN_TOOL_NAMES.has(candidateTool)) {
       return { server: "kcode", tool: candidateTool };
     }
   }
@@ -1296,7 +1296,7 @@ function acpMcpFallbackCall(command: string): AcpMcpToolCallIdentity | undefined
       const tool = match[1];
       if (
         tool === undefined ||
-        !(KCODE_MCP_TOOL_NAMES.has(tool) || tool === KCODE_MCP_TOOL_CALL_PROXY)
+        !(KCODE_MCP_KNOWN_TOOL_NAMES.has(tool) || tool === KCODE_MCP_TOOL_CALL_PROXY)
       ) {
         continue;
       }

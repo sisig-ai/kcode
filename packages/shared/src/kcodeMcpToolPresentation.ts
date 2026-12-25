@@ -543,10 +543,43 @@ export type KCodeMcpToolId = keyof typeof KCODE_MCP_TOOL_DEFINITIONS;
 const KCODE_MCP_TOOLS: Readonly<Record<string, KCodeMcpToolDefinition>> =
   KCODE_MCP_TOOL_DEFINITIONS;
 
+// Server-side Maestro tools have no work-log presentation, but saved tool calls still need
+// their canonical names (for example to redact secret arguments).
+const KCODE_MCP_UNPRESENTED_TOOL_NAMES: ReadonlySet<string> = new Set([
+  "maestro_provider_update",
+  "maestro_providers_read",
+  "maestro_settings_update",
+]);
+
+const KCODE_MCP_RESOLVABLE_TOOL_NAMES: ReadonlyArray<string> = [
+  ...Object.keys(KCODE_MCP_TOOLS),
+  ...KCODE_MCP_UNPRESENTED_TOOL_NAMES,
+];
+
+const isKCodeMcpToolName = (name: string): boolean =>
+  Object.hasOwn(KCODE_MCP_TOOLS, name) || KCODE_MCP_UNPRESENTED_TOOL_NAMES.has(name);
+
 export const KCODE_MCP_TOOL_NAMES: ReadonlySet<string> = new Set(Object.keys(KCODE_MCP_TOOLS));
+export const KCODE_MCP_KNOWN_TOOL_NAMES: ReadonlySet<string> = new Set(
+  KCODE_MCP_RESOLVABLE_TOOL_NAMES,
+);
+
+const stripToolArguments = (value: string): string => {
+  const colon = value.indexOf(":");
+  return colon === -1 ? value : value.slice(0, colon).trimEnd();
+};
 
 function normalizeKCodeMcpToolLabel(value: string): string {
-  return value.replace(/\s+(?:complete|completed)\s*$/i, "").trim();
+  const trimmed = value.trimEnd();
+  const lower = trimmed.toLowerCase();
+  const suffix = lower.endsWith("completed")
+    ? "completed"
+    : lower.endsWith("complete")
+      ? "complete"
+      : undefined;
+  if (suffix === undefined) return trimmed.trim();
+  const prefix = trimmed.slice(0, -suffix.length);
+  return prefix.length > 0 && /\s$/.test(prefix) ? prefix.trimEnd().trim() : trimmed.trim();
 }
 
 // Timelines resolve every work row's tool name on each update; names repeat across updates.
@@ -567,32 +600,32 @@ function resolveKCodeMcpToolName(value: string): string | null {
 
 // ACP tool prefixes vary; match loosely but require a known display-name entry.
 function parseKCodeMcpToolName(value: string): string | null {
-  const label = normalizeKCodeMcpToolLabel(value);
+  const label = normalizeKCodeMcpToolLabel(value).replace(/^@/, "");
   const mcpMatch = /^mcp__(?<server>.+?)__(?<tool>.+)$/i.exec(label);
   if (mcpMatch?.groups) {
     const { server, tool } = mcpMatch.groups;
     return server !== undefined &&
       tool !== undefined &&
       KCODE_MCP_SERVER_ALIASES.has(server.toLowerCase())
-      ? tool
+      ? stripToolArguments(tool)
       : null;
   }
 
   const namespaceMatch =
     /^(?<server>kcode(?:[-_ ]?code)?(?:[-_]direct)?)(?:[.:/]|\s*·\s*)(?<tool>.+)$/i.exec(label);
   if (namespaceMatch?.groups) {
-    return namespaceMatch.groups.tool ?? null;
+    return stripToolArguments(namespaceMatch.groups.tool ?? "");
   }
 
   const prefixed =
     /^(?:mcp[-_]{1,2})?kcode(?:[-_ ]?code)?(?:[-_]direct)?(?:__|[-_.:/ ])(?<tool>.+)$/i.exec(label);
-  const candidate = prefixed?.groups?.tool ?? label;
-  if (Object.hasOwn(KCODE_MCP_TOOLS, candidate)) return candidate;
-  if (candidate !== label && Object.hasOwn(KCODE_MCP_TOOLS, label)) return label;
+  const candidate = stripToolArguments(prefixed?.groups?.tool ?? label);
+  if (isKCodeMcpToolName(candidate)) return candidate;
+  if (candidate !== label && isKCodeMcpToolName(label)) return label;
   // OpenCode 2 thread prefixes can contain underscores; choose the longest known tool-name suffix.
   if (!/^kcode-/i.test(label)) return null;
   let longest: string | null = null;
-  for (const tool of Object.keys(KCODE_MCP_TOOLS)) {
+  for (const tool of KCODE_MCP_RESOLVABLE_TOOL_NAMES) {
     if (label.endsWith(`_${tool}`) && tool.length > (longest?.length ?? 0)) longest = tool;
   }
   return longest;
@@ -604,7 +637,7 @@ export function isKCodeMcpServerName(server: string): boolean {
 
 export function resolveKCodeMcpToolId(toolName: string | null | undefined): string | null {
   const name = toolName == null ? null : resolveKCodeMcpToolName(toolName);
-  return name !== null && Object.hasOwn(KCODE_MCP_TOOLS, name) ? name : null;
+  return name !== null && isKCodeMcpToolName(name) ? name : null;
 }
 
 type SummaryInput = Readonly<Record<string, unknown>>;

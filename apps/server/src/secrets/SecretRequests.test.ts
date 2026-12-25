@@ -809,3 +809,79 @@ it.effect("a pasted secret goes straight to an owner-only file, with no card", (
     assert.isFalse(yield* fs.exists(file));
   }).pipe(Effect.provide(NodeServices.layer)),
 );
+
+it.effect("reads and removes only an unexpired delivered file from its own folder", () =>
+  Effect.gen(function* () {
+    const fs = yield* FileSystem.FileSystem;
+    const path = yield* Path.Path;
+    const directory = yield* fs.makeTempDirectoryScoped({ prefix: "secret-files-test-" });
+    const outsideFile = path.join(directory, "a".repeat(32));
+    yield* fs.writeFileString(outsideFile, "outside");
+    let delivered = "";
+    let pasted = "";
+    yield* withService(
+      ({ service, storedValues, dispatched }) =>
+        Effect.gen(function* () {
+          yield* service.answer({
+            threadId,
+            turnItemId,
+            answer: { type: "save", secret: "cf_token\n" },
+          });
+          delivered = singleFile(yield* service.saveToFile({ threadId, turnItemId }));
+          assert.equal(yield* service.readFile({ file: delivered }), "cf_token\n");
+          pasted = yield* service.savePasted({
+            threadId,
+            requestNamespace: "session-a",
+            requestKey: "key-1",
+            value: "pasted\n",
+          });
+          assert.equal(yield* service.readFile({ file: pasted }), "pasted\n");
+
+          const refused = [
+            outsideFile,
+            `${delivered}.partial`,
+            path.join(directory, "files", "..", path.basename(delivered)),
+            path.relative(process.cwd(), delivered),
+            path.join(directory, "files", "not-hex"),
+            path.join(directory, "files"),
+            directory,
+            path.join(directory, "files", "c".repeat(32)),
+          ];
+          const messages = new Set<string>();
+          for (const file of refused) {
+            const error = yield* service.readFile({ file }).pipe(Effect.flip);
+            assert.equal(error.reason, "file_unavailable");
+            assert.include(error.message, "request_secret");
+            messages.add(error.message);
+          }
+          assert.equal(messages.size, 1);
+          if ((yield* HostProcess.Platform) !== "win32") {
+            const link = path.join(directory, "files", "b".repeat(32));
+            yield* fs.symlink(outsideFile, link);
+            const error = yield* service.readFile({ file: link }).pipe(Effect.flip);
+            assert.equal(error.reason, "file_unavailable");
+            assert.equal(error.message, [...messages][0]);
+          }
+
+          // Invalid and expired removals are logged, keep the file, and never fail the caller.
+          yield* service.removeFile({ file: outsideFile });
+          assert.isTrue(yield* fs.exists(outsideFile));
+          yield* service.removeFile({ file: delivered });
+          assert.isFalse(yield* fs.exists(delivered));
+          yield* service.removeFile({ file: delivered });
+
+          const { mtime } = yield* fs.stat(pasted);
+          yield* TestClock.setTime(Option.getOrThrow(mtime).getTime() + SECRET_FILE_TTL_MS + 1);
+          const expired = yield* service.readFile({ file: pasted }).pipe(Effect.flip);
+          assert.equal(expired.reason, "file_unavailable");
+          assert.equal(expired.message, [...messages][0]);
+          yield* service.removeFile({ file: pasted });
+          assert.isTrue(yield* fs.exists(pasted));
+          assert.deepEqual(yield* storedValues, []);
+          const record = firstSecretRecord(dispatched);
+          assert.notInclude(JSON.stringify(record), "cf_token");
+        }),
+      { delivery: "file", directory },
+    );
+  }).pipe(Effect.provide(NodeServices.layer)),
+);

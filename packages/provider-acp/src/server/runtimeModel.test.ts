@@ -1534,6 +1534,23 @@ describe("extractMcpToolCallIdentity", () => {
         tool: "delegate_task",
       });
     }
+    for (const [title, tool] of [
+      [
+        'mcp__kcode__maestro_provider_update: {"apiKey":"sk-test-0000000000000000"}',
+        "maestro_provider_update",
+      ],
+      ["@kcode/maestro_settings_update", "maestro_settings_update"],
+      ["Run mcp_kcode_maestro_providers_read?", "maestro_providers_read"],
+    ] as const) {
+      const toolCall = toolCallFromUpdate({
+        sessionUpdate: "tool_call",
+        toolCallId: "unpresented-1",
+        kind: "other",
+        title,
+        status: "pending",
+      });
+      expect(extractMcpToolCallIdentity(toolCall), title).toEqual({ server: "kcode", tool });
+    }
   });
 
   it("unwraps KCode tool_call proxy invocations to the target tool and arguments", () => {

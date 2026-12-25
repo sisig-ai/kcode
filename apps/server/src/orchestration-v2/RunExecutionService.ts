@@ -56,6 +56,7 @@ import * as IdAllocator from "@kcode/provider-core/server/IdAllocator";
 import * as ProviderAdapter from "@kcode/provider-core/server/ProviderAdapter";
 import { PROVIDER_STOP_REASON_SIGNAL } from "@kcode/provider-core/server/subagentProjection";
 import * as ProviderEventIngestor from "./ProviderEventIngestor.ts";
+import { scrubSecretToolTurnItem } from "../secrets/secretToolInput.ts";
 import { readMessageMediaSizes } from "../assets/MessageMediaSizes.ts";
 import * as FileSystem from "effect/FileSystem";
 import * as Option from "effect/Option";
@@ -1724,7 +1725,7 @@ export const layer: Layer.Layer<
                 if (isSettledTurnItemStatus(event.turnItem.status)) {
                   childTurnItems.delete(event.turnItem.id);
                 } else {
-                  childTurnItems.set(event.turnItem.id, event.turnItem);
+                  childTurnItems.set(event.turnItem.id, scrubSecretToolTurnItem(event.turnItem));
                 }
                 return { ...current, childTurnItems };
               });

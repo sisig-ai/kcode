@@ -69,6 +69,8 @@ const SECRET_REQUEST_FAILURE_MESSAGES = {
   consume_failed: "Could not use that secretRef. Try again.",
   not_a_file_request:
     'The user did not save this secret for shell use. Ask again with request_secret and delivery: "file".',
+  file_unavailable:
+    "That secret file is no longer available or has expired. Ask the user again with request_secret.",
 } as const;
 
 export const SecretRequestFailureReason = Schema.Literals(

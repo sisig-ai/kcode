@@ -37,6 +37,7 @@ const REF_PATTERN = /^secret-ref:[0-9a-f]{32}$/;
 const SECRET_REF_TTL_MS = 24 * 60 * 60 * 1000;
 const STORE_NAME_PATTERN = /^(secret-request-[0-9a-f]{32})\.bin$/;
 const FILE_NAME_PATTERN = /^[0-9a-f]{32}(\.partial)?$/;
+const SAVED_FILE_NAME_PATTERN = /^[0-9a-f]{32}$/;
 
 const StoredSecret = Schema.fromJsonString(
   Schema.Struct({ projectId: Schema.String, value: Schema.String, savedAt: Schema.Number }),
@@ -99,6 +100,12 @@ export class SecretRequests extends Context.Service<
       readonly requestKey: string;
       readonly value: string;
     }) => Effect.Effect<string, SecretRequestError>;
+    /** Reads a delivered secret file before its consumer saves it. */
+    readonly readFile: (input: {
+      readonly file: string;
+    }) => Effect.Effect<string, SecretRequestError>;
+    /** Deletes a delivered secret file after its consumer saved it. */
+    readonly removeFile: (input: { readonly file: string }) => Effect.Effect<void>;
   }
 >()("kcode/secrets/SecretRequests") {}
 
@@ -409,6 +416,60 @@ const make = Effect.gen(function* () {
     }).pipe(consumeLock.withPermits(1));
   });
 
+  const validatedDeliveredFile = Effect.fnUntraced(function* (file: string) {
+    if (filesDir === undefined)
+      return yield* new SecretRequestError({ reason: "file_unavailable" });
+    if (
+      !path.isAbsolute(file) ||
+      path.dirname(file) !== filesDir ||
+      !SAVED_FILE_NAME_PATTERN.test(path.basename(file))
+    ) {
+      return yield* new SecretRequestError({ reason: "file_unavailable" });
+    }
+    const info = yield* fileSystem
+      .lstat(file)
+      .pipe(
+        Effect.mapError((cause) => new SecretRequestError({ reason: "file_unavailable", cause })),
+      );
+    if (info.type !== "File") {
+      return yield* new SecretRequestError({ reason: "file_unavailable" });
+    }
+    const now = yield* Clock.currentTimeMillis;
+    if (!Option.exists(info.mtime, (time) => now - time.getTime() <= SECRET_REF_TTL_MS)) {
+      return yield* new SecretRequestError({ reason: "file_unavailable" });
+    }
+    return file;
+  });
+
+  const readFile: SecretRequests["Service"]["readFile"] = Effect.fn("SecretRequests.readFile")(
+    function* (input) {
+      const file = yield* validatedDeliveredFile(input.file);
+      const bytes = yield* fileSystem
+        .readFile(file)
+        .pipe(
+          Effect.mapError((cause) => new SecretRequestError({ reason: "file_unavailable", cause })),
+        );
+      return new TextDecoder().decode(bytes);
+    },
+  );
+
+  const removeFile: SecretRequests["Service"]["removeFile"] = Effect.fn(
+    "SecretRequests.removeFile",
+  )(function* (input) {
+    yield* Effect.gen(function* () {
+      const file = yield* validatedDeliveredFile(input.file);
+      yield* fileSystem
+        .remove(file)
+        .pipe(
+          Effect.mapError((cause) => new SecretRequestError({ reason: "file_unavailable", cause })),
+        );
+    }).pipe(
+      Effect.catch((error) =>
+        Effect.logWarning("Could not remove a secret file", { reason: error.reason }),
+      ),
+    );
+  });
+
   const sweepExpired = Effect.gen(function* () {
     if (store.directory === undefined) return;
     const now = yield* Clock.currentTimeMillis;
@@ -455,7 +516,15 @@ const make = Effect.gen(function* () {
     Effect.forkScoped,
   );
 
-  return SecretRequests.of({ answer, savedRef, consume, saveToFile, savePasted });
+  return SecretRequests.of({
+    answer,
+    savedRef,
+    consume,
+    saveToFile,
+    savePasted,
+    readFile,
+    removeFile,
+  });
 });
 
 export const layer = Layer.effect(SecretRequests, make);
