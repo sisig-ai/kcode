@@ -1,7 +1,6 @@
 import * as ByteSize from "effect/ByteSize";
 import * as Effect from "effect/Effect";
 import * as FileSystem from "effect/FileSystem";
-import * as Option from "effect/Option";
 import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 import { writeFileStringAtomically } from "@kcode/shared/atomicWrite";
@@ -15,10 +14,12 @@ import type {
   ToolResult,
 } from "../types.ts";
 import {
+  checkToolArguments,
   denyReason,
+  invalidToolArgumentsReason,
   isInsideGitDir,
   makeDeniedToolCall,
-  parseToolArguments,
+  makeInvalidToolCall,
   resolveInRoots,
   toDisplayPath,
   type ToolServices,
@@ -80,10 +81,10 @@ const EditFileArguments = Schema.Struct({
   new_string: Schema.String,
   replace_all: Schema.optional(Schema.Boolean),
 });
-const decodeWriteFileArguments = Schema.decodeUnknownOption(WriteFileArguments, {
+const decodeWriteFileArguments = Schema.decodeUnknownResult(WriteFileArguments, {
   onExcessProperty: "error",
 });
-const decodeEditFileArguments = Schema.decodeUnknownOption(EditFileArguments, {
+const decodeEditFileArguments = Schema.decodeUnknownResult(EditFileArguments, {
   onExcessProperty: "error",
 });
 
@@ -319,15 +320,15 @@ function fileChangeResult(input: {
   };
 }
 
-function decodeFailure(
+function invalidArgumentsCall(
   call: ToolCall,
   context: ToolContext,
-  toolName: "write_file" | "edit_file",
+  reason: string,
 ): PreparedToolCall {
-  return makeDeniedToolCall({
+  return makeInvalidToolCall({
     call,
     display: { kind: "file_change", subject: context.redact(call.name) },
-    reason: denyReason(context, `Invalid arguments for ${toolName}.`),
+    reason,
     sessionGrantKey: "edits",
   });
 }
@@ -337,11 +338,17 @@ export const prepareWriteFile = Effect.fn("tools.prepareWriteFile")(function* (
   policy: ToolPolicyInput,
   context: ToolContext,
 ): Effect.fn.Return<PreparedToolCall, never, ToolServices> {
-  const parsed = parseToolArguments(call);
-  if (!parsed.ok) return decodeFailure(call, context, "write_file");
-  const decoded = decodeWriteFileArguments(parsed.value);
-  if (Option.isNone(decoded)) return decodeFailure(call, context, "write_file");
-  const args = decoded.value;
+  const checked = checkToolArguments(call, writeFileDefinition.parameters, context);
+  if (!checked.ok) return invalidArgumentsCall(call, context, checked.reason);
+  const decoded = decodeWriteFileArguments(checked.value);
+  if (Result.isFailure(decoded)) {
+    return invalidArgumentsCall(
+      call,
+      context,
+      invalidToolArgumentsReason(context, "write_file", decoded.failure),
+    );
+  }
+  const args = decoded.success;
 
   const resolvedResult = yield* Effect.result(resolveInRoots(args.path, context, "write"));
   if (Result.isFailure(resolvedResult)) {
@@ -466,11 +473,17 @@ export const prepareEditFile = Effect.fn("tools.prepareEditFile")(function* (
   policy: ToolPolicyInput,
   context: ToolContext,
 ): Effect.fn.Return<PreparedToolCall, never, ToolServices> {
-  const parsed = parseToolArguments(call);
-  if (!parsed.ok) return decodeFailure(call, context, "edit_file");
-  const decoded = decodeEditFileArguments(parsed.value);
-  if (Option.isNone(decoded)) return decodeFailure(call, context, "edit_file");
-  const args = decoded.value;
+  const checked = checkToolArguments(call, editFileDefinition.parameters, context);
+  if (!checked.ok) return invalidArgumentsCall(call, context, checked.reason);
+  const decoded = decodeEditFileArguments(checked.value);
+  if (Result.isFailure(decoded)) {
+    return invalidArgumentsCall(
+      call,
+      context,
+      invalidToolArgumentsReason(context, "edit_file", decoded.failure),
+    );
+  }
+  const args = decoded.success;
 
   const resolvedResult = yield* Effect.result(resolveInRoots(args.path, context, "write"));
   if (Result.isFailure(resolvedResult)) {

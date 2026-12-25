@@ -152,37 +152,111 @@ export function isInsideGitDir(targetPath: string, roots?: ReadonlyArray<string>
   return false;
 }
 
-export function makeDeniedToolCall(input: {
+interface ToolCallDenyInput {
   readonly call: ToolCall;
   readonly display: ToolDisplay;
   readonly reason: string;
   readonly sessionGrantKey: string;
   readonly parallelSafe?: boolean;
-}): PreparedToolCall {
+}
+
+function makeDeniedToolCallWithReason(
+  input: ToolCallDenyInput,
+  invalidArguments: boolean,
+): PreparedToolCall {
   return {
     call: input.call,
     display: input.display,
-    decision: { type: "deny", reason: input.reason },
+    decision: {
+      type: "deny",
+      reason: input.reason,
+      ...(invalidArguments ? { invalidArguments: true } : {}),
+    },
     parallelSafe: input.parallelSafe ?? false,
     sessionGrantKey: input.sessionGrantKey,
     run: () =>
       Effect.succeed({
         isError: true,
-        output: `Denied: ${input.reason}`,
+        output: invalidArguments ? input.reason : `Denied: ${input.reason}`,
       }),
   };
 }
 
-export function parseToolArguments(
+export function makeDeniedToolCall(input: ToolCallDenyInput): PreparedToolCall {
+  return makeDeniedToolCallWithReason(input, false);
+}
+
+export function makeInvalidToolCall(input: ToolCallDenyInput): PreparedToolCall {
+  return makeDeniedToolCallWithReason(input, true);
+}
+
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  typeof value === "object" && value !== null && !Array.isArray(value);
+
+const MAX_PARSER_MESSAGE_CHARS = 200;
+const MAX_ISSUE_CHARS = 500;
+
+export function checkToolArguments(
   call: ToolCall,
-): { readonly ok: true; readonly value: unknown } | { readonly ok: false } {
+  parameters: Record<string, unknown>,
+  context: ToolContext,
+):
+  | { readonly ok: true; readonly value: Record<string, unknown> }
+  | { readonly ok: false; readonly reason: string } {
   const raw = call.arguments.trim();
-  if (raw.length === 0) return { ok: true, value: {} };
-  try {
-    return { ok: true, value: JSON.parse(raw) as unknown };
-  } catch {
-    return { ok: false };
+  let parsed: unknown;
+  if (raw.length === 0) {
+    parsed = {};
+  } else {
+    try {
+      parsed = JSON.parse(raw) as unknown;
+    } catch (error) {
+      const parserMessage = context
+        .redact(error instanceof Error ? error.message : String(error))
+        .slice(0, MAX_PARSER_MESSAGE_CHARS);
+      return {
+        ok: false,
+        reason: context.redact(
+          `The arguments for ${call.name} were not valid JSON (${parserMessage}), so the call did not run. They may have been cut off. Send the call again with one complete JSON object, and split large content into smaller calls.`,
+        ),
+      };
+    }
   }
+  if (!isRecord(parsed)) {
+    return {
+      ok: false,
+      reason: context.redact(
+        `The arguments for ${call.name} must be a JSON object, so the call did not run.`,
+      ),
+    };
+  }
+  const required = parameters.required;
+  if (Array.isArray(required) && required.every((name) => typeof name === "string")) {
+    const missing = required.filter(
+      (name) => !Object.hasOwn(parsed, name) || parsed[name] === undefined,
+    );
+    if (missing.length > 0) {
+      const label = missing.length === 1 ? "field" : "fields";
+      return {
+        ok: false,
+        reason: context.redact(
+          `The call to ${call.name} did not run: missing required ${label} ${missing.join(", ")}. Send the call again with every required field.`,
+        ),
+      };
+    }
+  }
+  return { ok: true, value: parsed };
+}
+
+export function invalidToolArgumentsReason(
+  context: ToolContext,
+  toolName: string,
+  error: Schema.SchemaError,
+): string {
+  const detail = context.redact(error.message).slice(0, MAX_ISSUE_CHARS);
+  return context.redact(
+    `The arguments for ${toolName} are invalid, so the call did not run: ${detail}.`,
+  );
 }
 
 export function denyReason(context: ToolContext, reason: string): string {

@@ -161,12 +161,13 @@ export const protocolError = (
   redact: Redact,
   detail: string,
   status: number | null,
+  retryable = false,
 ): DirectApiError =>
   new DirectApiError({
     kind: "protocol",
     detail: redact(detail),
     status,
-    retryable: false,
+    retryable,
     retryAfterMs: null,
   });
 
@@ -270,16 +271,6 @@ const sseStream = (
     Effect.suspend(() => {
       pending.length = 0;
       const parseError = parser.feed(chunk);
-      if (parseError !== undefined) {
-        return Effect.fail(
-          protocolError(
-            connection,
-            redact,
-            `${label} sent an event stream KCode could not read.`,
-            response.status,
-          ),
-        );
-      }
       const dataEvents = pending.slice();
       pending.length = 0;
       const out: Array<WireEvent> = [];
@@ -296,6 +287,7 @@ const sseStream = (
                 redact,
                 `${label} sent an event stream KCode could not read.`,
                 response.status,
+                true,
               ),
             );
           }
@@ -315,9 +307,23 @@ const sseStream = (
         }
         const events = decoder(eventData);
         for (const wireEvent of events) {
-          if (wireEvent.type === "done") sawDone = true;
           out.push(wireEvent);
+          if (wireEvent.type === "done") {
+            sawDone = true;
+            return Effect.succeed(out);
+          }
         }
+      }
+      if (parseError !== undefined) {
+        return Effect.fail(
+          protocolError(
+            connection,
+            redact,
+            `${label} sent an event stream KCode could not read.`,
+            response.status,
+            true,
+          ),
+        );
       }
       return Effect.succeed(out);
     });
@@ -412,16 +418,17 @@ export const streamWithRetries = (
   input: StreamRetryInput,
 ): Stream.Stream<WireEvent, DirectApiError> =>
   Stream.suspend(() => {
-    let emitted = false;
+    let emittedSinceStart = false;
     const loop = (retriesSoFar: number): Stream.Stream<WireEvent, DirectApiError> =>
       Stream.suspend(() =>
         input.makeAttempt().pipe(
+          Stream.takeUntil((event) => event.type === "done"),
           Stream.map((event) => {
-            emitted = true;
+            if (event.type !== "restart") emittedSinceStart = true;
             return event;
           }),
           Stream.catchIf(
-            (error) => !emitted && error.retryable && retriesSoFar < MAX_RETRIES,
+            (error) => error.retryable && retriesSoFar < MAX_RETRIES,
             (error) =>
               Stream.unwrap(
                 Effect.gen(function* () {
@@ -436,7 +443,11 @@ export const streamWithRetries = (
                     });
                   }
                   yield* Effect.sleep(Duration.millis(delayMs));
-                  return loop(attempt);
+                  const restart = emittedSinceStart;
+                  emittedSinceStart = false;
+                  return restart
+                    ? Stream.concat(Stream.make({ type: "restart" } as const), loop(attempt))
+                    : loop(attempt);
                 }),
               ),
           ),

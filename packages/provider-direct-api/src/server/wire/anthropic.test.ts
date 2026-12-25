@@ -84,7 +84,12 @@ describe("buildAnthropicRequest", () => {
           { type: "redacted_thinking", data: "opaque" },
           { type: "thinking", thinking: "unsigned thought", signature: "" },
           { type: "tool_use", id: "call_a", name: "read_file", input: { path: "a" } },
-          { type: "tool_use", id: "call_b", name: "bad", input: {} },
+          {
+            type: "tool_use",
+            id: "call_b",
+            name: "bad",
+            input: { _invalid_arguments: "not json" },
+          },
         ],
       },
       {
@@ -256,13 +261,80 @@ describe("buildAnthropicRequest", () => {
     assert.isUndefined(budget.output_config);
     assert.equal(
       anthropicEffortBudget({ ...baseRequest, effort: "high", maxOutputTokens: 5000 }),
-      3976,
+      2500,
     );
     assert.equal(
       anthropicEffortBudget({ ...baseRequest, effort: "low", maxOutputTokens: 2000 }),
       undefined,
     );
     assert.equal(anthropicEffortBudget({ ...baseRequest, effort: "none" }), undefined);
+
+    for (const [maxOutputTokens, expected] of [
+      [undefined, { low: 2048, high: 16000, max: 16000 }],
+      [4096, { low: 2048, high: 2048, max: 2048 }],
+      [2048, { low: 1024, high: 1024, max: 1024 }],
+    ] as const) {
+      for (const effort of ["low", "high", "max"] as const) {
+        assert.equal(
+          anthropicEffortBudget({ ...baseRequest, effort, maxOutputTokens }),
+          expected[effort],
+        );
+      }
+    }
+  });
+
+  it("keeps an assistant turn with only reasoning and a cut notice", () => {
+    const history = buildAnthropicRequest({
+      ...baseRequest,
+      currentTurnStart: 2,
+      entries: [
+        { role: "user", text: "A" },
+        {
+          role: "assistant",
+          text: "",
+          reasoning: [{ type: "thinking", text: "old thought", signature: "old sig" }],
+          toolCalls: [],
+        },
+        { role: "user", text: "B" },
+      ],
+    });
+    const historyMessages = history.messages as Array<{
+      role: string;
+      content: Array<Record<string, unknown>>;
+    }>;
+    assert.equal(historyMessages.length, 3);
+    assert.deepEqual(
+      historyMessages.map((message) => message.role),
+      ["user", "assistant", "user"],
+    );
+    const placeholder = historyMessages[1]?.content[0]?.text;
+    assert.isTrue(typeof placeholder === "string" && placeholder.trim().length > 0);
+
+    const cut = buildAnthropicRequest({
+      ...baseRequest,
+      currentTurnStart: 0,
+      entries: [
+        { role: "user", text: "ask" },
+        {
+          role: "assistant",
+          text: "partial",
+          reasoning: [{ type: "thinking", text: "secret thought", signature: "secret sig" }],
+          toolCalls: [],
+          cut: { reason: "output_limit", droppedTools: ["write_file"], reasoningHeavy: false },
+        },
+      ],
+    });
+    const cutMessages = cut.messages as Array<{
+      role: string;
+      content: Array<Record<string, unknown>>;
+    }>;
+    assert.equal(cutMessages.length, 3);
+    assert.equal(cutMessages[1]?.role, "assistant");
+    assert.deepEqual(cutMessages[1]?.content, [{ type: "text", text: "partial" }]);
+    assert.equal(cutMessages[2]?.role, "user");
+    assert.include(String(cutMessages[2]?.content[0]?.text), "write_file");
+    assert.notInclude(JSON.stringify(cut), "secret thought");
+    assert.notInclude(JSON.stringify(cut), "secret sig");
   });
 });
 
@@ -449,6 +521,7 @@ describe("createAnthropicDecoder", () => {
     assert.equal(decodeWith("stop_sequence", false), "stop");
     assert.equal(decodeWith("tool_use", false), "tool_calls");
     assert.equal(decodeWith("max_tokens", false), "length");
+    assert.equal(decodeWith("model_context_window_exceeded", false), "length");
     assert.equal(decodeWith("refusal", false), "content_filter");
     assert.equal(decodeWith("pause_turn", false), "unknown");
     assert.equal(decodeWith("end_turn", true), "tool_calls");
@@ -456,7 +529,7 @@ describe("createAnthropicDecoder", () => {
     assert.equal(decodeWith("refusal", true), "content_filter");
   });
 
-  it("requires message_stop and ignores error events for the HTTP layer", () => {
+  it("requires a stop reason or message_stop and ignores error events for the HTTP layer", () => {
     const decoder = createAnthropicDecoder();
     decoder({
       type: "content_block_start",
@@ -469,6 +542,22 @@ describe("createAnthropicDecoder", () => {
       decoder({ type: "error", error: { type: "overloaded_error", message: "busy" } }),
       [],
     );
+
+    const stopped = createAnthropicDecoder();
+    stopped({
+      type: "content_block_start",
+      index: 0,
+      content_block: { type: "text", text: "" },
+    });
+    stopped({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "y" } });
+    assert.deepEqual(
+      stopped({ type: "message_delta", delta: { stop_reason: "end_turn" }, usage: {} }),
+      [],
+    );
+    const done = doneOf(stopped.end());
+    assert.equal(done.stopReason, "stop");
+    assert.equal(done.text, "y");
+    assert.deepEqual(stopped.end(), []);
   });
 
   it("generates globally unique tool call ids when a tool_use block has none", () => {

@@ -137,6 +137,7 @@ export const makeToolRuntime: Effect.Effect<ToolRuntime, never, ToolServices> = 
         Effect.map((callResult): PreparedToolCall => {
           const decision = callResult.decision;
           if (decision.type === "deny") {
+            if (decision.invalidArguments === true) return callResult;
             return {
               ...callResult,
               run: () =>

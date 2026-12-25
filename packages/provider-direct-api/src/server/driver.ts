@@ -49,6 +49,7 @@ import {
 } from "./status.ts";
 import type { DirectApiProtocol } from "./types.ts";
 import { makeToolRuntime } from "./tools/runtime.ts";
+import { ANTHROPIC_DEFAULT_MAX_TOKENS } from "./wire/anthropic.ts";
 import { makeDirectApiClient } from "./wire/client.ts";
 import { makeRedactor } from "./wire/redact.ts";
 
@@ -105,7 +106,10 @@ const makeDirectApiDriver = <Config extends DirectApiSettingsShape>(
       const client = yield* makeDirectApiClient(connection, { redact });
       const tools = yield* makeToolRuntime;
       const maxSteps = parseDirectApiMaxSteps(settings.maxSteps);
-      const maxOutputTokens = parseDirectApiMaxOutputTokens(settings.maxOutputTokens);
+      const configuredMaxOutputTokens = parseDirectApiMaxOutputTokens(settings.maxOutputTokens);
+      const maxOutputTokens =
+        configuredMaxOutputTokens ??
+        (input.protocol === "anthropic" ? ANTHROPIC_DEFAULT_MAX_TOKENS : undefined);
       const contextWindows = yield* Ref.make<ReadonlyMap<string, number>>(new Map());
       const continuationIdentity = defaultProviderContinuationIdentity({
         driverKind: input.kind,

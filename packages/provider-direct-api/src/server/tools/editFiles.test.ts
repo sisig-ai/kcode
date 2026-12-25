@@ -347,4 +347,108 @@ describe("write_file and edit_file", () => {
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("reports malformed and incomplete arguments without running write_file", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-edit-invalid-" });
+        const runtime = yield* makeToolRuntime;
+        const context = makeContext(cwd);
+        const secret = "TOPSECRET";
+        const redactingContext = {
+          ...context,
+          redact: (text: string) => text.replaceAll(secret, "[REDACTED]"),
+        };
+
+        const truncated = yield* runtime.prepare(
+          {
+            id: "call_truncated",
+            name: "write_file",
+            arguments: '{"path":"partial.txt","content":"cut off',
+          },
+          policy,
+          context,
+        );
+        expect(truncated.decision.type).toBe("deny");
+        if (truncated.decision.type === "deny") {
+          expect(truncated.decision.invalidArguments).toBe(true);
+          expect(truncated.decision.reason).toContain("were not valid JSON");
+          expect(truncated.decision.reason).toContain("split large content into smaller calls");
+        }
+        const truncatedResult = yield* truncated.run(() => Effect.void);
+        expect(truncatedResult.isError).toBe(true);
+        expect(truncatedResult.output).toContain("were not valid JSON");
+        expect(truncatedResult.output).not.toContain("Denied:");
+        expect(yield* fs.exists(`${cwd}/partial.txt`)).toBe(false);
+
+        const missing = yield* runtime.prepare(
+          {
+            id: "call_missing",
+            name: "write_file",
+            arguments: JSON.stringify({ path: "missing.txt" }),
+          },
+          policy,
+          context,
+        );
+        expect(missing.decision.type).toBe("deny");
+        if (missing.decision.type === "deny") {
+          expect(missing.decision.invalidArguments).toBe(true);
+          expect(missing.decision.reason).toBe(
+            "The call to write_file did not run: missing required field content. Send the call again with every required field.",
+          );
+        }
+        expect((yield* missing.run(() => Effect.void)).output).not.toContain("Denied:");
+        expect(yield* fs.exists(`${cwd}/missing.txt`)).toBe(false);
+
+        const leaked = yield* runtime.prepare(
+          {
+            id: "call_secret",
+            name: "write_file",
+            arguments: `{"path":"secret.txt","content": ${secret}}`,
+          },
+          policy,
+          redactingContext,
+        );
+        expect(leaked.decision.type).toBe("deny");
+        if (leaked.decision.type === "deny") {
+          expect(leaked.decision.invalidArguments).toBe(true);
+          expect(leaked.decision.reason).toContain("[REDACTED]");
+          expect(leaked.decision.reason).not.toContain(secret);
+        }
+        const leakedResult = yield* leaked.run(() => Effect.void);
+        expect(leakedResult.output).toContain("[REDACTED]");
+        expect(leakedResult.output).not.toContain(secret);
+        expect(yield* fs.exists(`${cwd}/secret.txt`)).toBe(false);
+
+        const approvalPolicy: ToolPolicyInput = {
+          runtimeMode: "approval-required",
+          interactionMode: "default",
+        };
+        const wouldAsk = yield* runtime.prepare(
+          call("write_file", { path: "approval.txt", content: "ok\n" }),
+          approvalPolicy,
+          context,
+        );
+        expect(wouldAsk.decision.type).toBe("ask");
+        const invalidApproval = yield* runtime.prepare(
+          {
+            id: "call_invalid_approval",
+            name: "write_file",
+            arguments: '{"path":',
+          },
+          approvalPolicy,
+          context,
+        );
+        expect(invalidApproval.decision.type).toBe("deny");
+        if (invalidApproval.decision.type === "deny") {
+          expect(invalidApproval.decision.invalidArguments).toBe(true);
+        }
+        const invalidApprovalResult = yield* invalidApproval.run(() => Effect.void);
+        expect(invalidApprovalResult.isError).toBe(true);
+        expect(invalidApprovalResult.output).not.toContain("Denied:");
+        expect(yield* fs.exists(`${cwd}/approval.txt`)).toBe(false);
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

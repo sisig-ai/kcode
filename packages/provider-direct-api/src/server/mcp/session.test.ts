@@ -60,12 +60,13 @@ const tool = (
     readonly readOnly?: boolean;
     readonly description?: string;
     readonly title?: string;
+    readonly inputSchema?: Record<string, unknown>;
   } = {},
 ): McpRemoteTool => ({
   name,
   ...(options.title === undefined ? {} : { title: options.title }),
   description: options.description ?? `Tool ${name}`,
-  inputSchema: { type: "object", properties: {} },
+  inputSchema: options.inputSchema ?? { type: "object", properties: {} },
   readOnly: options.readOnly ?? true,
 });
 
@@ -227,12 +228,86 @@ describe("makeMcpToolSession", () => {
           context,
         );
         assert.equal(badJson.decision.type, "deny");
+        assert.equal(badJson.decision.type === "deny" && badJson.decision.invalidArguments, true);
         const nonObject = yield* session.runtime.prepare(
           { id: "2", name: "mcp__kcode__z", arguments: "[]" },
           policy,
           context,
         );
         assert.equal(nonObject.decision.type, "deny");
+        assert.equal(
+          nonObject.decision.type === "deny" && nonObject.decision.invalidArguments,
+          true,
+        );
+      }),
+    ),
+  );
+
+  it.effect("rejects MCP calls missing required fields and runs blank calls without them", () =>
+    stake(
+      Effect.gen(function* () {
+        const sessions = yield* McpProviderSessions.McpProviderSessions;
+        yield* setConfig(sessions);
+        const builtIn = yield* makeToolRuntime;
+        let calls = 0;
+        let lastArguments: Record<string, unknown> | undefined;
+        const session = yield* makeMcpToolSession({
+          instanceId: INSTANCE,
+          builtIn,
+          redact: (text) => text,
+          open: open(() =>
+            Effect.succeed(
+              makeConnection({
+                tools: [
+                  tool("needs", {
+                    inputSchema: {
+                      type: "object",
+                      properties: { query: { type: "string" } },
+                      required: ["query"],
+                    },
+                  }),
+                  tool("free"),
+                ],
+                callTool: ({ name, arguments: args }) => {
+                  calls += 1;
+                  lastArguments = args;
+                  return Effect.succeed({ text: `called ${name}`, isError: false, images: [] });
+                },
+              }),
+            ),
+          ),
+        });
+        yield* session.refresh({ threadId: THREAD, cwd: process.cwd(), environment: ENVIRONMENT });
+        const context = contextFor(session.redact);
+
+        const missing = yield* session.runtime.prepare(
+          { id: "call-missing", name: "mcp__kcode__needs", arguments: "" },
+          fullAccess(),
+          context,
+        );
+        assert.equal(missing.decision.type, "deny");
+        if (missing.decision.type === "deny") {
+          assert.equal(missing.decision.invalidArguments, true);
+          assert.include(
+            missing.decision.reason,
+            "The call to mcp__kcode__needs did not run: missing required field query. Send the call again with every required field.",
+          );
+        }
+        const missingResult = yield* missing.run(() => Effect.void);
+        assert.isTrue(missingResult.isError);
+        assert.notInclude(missingResult.output, "Denied:");
+        assert.equal(calls, 0);
+
+        const optional = yield* session.runtime.prepare(
+          { id: "call-free", name: "mcp__kcode__free", arguments: "" },
+          fullAccess(),
+          context,
+        );
+        assert.equal(optional.decision.type, "run");
+        const optionalResult = yield* optional.run(() => Effect.void);
+        assert.equal(optionalResult.output, "called free");
+        assert.equal(calls, 1);
+        assert.deepEqual(lastArguments, {});
       }),
     ),
   );

@@ -37,6 +37,12 @@ const ReasoningBlockSchema = Schema.Union([
   }),
 ]);
 
+const ReplyCutSchema = Schema.Struct({
+  reason: Schema.Literals(["output_limit", "empty_reply", "connection"]),
+  droppedTools: Schema.Array(Schema.String),
+  reasoningHeavy: Schema.Boolean,
+});
+
 export const TranscriptEntrySchema: Schema.Codec<TranscriptEntry> = Schema.Union([
   Schema.Struct({
     role: Schema.Literal("user"),
@@ -49,6 +55,7 @@ export const TranscriptEntrySchema: Schema.Codec<TranscriptEntry> = Schema.Union
     reasoning: Schema.optional(Schema.Array(ReasoningBlockSchema)),
     toolCalls: Schema.Array(ToolCallSchema),
     model: Schema.optional(Schema.String),
+    cut: Schema.optional(ReplyCutSchema),
   }),
   Schema.Struct({
     role: Schema.Literal("tool"),

@@ -154,7 +154,7 @@ interface RetryRowState {
   attempt: number;
   maxAttempts: number;
   delayMs: number;
-  readonly baseMessage: string;
+  baseMessage: string;
   failureClass: ReturnType<typeof makeProviderFailure>["class"];
   code: string;
   retryable: boolean;
@@ -831,15 +831,18 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
         });
       });
 
-      const buildRetryFailure = (row: RetryRowState, running: boolean) =>
-        makeProviderFailure({
-          message: running
-            ? `${row.baseMessage}. Retrying in ${formatDuration(row.delayMs)}.`
-            : row.baseMessage,
+      const buildRetryFailure = (row: RetryRowState, running: boolean) => {
+        const baseMessage = row.baseMessage.replace(/\.+$/, "");
+        return makeProviderFailure({
+          message:
+            running && row.delayMs > 0
+              ? `${baseMessage}. Retrying in ${formatDuration(row.delayMs)}.`
+              : row.baseMessage,
           class: row.failureClass,
           code: row.code,
           retryable: row.retryable,
         });
+      };
 
       const emitRetryRow = Effect.fnUntraced(function* (
         turn: ActiveTurn,
@@ -913,6 +916,10 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           row.attempt = retry.attempt;
           row.maxAttempts = retry.maxAttempts;
           row.delayMs = delayMs;
+          row.baseMessage = baseMessage;
+          row.failureClass = fields.class;
+          row.code = fields.code;
+          row.retryable = fields.retryable;
           row.running = true;
         }
         yield* emitRetryRow(turn, row, "running");
@@ -1123,22 +1130,9 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
           state.text = text;
           yield* emitTextSnapshot(turn, state, meta, text, false, finalStatus, now, true);
         } else if (state.textItem !== undefined) {
-          const resolvedText = text.length > 0 ? text : state.text;
-          yield* emitTextSnapshot(
-            turn,
-            state,
-            state.textItem,
-            resolvedText,
-            false,
-            finalStatus,
-            now,
-            true,
-          );
+          yield* emitTextSnapshot(turn, state, state.textItem, text, false, finalStatus, now, true);
         }
-        const reasoningText =
-          finalReasoningText !== undefined && finalReasoningText.length > 0
-            ? finalReasoningText
-            : state.reasoning;
+        const reasoningText = finalReasoningText ?? state.reasoning;
         if (state.reasoningItem === undefined && reasoningText.length > 0) {
           const meta = yield* ensureStreamItem(turn, state, "reasoning");
           state.reasoningItem = meta;
@@ -1785,15 +1779,29 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
                 });
               }
             }
-            yield* settleRetries(turn, "completed");
             break;
           }
           case "text": {
-            yield* settleRetries(turn, "completed");
             const state = turn.stepStream;
             if (state === undefined || state.finalized) break;
             state.text = event.text;
-            if (event.text.length === 0) break;
+            if (event.text.length === 0) {
+              if (state.textItem !== undefined) {
+                const now = yield* DateTime.now;
+                yield* emitTextSnapshot(
+                  turn,
+                  state,
+                  state.textItem,
+                  "",
+                  true,
+                  "running",
+                  now,
+                  false,
+                );
+              }
+              break;
+            }
+            yield* settleRetries(turn, "completed");
             if (state.textItem === undefined) {
               const meta = yield* ensureStreamItem(turn, state, "text");
               const now = yield* DateTime.now;
@@ -1803,11 +1811,26 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             break;
           }
           case "reasoning": {
-            yield* settleRetries(turn, "completed");
             const state = turn.stepStream;
             if (state === undefined || state.finalized) break;
             state.reasoning = event.text;
-            if (event.text.length === 0) break;
+            if (event.text.length === 0) {
+              if (state.reasoningItem !== undefined) {
+                const now = yield* DateTime.now;
+                yield* emitReasoningSnapshot(
+                  turn,
+                  state,
+                  state.reasoningItem,
+                  "",
+                  true,
+                  "running",
+                  now,
+                  false,
+                );
+              }
+              break;
+            }
+            yield* settleRetries(turn, "completed");
             if (state.reasoningItem === undefined) {
               const meta = yield* ensureStreamItem(turn, state, "reasoning");
               const now = yield* DateTime.now;
@@ -2113,7 +2136,7 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
               createdAt: time,
               updatedAt: time,
             });
-          } else if (entry.role === "assistant" && entry.text.length > 0) {
+          } else if (entry.role === "assistant" && entry.text.trim().length > 0) {
             messages.push({
               id: idAllocator.derive.messageFromProviderItem({
                 driver,

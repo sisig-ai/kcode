@@ -105,6 +105,12 @@ syntax, redirection, an absolute path, `~`, or `..` asks for approval.
 - **Reasoning effort**: Each model has a **Reasoning** setting: **Provider default**, **Off**,
   **Low**, **Medium**, **High**, **Extra high**, or **Max**. **Provider default** uses the
   endpoint's default. If the endpoint rejects the setting, KCode retries without it.
+- **Long replies and dropped connections**: When a reply reaches the output limit or comes back
+  empty, KCode tells the model what was cut and continues in the same turn, up to a few times in a
+  row. If reasoning used up the reply, KCode asks for less reasoning for the rest of that turn. When
+  the connection drops, KCode sends the request again. Send "Continue" if a turn still stops and it
+  picks up from there. A higher **Max output tokens** or a lower **Reasoning** setting makes this
+  less likely.
 - **Fork**: Fork a thread or fork from a turn. The new thread starts with a copy of the source
   thread's messages up to that turn, including any compaction summary.
 

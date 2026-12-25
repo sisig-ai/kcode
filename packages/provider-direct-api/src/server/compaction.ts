@@ -2,10 +2,12 @@ import * as Effect from "effect/Effect";
 import * as Result from "effect/Result";
 import * as Stream from "effect/Stream";
 
+import { cutNotice } from "./cut.ts";
 import { DirectApiError } from "./types.ts";
 import type {
   DirectApiClient,
   ModelRequest,
+  ReasoningLimit,
   Redact,
   TokenUsage,
   ToolDefinition,
@@ -60,6 +62,7 @@ export const estimateEntryTokens = (entry: TranscriptEntry): number => {
         else if (block.type === "redacted") total += estimateTokens(block.data);
         else total += estimateTokens(block.text) + estimateTokens(block.data);
       }
+      if (entry.cut !== undefined) total += estimateTokens(cutNotice(entry.cut));
       return total;
     }
     case "tool":
@@ -154,6 +157,7 @@ const renderHistoryEntry = (entry: TranscriptEntry, redact: Redact): string => {
           `Tool call ${cutLabel(redact(call.name))}: ${cutArguments(redact(call.arguments))}`,
         );
       }
+      if (entry.cut !== undefined) lines.push(cutNotice(entry.cut));
       if (lines.length === 1) lines.push("(no text)");
       return lines.join("\n");
     }
@@ -198,11 +202,27 @@ export interface SummaryResult {
   readonly usage: TokenUsage | undefined;
 }
 
+const addUsage = (
+  current: TokenUsage | undefined,
+  next: TokenUsage | undefined,
+): TokenUsage | undefined => {
+  if (next === undefined) return current;
+  if (current === undefined) return next;
+  return {
+    inputTokens: current.inputTokens + next.inputTokens,
+    outputTokens: current.outputTokens + next.outputTokens,
+    cachedInputTokens: current.cachedInputTokens + next.cachedInputTokens,
+    reasoningTokens: current.reasoningTokens + next.reasoningTokens,
+  };
+};
+
 export const summarize = Effect.fn("Compaction.summarize")(function* (
   input: SummarizeInput,
 ): Effect.fn.Return<SummaryResult, DirectApiError> {
   let capTokens = Math.max(1, Math.floor((input.contextWindow * 3) / 5));
-  let retries = 0;
+  let overflowRetries = 0;
+  let reasoningLimit: ReasoningLimit | undefined;
+  let totalUsage: TokenUsage | undefined;
   while (true) {
     const rendered = renderHistoryCapped(input.entries, input.redact, capTokens);
     const request: ModelRequest = {
@@ -212,24 +232,25 @@ export const summarize = Effect.fn("Compaction.summarize")(function* (
       currentTurnStart: 0,
       tools: [],
       maxOutputTokens: undefined,
+      ...(reasoningLimit === undefined ? {} : { reasoningLimit }),
     };
     let doneText: string | undefined;
-    let usage: TokenUsage | undefined;
+    let attemptUsage: TokenUsage | undefined;
     const consumed = yield* Effect.result(
       input.client.stream(request).pipe(
         Stream.runForEach((event) =>
           Effect.sync(() => {
             if (event.type !== "done") return;
             doneText = event.text;
-            usage = event.usage;
+            attemptUsage = event.usage;
           }),
         ),
       ),
     );
     if (Result.isFailure(consumed)) {
       const error = consumed.failure;
-      if (error.kind === "context_overflow" && retries < SUMMARY_RETRY_LIMIT) {
-        retries += 1;
+      if (error.kind === "context_overflow" && overflowRetries < SUMMARY_RETRY_LIMIT) {
+        overflowRetries += 1;
         capTokens = Math.max(1, Math.floor(capTokens / 2));
         continue;
       }
@@ -238,11 +259,20 @@ export const summarize = Effect.fn("Compaction.summarize")(function* (
     if (doneText === undefined) {
       return yield* protocolFailure("The model stream ended before the summary finished.");
     }
+    totalUsage = addUsage(totalUsage, attemptUsage);
     const text = input.redact(doneText).trim();
     if (text.length === 0) {
+      if (reasoningLimit === undefined) {
+        reasoningLimit = "low";
+        continue;
+      }
+      if (reasoningLimit === "low") {
+        reasoningLimit = "off";
+        continue;
+      }
       return yield* protocolFailure("The model returned an empty summary.");
     }
-    return { text, usage };
+    return { text, usage: totalUsage };
   }
 });
 

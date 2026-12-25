@@ -12,6 +12,7 @@ import {
   SUMMARY_HEADING,
   SUMMARY_SYSTEM_PROMPT,
 } from "./compaction.ts";
+import { cutNotice } from "./cut.ts";
 import {
   errorResponse,
   fakeError,
@@ -115,6 +116,61 @@ describe("summarize", () => {
         message.text,
         /\[\.\.\. [\d,]+ characters left out of this copy; the agent saw the full output \.\.\.\]/,
       );
+    }),
+  );
+
+  it.effect("renders a reply cut notice into the handover and counts it in the estimate", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeDirectApi({ scripts: [reply("The handover.")] });
+      const cut = {
+        reason: "output_limit",
+        droppedTools: ["write_file"],
+        reasoningHeavy: true,
+      } as const;
+      const entry: TranscriptEntry = {
+        role: "assistant",
+        text: "Working on it",
+        toolCalls: [],
+        cut,
+      };
+      yield* summarize({
+        client: fake.client,
+        model: "m",
+        entries: [user("Fix the bug."), entry],
+        contextWindow: 128_000,
+        redact: identity,
+      });
+      const message = fake.requests[0]!.entries[0]!;
+      if (message.role !== "user") return assert.fail("expected a user message");
+      assert.include(message.text, cutNotice(cut));
+      assert.equal(
+        estimateEntryTokens(entry) -
+          estimateEntryTokens({ role: "assistant", text: "Working on it", toolCalls: [] }),
+        estimateTokens(cutNotice(cut)),
+      );
+    }),
+  );
+
+  it.effect("retries a blank summary with low reasoning and sums the attempts' usage", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeDirectApi({
+        scripts: [
+          reply("   ", { usage: usage(100, 30, 5, 10) }),
+          reply("Recovered summary.", { usage: usage(120, 12, 0, 2) }),
+        ],
+      });
+      const result = yield* summarize({
+        client: fake.client,
+        model: "m",
+        entries: [user("Continue.")],
+        contextWindow: 128_000,
+        redact: identity,
+      });
+      assert.equal(result.text, "Recovered summary.");
+      assert.deepEqual(result.usage, usage(220, 42, 5, 12));
+      assert.equal(fake.requests.length, 2);
+      assert.isUndefined(fake.requests[0]!.reasoningLimit);
+      assert.equal(fake.requests[1]!.reasoningLimit, "low");
     }),
   );
 
@@ -290,7 +346,9 @@ describe("summarize", () => {
       }).pipe(Effect.flip);
       assert.equal(missing.kind, "protocol");
 
-      const empty = yield* makeFakeDirectApi({ scripts: [reply("   ")] });
+      const empty = yield* makeFakeDirectApi({
+        scripts: [reply("   "), reply(""), reply("   ")],
+      });
       const emptyError = yield* summarize({
         client: empty.client,
         model: "m",
@@ -299,6 +357,12 @@ describe("summarize", () => {
         redact: identity,
       }).pipe(Effect.flip);
       assert.equal(emptyError.kind, "protocol");
+      assert.equal(emptyError.detail, "The model returned an empty summary.");
+      assert.equal(empty.requests.length, 3);
+      assert.deepEqual(
+        empty.requests.map((request) => request.reasoningLimit),
+        [undefined, "low", "off"],
+      );
     }),
   );
 });

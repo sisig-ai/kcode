@@ -115,6 +115,11 @@ const toolsSection = (offered: ReadonlyArray<string>): string => {
   if (has("read_file") && editTools.length > 0) {
     lines.push("- Read a file before you edit it.");
   }
+  if (has("write_file") && has("edit_file")) {
+    lines.push(
+      "- Write a large file in parts: create a short skeleton with write_file that has unique placeholder markers, then replace one marker per edit_file call. One reply has an output limit, and a tool call cut off by it does not run.",
+    );
+  }
   if (findTools.length > 0) {
     lines.push(
       shell

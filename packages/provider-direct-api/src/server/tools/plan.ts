@@ -1,5 +1,5 @@
 import * as Effect from "effect/Effect";
-import * as Option from "effect/Option";
+import * as Result from "effect/Result";
 import * as Schema from "effect/Schema";
 
 import type {
@@ -9,7 +9,14 @@ import type {
   ToolDefinition,
   ToolPolicyInput,
 } from "../types.ts";
-import { denyReason, makeDeniedToolCall, parseToolArguments, type ToolServices } from "./paths.ts";
+import {
+  checkToolArguments,
+  denyReason,
+  invalidToolArgumentsReason,
+  makeDeniedToolCall,
+  makeInvalidToolCall,
+  type ToolServices,
+} from "./paths.ts";
 import { decide } from "./policy.ts";
 
 export const proposePlanDefinition: ToolDefinition = {
@@ -29,7 +36,7 @@ export const proposePlanDefinition: ToolDefinition = {
 const ProposePlanArguments = Schema.Struct({
   plan: Schema.String.check(Schema.isMinLength(1)),
 });
-const decodeProposePlanArguments = Schema.decodeUnknownOption(ProposePlanArguments, {
+const decodeProposePlanArguments = Schema.decodeUnknownResult(ProposePlanArguments, {
   onExcessProperty: "error",
 });
 
@@ -39,21 +46,21 @@ export const prepareProposePlan = (
   context: ToolContext,
 ): Effect.Effect<PreparedToolCall, never, ToolServices> =>
   Effect.sync(() => {
-    const parsed = parseToolArguments(call);
-    if (!parsed.ok) {
-      return makeDeniedToolCall({
+    const checked = checkToolArguments(call, proposePlanDefinition.parameters, context);
+    if (!checked.ok) {
+      return makeInvalidToolCall({
         call,
         display: { kind: "plan", subject: "Plan" },
-        reason: denyReason(context, "Arguments must be valid JSON."),
+        reason: checked.reason,
         sessionGrantKey: "plan",
       });
     }
-    const decoded = decodeProposePlanArguments(parsed.value);
-    if (Option.isNone(decoded)) {
-      return makeDeniedToolCall({
+    const decoded = decodeProposePlanArguments(checked.value);
+    if (Result.isFailure(decoded)) {
+      return makeInvalidToolCall({
         call,
         display: { kind: "plan", subject: "Plan" },
-        reason: denyReason(context, "Invalid arguments for propose_plan."),
+        reason: invalidToolArgumentsReason(context, "propose_plan", decoded.failure),
         sessionGrantKey: "plan",
       });
     }
@@ -66,7 +73,7 @@ export const prepareProposePlan = (
         sessionGrantKey: "plan",
       });
     }
-    const planMarkdown = context.redact(decoded.value.plan);
+    const planMarkdown = context.redact(decoded.success.plan);
     return {
       call,
       display: { kind: "plan", subject: "Plan" },

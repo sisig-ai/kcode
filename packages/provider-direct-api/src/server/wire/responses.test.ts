@@ -167,6 +167,75 @@ describe("buildResponsesRequest", () => {
       assert.deepEqual(body.reasoning, { effort, summary: "auto" });
     }
   });
+
+  it("keeps reasoning-only assistant turns, notices cuts, and repairs malformed arguments", () => {
+    const history = buildResponsesRequest({
+      ...baseRequest,
+      currentTurnStart: 2,
+      entries: [
+        { role: "user", text: "A" },
+        {
+          role: "assistant",
+          text: "",
+          reasoning: [{ type: "thinking", text: "old thought" }],
+          toolCalls: [],
+        },
+        { role: "user", text: "B" },
+      ],
+    });
+    const historyInput = history.input as Array<Record<string, unknown>>;
+    assert.equal(historyInput.length, 3);
+    assert.deepEqual(
+      historyInput.map((item) => item.role),
+      ["user", "assistant", "user"],
+    );
+    const placeholder = historyInput[1]?.content as Array<{ text?: unknown }>;
+    const placeholderText = placeholder[0]?.text;
+    assert.isTrue(typeof placeholderText === "string" && placeholderText.trim().length > 0);
+
+    const cut = buildResponsesRequest({
+      ...baseRequest,
+      currentTurnStart: 0,
+      entries: [
+        { role: "user", text: "ask" },
+        {
+          role: "assistant",
+          text: "partial",
+          reasoning: [
+            { type: "encrypted", id: "rs_cut", data: "secret_enc", text: "secret summary" },
+          ],
+          toolCalls: [],
+          cut: { reason: "output_limit", droppedTools: ["write_file"], reasoningHeavy: false },
+        },
+      ],
+    });
+    const cutInput = cut.input as Array<Record<string, unknown>>;
+    assert.equal(cutInput.length, 3);
+    assert.deepEqual(cutInput[1], {
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text: "partial" }],
+    });
+    assert.equal(cutInput[2]?.role, "user");
+    assert.include(JSON.stringify(cutInput[2]), "write_file");
+    assert.notInclude(JSON.stringify(cutInput), "secret_enc");
+    assert.notInclude(JSON.stringify(cutInput), "secret summary");
+
+    const malformed = buildResponsesRequest({
+      ...baseRequest,
+      entries: [
+        {
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: "c1", name: "read", arguments: "{bad" }],
+        },
+      ],
+    });
+    const malformedInput = malformed.input as Array<Record<string, unknown>>;
+    assert.equal(malformedInput[0]?.type, "function_call");
+    const parsed: unknown = JSON.parse(String(malformedInput[0]?.arguments));
+    assert.deepEqual(parsed, { _invalid_arguments: "{bad" });
+  });
 });
 
 describe("createResponsesDecoder", () => {

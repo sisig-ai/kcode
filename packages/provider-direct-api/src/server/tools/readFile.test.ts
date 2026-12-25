@@ -164,4 +164,31 @@ describe("read_file", () => {
       }),
     ).pipe(Effect.provide(NodeServices.layer)),
   );
+
+  it.effect("names the schema issue when arguments have the wrong type", () =>
+    Effect.scoped(
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-read-invalid-" });
+        const runtime = yield* makeToolRuntime;
+        const context = makeContext(cwd);
+        const prepared = yield* runtime.prepare(
+          { id: "call_bad_type", name: "read_file", arguments: JSON.stringify({ path: 123 }) },
+          policy,
+          context,
+        );
+        expect(prepared.decision.type).toBe("deny");
+        if (prepared.decision.type === "deny") {
+          expect(prepared.decision.invalidArguments).toBe(true);
+          expect(prepared.decision.reason).toContain(
+            "The arguments for read_file are invalid, so the call did not run:",
+          );
+          expect(prepared.decision.reason).toContain("Expected string");
+        }
+        const result = yield* prepared.run(() => Effect.void);
+        expect(result.isError).toBe(true);
+        expect(result.output).not.toContain("Denied:");
+      }),
+    ).pipe(Effect.provide(NodeServices.layer)),
+  );
 });

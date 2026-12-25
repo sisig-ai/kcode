@@ -1,7 +1,5 @@
 // oxlint-disable-next-line effecttsgo/node-builtin-import -- tool call ids need synchronous randomness in the decoder.
 import * as NodeCrypto from "node:crypto";
-import * as Option from "effect/Option";
-import * as Schema from "effect/Schema";
 import type {
   ModelRequest,
   ReasoningBlock,
@@ -10,6 +8,7 @@ import type {
   ToolCall,
   WireEvent,
 } from "../types.ts";
+import { assistantWireText, cutNotice, replayArguments } from "../cut.ts";
 import { joinTextParts, resolveImageRefs } from "./http.ts";
 import type { SseEventData, StreamDecoder } from "./http.ts";
 
@@ -18,15 +17,9 @@ const generateCallId = (): string => `call_${NodeCrypto.randomBytes(12).toString
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
-const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
-
-const parseToolInput = (argumentsText: string): Record<string, unknown> => {
-  if (argumentsText.trim().length === 0) return {};
-  const parsed = decodeJson(argumentsText);
-  return Option.isSome(parsed) && isRecord(parsed.value) ? parsed.value : {};
-};
-
-const DEFAULT_MAX_TOKENS = 32_000;
+export const ANTHROPIC_DEFAULT_MAX_TOKENS = 32_000;
+const EFFORT_BUDGET_RESERVE_CAP = 16_000;
+const EFFORT_BUDGET_MIN_TOKENS = 1024;
 const EFFORT_BUDGETS: Readonly<Record<string, number>> = {
   low: 2048,
   medium: 8192,
@@ -39,9 +32,10 @@ export const anthropicEffortBudget = (request: ModelRequest): number | undefined
   if (request.effort === undefined) return undefined;
   const base = EFFORT_BUDGETS[request.effort];
   if (base === undefined) return undefined;
-  const maxTokens = request.maxOutputTokens ?? DEFAULT_MAX_TOKENS;
-  const budget = Math.min(base, maxTokens - 1024);
-  return budget >= 1024 ? budget : undefined;
+  const maxTokens = request.maxOutputTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS;
+  const reserve = Math.min(EFFORT_BUDGET_RESERVE_CAP, Math.floor(maxTokens / 2));
+  const budget = Math.min(base, maxTokens - reserve);
+  return budget >= EFFORT_BUDGET_MIN_TOKENS ? budget : undefined;
 };
 
 export interface BuildAnthropicOptions {
@@ -118,7 +112,11 @@ export const buildAnthropicRequest = (
       continue;
     }
     const blocks: Array<Record<string, unknown>> = [];
-    if (index >= request.currentTurnStart && entry.reasoning !== undefined) {
+    if (
+      index >= request.currentTurnStart &&
+      entry.cut === undefined &&
+      entry.reasoning !== undefined
+    ) {
       for (const block of entry.reasoning) {
         if (block.type === "thinking") {
           blocks.push({
@@ -131,23 +129,27 @@ export const buildAnthropicRequest = (
         }
       }
     }
-    if (entry.text.length > 0) {
-      blocks.push({ type: "text", text: entry.text });
+    const text = assistantWireText(entry);
+    if (text.length > 0 && !(entry.toolCalls.length > 0 && text.trim().length === 0)) {
+      blocks.push({ type: "text", text });
     }
     for (const call of entry.toolCalls) {
       blocks.push({
         type: "tool_use",
         id: call.id,
         name: call.name,
-        input: parseToolInput(call.arguments),
+        input: replayArguments(call.arguments),
       });
     }
     pushBlocks("assistant", blocks);
+    if (entry.cut !== undefined) {
+      pushBlocks("user", [{ type: "text", text: cutNotice(entry.cut) }]);
+    }
   }
 
   const body: Record<string, unknown> = {
     model: request.model,
-    max_tokens: request.maxOutputTokens ?? DEFAULT_MAX_TOKENS,
+    max_tokens: request.maxOutputTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS,
     system: request.system,
     messages,
     stream: true,
@@ -177,7 +179,7 @@ const mapStopReason = (reason: string): StopReason =>
     ? "stop"
     : reason === "tool_use"
       ? "tool_calls"
-      : reason === "max_tokens"
+      : reason === "max_tokens" || reason === "model_context_window_exceeded"
         ? "length"
         : reason === "refusal"
           ? "content_filter"
@@ -215,6 +217,7 @@ const finiteNumber = (value: unknown): number | undefined =>
 export const createAnthropicDecoder = (): StreamDecoder => {
   let modelSent = false;
   let stopReason: StopReason = "unknown";
+  let sawStopReason = false;
   let doneEmitted = false;
   let sawUsage = false;
   let inputTokens = 0;
@@ -386,6 +389,7 @@ export const createAnthropicDecoder = (): StreamDecoder => {
       const delta = isRecord(event.delta) ? event.delta : undefined;
       if (typeof delta?.stop_reason === "string" && delta.stop_reason.length > 0) {
         stopReason = mapStopReason(delta.stop_reason);
+        sawStopReason = true;
       }
       applyUsage(event.usage);
       return out;
@@ -398,6 +402,9 @@ export const createAnthropicDecoder = (): StreamDecoder => {
     return out;
   };
 
-  const end = (): ReadonlyArray<WireEvent> => [];
+  const end = (): ReadonlyArray<WireEvent> => {
+    if (doneEmitted || !sawStopReason) return [];
+    return [buildDone()];
+  };
   return Object.assign(decode, { end });
 };

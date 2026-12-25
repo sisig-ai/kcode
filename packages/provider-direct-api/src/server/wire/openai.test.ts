@@ -97,7 +97,7 @@ describe("buildOpenAIRequest", () => {
         role: "assistant",
         content: "calling",
         tool_calls: [
-          { id: "c1", type: "function", function: { name: "list_files", arguments: "" } },
+          { id: "c1", type: "function", function: { name: "list_files", arguments: "{}" } },
         ],
       },
     ]);
@@ -205,6 +205,67 @@ describe("buildOpenAIRequest", () => {
       const body = buildOpenAIRequest({ ...baseRequest, effort });
       assert.equal(body.reasoning_effort, effort);
     }
+  });
+
+  it("keeps reasoning-only assistant turns, notices cuts, and repairs malformed arguments", () => {
+    const history = buildOpenAIRequest({
+      ...baseRequest,
+      currentTurnStart: 2,
+      entries: [
+        { role: "user", text: "A" },
+        {
+          role: "assistant",
+          text: "",
+          reasoning: [{ type: "thinking", text: "old thought" }],
+          toolCalls: [],
+        },
+        { role: "user", text: "B" },
+      ],
+    });
+    const historyMessages = history.messages as Array<Record<string, unknown>>;
+    assert.deepEqual(
+      historyMessages.map((message) => message.role),
+      ["system", "user", "assistant", "user"],
+    );
+    const placeholder = historyMessages[2]?.content;
+    assert.isTrue(typeof placeholder === "string" && placeholder.trim().length > 0);
+
+    const cut = buildOpenAIRequest({
+      ...baseRequest,
+      currentTurnStart: 0,
+      entries: [
+        { role: "user", text: "ask" },
+        {
+          role: "assistant",
+          text: "partial",
+          reasoning: [{ type: "thinking", text: "secret thought" }],
+          toolCalls: [],
+          cut: { reason: "output_limit", droppedTools: ["write_file"], reasoningHeavy: false },
+        },
+      ],
+    });
+    const cutMessages = cut.messages as Array<Record<string, unknown>>;
+    assert.deepEqual(cutMessages[2], { role: "assistant", content: "partial" });
+    assert.equal(cutMessages[3]?.role, "user");
+    assert.include(String(cutMessages[3]?.content), "write_file");
+    assert.notInclude(JSON.stringify(cutMessages), "secret thought");
+
+    const malformed = buildOpenAIRequest({
+      ...baseRequest,
+      entries: [
+        {
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: "c1", name: "read", arguments: "{bad" }],
+        },
+      ],
+    });
+    const malformedMessages = malformed.messages as Array<Record<string, unknown>>;
+    const calls = malformedMessages[1]?.tool_calls as Array<{
+      function: { arguments: string };
+    }>;
+    const parsed: unknown = JSON.parse(calls[0]?.function.arguments ?? "");
+    assert.deepEqual(parsed, { _invalid_arguments: "{bad" });
   });
 });
 

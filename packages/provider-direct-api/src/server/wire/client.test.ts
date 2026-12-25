@@ -15,7 +15,14 @@ import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import { makeDirectApiClient } from "./client.ts";
 import { executeForResponse } from "./http.ts";
 import { makeRedactor } from "./redact.ts";
-import type { DirectApiConnection, ModelRequest, WireEvent, WireRetry } from "../types.ts";
+import type {
+  DirectApiClient,
+  DirectApiConnection,
+  DirectApiError,
+  ModelRequest,
+  WireEvent,
+  WireRetry,
+} from "../types.ts";
 
 const KEY = "fw_TESTKEY000000000000000000";
 const encoder = new TextEncoder();
@@ -107,6 +114,21 @@ const sseNamedEvent = (name: string, data: unknown): string =>
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
+
+const openaiSuccess = (model: string): string =>
+  [
+    sseEvent({ model, choices: [{ index: 0, delta: { content: "ok" } }] }),
+    sseEvent({ model, choices: [{ index: 0, delta: {}, finish_reason: "stop" }] }),
+    sseEvent("[DONE]"),
+  ].join("");
+
+const reasoningBody = (body: Record<string, unknown>): Record<string, unknown> => {
+  const picked: Record<string, unknown> = {};
+  for (const key of ["thinking", "output_config", "reasoning_effort", "reasoning"] as const) {
+    if (body[key] !== undefined) picked[key] = body[key];
+  }
+  return picked;
+};
 
 const captureBody = (request: HttpClientRequest.HttpClientRequest): Record<string, unknown> => {
   if (request.body._tag !== "Uint8Array") return {};
@@ -476,6 +498,99 @@ const doneOf = (events: ReadonlyArray<WireEvent>) => {
   return done;
 };
 
+const retryOnce = (
+  client: DirectApiClient,
+  request: ModelRequest,
+): Effect.Effect<ReadonlyArray<WireEvent>, DirectApiError> =>
+  Effect.gen(function* () {
+    const retries = yield* Queue.unbounded<WireRetry>();
+    const fiber = yield* client
+      .stream(request, (retry) => Queue.offer(retries, retry).pipe(Effect.asVoid))
+      .pipe(Stream.runCollect, Effect.forkChild);
+    const retry = yield* Queue.take(retries);
+    yield* Effect.yieldNow;
+    yield* TestClock.adjust(Duration.millis(retry.delayMs));
+    return yield* Fiber.join(fiber);
+  });
+
+const errorAfter = (
+  request: HttpClientRequest.HttpClientRequest,
+  chunks: ReadonlyArray<Uint8Array>,
+): HttpClientResponse.HttpClientResponse => {
+  const queue = [...chunks];
+  return HttpClientResponse.fromWeb(
+    request,
+    new Response(
+      new ReadableStream<Uint8Array>({
+        pull(controller) {
+          const chunk = queue.shift();
+          if (chunk !== undefined) controller.enqueue(chunk);
+          else controller.error(new TypeError("connection reset"));
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    ),
+  );
+};
+
+const PROTOCOL_CASES = [
+  {
+    name: "OpenAI",
+    protocol: "openai" as const,
+    baseUrl: "https://api.test/v1",
+    partial: sseEvent({
+      model: "served",
+      choices: [{ index: 0, delta: { content: "partial" } }],
+    }),
+    full: OPENAI_FIXTURE,
+    expectedText: "Héllo 👋",
+  },
+  {
+    name: "Anthropic",
+    protocol: "anthropic" as const,
+    baseUrl: "https://api.test/inference",
+    partial: [
+      sseEvent({
+        type: "message_start",
+        message: { model: "served", usage: { input_tokens: 1, output_tokens: 0 } },
+      }),
+      sseEvent({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      }),
+      sseEvent({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text: "partial" },
+      }),
+    ].join(""),
+    full: ANTHROPIC_FIXTURE,
+    expectedText: "Héllo 👋",
+  },
+  {
+    name: "Responses",
+    protocol: "openai-responses" as const,
+    baseUrl: "https://api.test/v1",
+    partial: [
+      sseEvent({ type: "response.created", response: { id: "resp_1", model: "served" } }),
+      sseEvent({
+        type: "response.output_item.added",
+        output_index: 0,
+        item: { type: "message", id: "msg_1", role: "assistant" },
+      }),
+      sseEvent({
+        type: "response.output_text.delta",
+        item_id: "msg_1",
+        output_index: 0,
+        delta: "partial",
+      }),
+    ].join(""),
+    full: RESPONSES_EVENT_FIXTURE,
+    expectedText: "Hello",
+  },
+];
+
 const fakeLayer = (
   handler: (
     request: HttpClientRequest.HttpClientRequest,
@@ -799,7 +914,7 @@ describe("direct API request ladder", () => {
       assert.lengthOf(bodies, 4);
       assert.deepEqual(bodies[0]?.thinking, { type: "adaptive" });
       assert.deepEqual(bodies[0]?.output_config, { effort: "high" });
-      assert.deepEqual(bodies[1]?.thinking, { type: "enabled", budget_tokens: 16384 });
+      assert.deepEqual(bodies[1]?.thinking, { type: "enabled", budget_tokens: 16000 });
       assert.isUndefined(bodies[1]?.output_config);
       assert.isUndefined(bodies[2]?.thinking);
       assert.isUndefined(bodies[2]?.output_config);
@@ -1037,8 +1152,439 @@ describe("direct API request ladder", () => {
         bodies.length = 0;
         yield* Stream.runCollect(client.stream(request));
         assert.lengthOf(bodies, 1);
-        assert.deepEqual(bodies[0]?.thinking, { type: "enabled", budget_tokens: 16384 });
+        assert.deepEqual(bodies[0]?.thinking, { type: "enabled", budget_tokens: 16000 });
       }),
+  );
+
+  it.effect.each([
+    {
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      limit: "low" as const,
+      fixture: anthropicSuccess("auto"),
+      expected: [
+        { thinking: { type: "adaptive" }, output_config: { effort: "low" } },
+        { thinking: { type: "enabled", budget_tokens: 2048 } },
+        { thinking: { type: "adaptive" }, output_config: { effort: "high" } },
+      ],
+    },
+    {
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      limit: "off" as const,
+      fixture: anthropicSuccess("auto"),
+      expected: [
+        { thinking: { type: "disabled" } },
+        { thinking: { type: "adaptive" }, output_config: { effort: "low" } },
+        { thinking: { type: "enabled", budget_tokens: 2048 } },
+        { thinking: { type: "adaptive" }, output_config: { effort: "high" } },
+      ],
+    },
+    {
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      limit: "low" as const,
+      fixture: openaiSuccess("auto"),
+      expected: [{ reasoning_effort: "low" }, { reasoning_effort: "high" }],
+    },
+    {
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      limit: "off" as const,
+      fixture: openaiSuccess("auto"),
+      expected: [
+        { reasoning_effort: "none" },
+        { reasoning_effort: "low" },
+        { reasoning_effort: "high" },
+      ],
+    },
+    {
+      protocol: "openai-responses" as const,
+      baseUrl: "https://api.test/v1",
+      limit: "low" as const,
+      fixture: sseEvent({
+        type: "response.completed",
+        response: { model: "auto", status: "completed", output: [] },
+      }),
+      expected: [
+        { reasoning: { effort: "low", summary: "auto" } },
+        { reasoning: { effort: "high", summary: "auto" } },
+      ],
+    },
+    {
+      protocol: "openai-responses" as const,
+      baseUrl: "https://api.test/v1",
+      limit: "off" as const,
+      fixture: sseEvent({
+        type: "response.completed",
+        response: { model: "auto", status: "completed", output: [] },
+      }),
+      expected: [
+        { reasoning: { effort: "none", summary: "auto" } },
+        { reasoning: { effort: "low", summary: "auto" } },
+        { reasoning: { effort: "high", summary: "auto" } },
+      ],
+    },
+  ])(
+    "tries $protocol $limit reasoning-limit rungs before the normal ladder",
+    ({ protocol, baseUrl, limit, fixture, expected }) =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        let calls = 0;
+        let rejectUntil = expected.length - 1;
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            bodies.push(captureBody(request));
+            calls += 1;
+            if (calls <= rejectUntil) {
+              return jsonResponse(request, 400, { error: { message: `reject ${calls}` } });
+            }
+            return sseResponse(request, byteChunks(fixture));
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+        yield* Stream.runCollect(
+          client.stream({ ...requestOf(), effort: "high", reasoningLimit: limit }),
+        );
+        assert.lengthOf(bodies, expected.length);
+        for (let index = 0; index < expected.length; index += 1) {
+          assert.deepEqual(reasoningBody(bodies[index]!), expected[index], `body ${index}`);
+        }
+        bodies.length = 0;
+        calls = 0;
+        rejectUntil = 0;
+        yield* Stream.runCollect(client.stream(requestOf({ effort: "high" })));
+        assert.lengthOf(bodies, 1);
+        assert.deepEqual(reasoningBody(bodies[0]!), expected[expected.length - 1]);
+      }),
+  );
+
+  it.effect.each([
+    {
+      name: "removes the low adaptive duplicate and keeps the budget fallback",
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      request: { effort: "low", reasoningLimit: "low" },
+      expected: [
+        { thinking: { type: "adaptive" }, output_config: { effort: "low" } },
+        { thinking: { type: "enabled", budget_tokens: 2048 } },
+        {},
+      ],
+    },
+    {
+      name: "deduplicates equal low and high budgets",
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      request: { effort: "high", reasoningLimit: "low", maxOutputTokens: 4096 },
+      expected: [
+        { thinking: { type: "adaptive" }, output_config: { effort: "low" } },
+        { thinking: { type: "enabled", budget_tokens: 2048 } },
+        { thinking: { type: "adaptive" }, output_config: { effort: "high" } },
+        {},
+      ],
+    },
+  ] as const)(
+    "sends each distinct reasoning-limit rung once in order: $name",
+    ({ protocol, baseUrl, request, expected }) =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const layer = fakeLayer((httpRequest) =>
+          Effect.sync(() => {
+            bodies.push(captureBody(httpRequest));
+            return jsonResponse(httpRequest, 400, {
+              error: { message: `reject ${bodies.length}` },
+            });
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+        const error = yield* Effect.flip(
+          Stream.runCollect(client.stream({ ...requestOf(), ...request })),
+        );
+        assert.equal(error.kind, "invalid_request");
+        assert.lengthOf(bodies, expected.length);
+        for (let index = 0; index < expected.length; index += 1) {
+          assert.deepEqual(reasoningBody(bodies[index]!), expected[index], `body ${index}`);
+        }
+      }),
+  );
+
+  it.effect("remembers the budget stage after a low-limit success", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          const thinking = isRecord(body.thinking) ? body.thinking : undefined;
+          if (thinking?.type === "adaptive") {
+            return jsonResponse(request, 400, { error: { message: "adaptive rejected" } });
+          }
+          return sseResponse(request, byteChunks(anthropicSuccess("auto")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "anthropic", baseUrl: "https://api.test/inference" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      yield* Stream.runCollect(
+        client.stream({ ...requestOf(), effort: "low", reasoningLimit: "low" }),
+      );
+      assert.lengthOf(bodies, 2);
+      assert.deepEqual(reasoningBody(bodies[0]!), {
+        thinking: { type: "adaptive" },
+        output_config: { effort: "low" },
+      });
+      assert.deepEqual(reasoningBody(bodies[1]!), {
+        thinking: { type: "enabled", budget_tokens: 2048 },
+      });
+
+      bodies.length = 0;
+      yield* Stream.runCollect(client.stream({ ...requestOf(), effort: "low" }));
+      assert.lengthOf(bodies, 1);
+      assert.deepEqual(reasoningBody(bodies[0]!), {
+        thinking: { type: "enabled", budget_tokens: 2048 },
+      });
+    }),
+  );
+
+  it.effect("keeps a learned budget rung across effort-none ladders", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      let rejectDisabled = false;
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          const thinking = isRecord(body.thinking) ? body.thinking : undefined;
+          if (bodies.length === 1 && thinking?.type === "adaptive") {
+            return jsonResponse(request, 400, { error: { message: "adaptive rejected" } });
+          }
+          if (rejectDisabled && thinking?.type === "disabled") {
+            return jsonResponse(request, 400, { error: { message: "disabled rejected" } });
+          }
+          return sseResponse(request, byteChunks(anthropicSuccess("auto")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "anthropic", baseUrl: "https://api.test/inference" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      yield* Stream.runCollect(client.stream({ ...requestOf(), effort: "high" }));
+      assert.lengthOf(bodies, 2);
+      assert.deepEqual(reasoningBody(bodies[1]!), {
+        thinking: { type: "enabled", budget_tokens: 16000 },
+      });
+
+      bodies.length = 0;
+      yield* Stream.runCollect(client.stream({ ...requestOf(), effort: "none" }));
+      assert.lengthOf(bodies, 1);
+      assert.deepEqual(reasoningBody(bodies[0]!), { thinking: { type: "disabled" } });
+
+      bodies.length = 0;
+      yield* Stream.runCollect(client.stream({ ...requestOf(), effort: "high" }));
+      assert.lengthOf(bodies, 1);
+      assert.deepEqual(reasoningBody(bodies[0]!), {
+        thinking: { type: "enabled", budget_tokens: 16000 },
+      });
+
+      bodies.length = 0;
+      rejectDisabled = true;
+      yield* Stream.runCollect(client.stream({ ...requestOf(), effort: "none" }));
+      assert.lengthOf(bodies, 2);
+      assert.deepEqual(reasoningBody(bodies[0]!), { thinking: { type: "disabled" } });
+      assert.deepEqual(reasoningBody(bodies[1]!), {});
+
+      bodies.length = 0;
+      rejectDisabled = false;
+      yield* Stream.runCollect(client.stream({ ...requestOf(), effort: "high" }));
+      assert.lengthOf(bodies, 1);
+      assert.deepEqual(reasoningBody(bodies[0]!), {
+        thinking: { type: "enabled", budget_tokens: 16000 },
+      });
+    }),
+  );
+
+  it.effect("does not remember a reasoning-limit rung that succeeds", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      let calls = 0;
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          bodies.push(captureBody(request));
+          calls += 1;
+          if (calls === 1) {
+            return jsonResponse(request, 400, { error: { message: "adaptive rejected" } });
+          }
+          return sseResponse(request, byteChunks(anthropicSuccess("auto")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "anthropic", baseUrl: "https://api.test/inference" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      yield* Stream.runCollect(
+        client.stream({ ...requestOf(), effort: "high", reasoningLimit: "low" }),
+      );
+      assert.lengthOf(bodies, 2);
+      assert.deepEqual(bodies[1]?.thinking, { type: "enabled", budget_tokens: 2048 });
+      bodies.length = 0;
+      calls = 1;
+      yield* Stream.runCollect(client.stream(requestOf({ effort: "high" })));
+      assert.lengthOf(bodies, 1);
+      assert.deepEqual(bodies[0]?.thinking, { type: "adaptive" });
+      assert.deepEqual(bodies[0]?.output_config, { effort: "high" });
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "Anthropic corrects max_tokens after a cap error on the first rung",
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      request: { effort: "high", maxOutputTokens: 32_000 },
+      errors: [
+        "max_tokens: 32000 > 8192, which is the maximum allowed number of output tokens for claude-3-5-haiku",
+      ],
+      expected: [
+        {
+          max_tokens: 32_000,
+          thinking: { type: "adaptive" },
+          output_config: { effort: "high" },
+        },
+        {
+          max_tokens: 8192,
+          thinking: { type: "adaptive" },
+          output_config: { effort: "high" },
+        },
+      ],
+    },
+    {
+      name: "OpenAI corrects max_tokens after a cap error on the first rung",
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      request: { maxOutputTokens: 32_000 },
+      errors: [
+        "max_tokens is too large: 32000. This model supports at most 16384 completion tokens.",
+      ],
+      expected: [{ max_tokens: 32_000 }, { max_tokens: 16384 }],
+    },
+    {
+      name: "corrects max_tokens when a cap error appears on a later rung",
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      request: { effort: "high", reasoningLimit: "off", maxOutputTokens: 32_000 },
+      errors: [
+        "first rung rejected",
+        "max_tokens is too large: 32000. This model supports at most 16384 completion tokens.",
+      ],
+      expected: [
+        { max_tokens: 32_000, reasoning_effort: "none" },
+        { max_tokens: 32_000, reasoning_effort: "low" },
+        { max_tokens: 16384, reasoning_effort: "none" },
+      ],
+    },
+    {
+      name: "does not correct max_tokens for a thinking budget error",
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      request: { effort: "high", maxOutputTokens: 32_000 },
+      errors: ["`max_tokens` must be greater than `thinking.budget_tokens`"],
+      expected: [
+        {
+          max_tokens: 32_000,
+          thinking: { type: "adaptive" },
+          output_config: { effort: "high" },
+        },
+        {
+          max_tokens: 32_000,
+          thinking: { type: "enabled", budget_tokens: 16000 },
+        },
+      ],
+    },
+    {
+      name: "ignores digits in model names when correcting max_tokens",
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      request: { maxOutputTokens: 32_000 },
+      errors: [
+        "max_tokens is too large for models deepseek-v4p1-flash-1214-ultrafast, gpt-4.1-2025-04-14 and accounts/fireworks/models/llama-8192b",
+      ],
+      expected: [{ max_tokens: 32_000 }, {}],
+    },
+    {
+      name: "corrects max_tokens when the error names a thinking model",
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      request: { maxOutputTokens: 32_000 },
+      errors: [
+        "max_tokens is too large: 32000 for kimi-k2-thinking; this model supports at most 16384 completion tokens.",
+      ],
+      expected: [{ max_tokens: 32_000 }, { max_tokens: 16384 }],
+    },
+    {
+      name: "corrects max_tokens from a number ending a sentence",
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      request: { maxOutputTokens: 32_000 },
+      errors: ["max_tokens is too large. This model supports at most 16384."],
+      expected: [{ max_tokens: 32_000 }, { max_tokens: 16384 }],
+    },
+    {
+      name: "ignores a provider label with a port when correcting max_tokens",
+      protocol: "openai" as const,
+      baseUrl: "http://localhost:11434/v1",
+      label: "localhost:11434",
+      request: { maxOutputTokens: 32_000 },
+      errors: ["max_tokens: 32000 > 8192"],
+      expected: [{ max_tokens: 32_000 }, { max_tokens: 8192 }],
+    },
+    {
+      name: "ignores a provider label containing budget when correcting max_tokens",
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      label: "budget-router",
+      request: { maxOutputTokens: 32_000 },
+      errors: ["max_tokens: 32000 > 8192"],
+      expected: [{ max_tokens: 32_000 }, { max_tokens: 8192 }],
+    },
+  ] as const)("max_tokens fallback: $name", (entry) =>
+    Effect.gen(function* () {
+      const { protocol, baseUrl, request, errors, expected } = entry;
+      const label = "label" in entry ? entry.label : undefined;
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((httpRequest) =>
+        Effect.sync(() => {
+          const body = captureBody(httpRequest);
+          bodies.push(body);
+          const error = errors[bodies.length - 1];
+          if (error !== undefined) {
+            return jsonResponse(httpRequest, 400, { error: { message: error } });
+          }
+          const fixture =
+            protocol === "anthropic" ? anthropicSuccess("auto") : openaiSuccess("auto");
+          return sseResponse(httpRequest, byteChunks(fixture));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol, baseUrl, ...(label === undefined ? {} : { label }) }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      const events = yield* Stream.runCollect(client.stream({ ...requestOf(), ...request }));
+      assert.equal(doneOf(events).stopReason, "stop");
+      assert.lengthOf(bodies, expected.length);
+      for (let index = 0; index < expected.length; index += 1) {
+        const body = bodies[index]!;
+        const picked = {
+          ...(body.max_tokens !== undefined ? { max_tokens: body.max_tokens } : {}),
+          ...reasoningBody(body),
+        };
+        assert.deepEqual(picked, expected[index], `body ${index}`);
+      }
+    }),
   );
 
   it.effect("does not remember a rung when a router serves another model", () =>
@@ -1145,50 +1691,105 @@ describe("direct API retries", () => {
     }),
   );
 
-  it.effect("does not retry after the first wire event", () =>
-    Effect.gen(function* () {
-      let attempts = 0;
-      const retries: Array<WireRetry> = [];
-      const partial = [
-        sseEvent({
-          model: "glm-5p3",
-          choices: [{ index: 0, delta: { content: "partial" } }],
-        }),
-      ].join("");
-      const layer = fakeLayer((request) => {
-        attempts += 1;
-        return Effect.sync(() =>
-          attempts === 1
-            ? sseResponse(request, byteChunks(partial))
-            : sseResponse(request, byteChunks(OPENAI_FIXTURE)),
+  it.effect.each(PROTOCOL_CASES)(
+    "recovers $name streams from drops, damage and late connection errors",
+    ({ protocol, baseUrl, partial, full, expectedText }) =>
+      Effect.gen(function* () {
+        const connection = connectionOf({ protocol, baseUrl });
+        const makeClient = (
+          handler: (
+            request: HttpClientRequest.HttpClientRequest,
+            signal: AbortSignal,
+          ) => Effect.Effect<HttpClientResponse.HttpClientResponse>,
+        ) =>
+          makeDirectApiClient(connection, { redact: makeRedactor([KEY]) }).pipe(
+            Effect.provide(fakeLayer(handler)),
+          );
+
+        let dropAttempts = 0;
+        const dropClient = yield* makeClient((request) =>
+          Effect.sync(() => {
+            dropAttempts += 1;
+            return dropAttempts === 1
+              ? sseResponse(request, byteChunks(partial))
+              : sseResponse(request, byteChunks(full));
+          }),
         );
-      });
-      const client = yield* makeDirectApiClient(connectionOf(), {
-        redact: makeRedactor([KEY]),
-      }).pipe(Effect.provide(layer));
-      const collected: Array<WireEvent> = [];
-      const error = yield* Effect.flip(
-        client
-          .stream(requestOf(), (retry) =>
-            Effect.sync(() => {
-              retries.push(retry);
-            }),
-          )
-          .pipe(
-            Stream.runForEach((event) =>
-              Effect.sync(() => {
-                collected.push(event);
-              }),
-            ),
-          ),
-      );
-      assert.equal(attempts, 1);
-      assert.isEmpty(retries);
-      assert.equal(error.kind, "network");
-      assert.isTrue(error.retryable);
-      assert.equal(error.detail, "The connection closed before the reply finished.");
-      assert.isTrue(collected.some((event) => event.type === "text"));
-    }),
+        const events = yield* retryOnce(dropClient, requestOf());
+        assert.equal(dropAttempts, 2);
+        assert.equal(events.filter((event) => event.type === "restart").length, 1);
+        assert.equal(events.filter((event) => event.type === "done").length, 1);
+        assert.equal(doneOf(events).text, expectedText);
+        assert.isAbove(
+          events.findIndex((event) => event.type === "restart"),
+          events.findIndex((event) => event.type === "text"),
+        );
+        assert.isBelow(
+          events.findIndex((event) => event.type === "restart"),
+          events.findIndex((event) => event.type === "done"),
+        );
+
+        let damagedAttempts = 0;
+        const damagedClient = yield* makeClient((request) =>
+          Effect.sync(() => {
+            damagedAttempts += 1;
+            return damagedAttempts === 1
+              ? sseResponse(request, byteChunks("data: {not-json\n\n"))
+              : sseResponse(request, byteChunks(full));
+          }),
+        );
+        const damagedEvents = yield* retryOnce(damagedClient, requestOf());
+        assert.equal(damagedAttempts, 2);
+        assert.equal(doneOf(damagedEvents).text, expectedText);
+        assert.isFalse(damagedEvents.some((event) => event.type === "restart"));
+
+        let trailingDamageAttempts = 0;
+        const trailingDamageClient = yield* makeClient((request) =>
+          Effect.sync(() => {
+            trailingDamageAttempts += 1;
+            return sseResponse(request, byteChunks(`${full}data: {not-json\n\n`));
+          }),
+        );
+        const trailingDamageEvents = yield* Stream.runCollect(
+          trailingDamageClient.stream(requestOf()),
+        );
+        assert.equal(trailingDamageAttempts, 1);
+        assert.equal(doneOf(trailingDamageEvents).text, expectedText);
+
+        const errorClient = yield* makeClient((request) =>
+          Effect.sync(() => errorAfter(request, byteChunks(full))),
+        );
+        const errorEvents = yield* Stream.runCollect(errorClient.stream(requestOf()));
+        assert.equal(doneOf(errorEvents).text, expectedText);
+
+        const hangingClient = yield* makeClient((request) =>
+          Effect.sync(() => hangingSseResponse(request, byteChunks(full))),
+        );
+        const hangingEvents = yield* Stream.runCollect(hangingClient.stream(requestOf()));
+        assert.equal(doneOf(hangingEvents).text, expectedText);
+
+        let sixAttempts = 0;
+        const sixClient = yield* makeClient((request) =>
+          Effect.sync(() => {
+            sixAttempts += 1;
+            return sseResponse(request, byteChunks(partial));
+          }),
+        );
+        const retries = yield* Queue.unbounded<WireRetry>();
+        const fiber = yield* sixClient
+          .stream(requestOf(), (retry) => Queue.offer(retries, retry).pipe(Effect.asVoid))
+          .pipe(Stream.runCollect, Effect.flip, Effect.forkChild);
+        for (let index = 0; index < 5; index += 1) {
+          const retry = yield* Queue.take(retries);
+          assert.equal(retry.attempt, index + 1);
+          yield* Effect.yieldNow;
+          yield* TestClock.adjust(Duration.millis(retry.delayMs));
+        }
+        const error = yield* Fiber.join(fiber);
+        assert.equal(sixAttempts, 6);
+        assert.equal(error.kind, "network");
+        assert.isTrue(error.retryable);
+      }),
   );
 
   it.effect("stops after five retries", () =>
@@ -1343,35 +1944,48 @@ describe("direct API models and transport limits", () => {
     }),
   );
 
-  it.effect("times out a quiet stream after five minutes without bytes", () =>
+  it.effect("times out a quiet stream after five minutes without bytes and retries", () =>
     Effect.gen(function* () {
       const first = sseEvent({
         model: "glm-5p3",
         choices: [{ index: 0, delta: { content: "first" } }],
       });
       const seen = yield* Deferred.make<void>();
+      const retries = yield* Queue.unbounded<WireRetry>();
+      let attempts = 0;
       const layer = fakeLayer((request) =>
-        Effect.sync(() => hangingSseResponse(request, byteChunks(first))),
+        Effect.sync(() => {
+          attempts += 1;
+          return attempts === 1
+            ? hangingSseResponse(request, byteChunks(first))
+            : sseResponse(request, byteChunks(OPENAI_FIXTURE));
+        }),
       );
       const client = yield* makeDirectApiClient(connectionOf(), {
         redact: makeRedactor([KEY]),
       }).pipe(Effect.provide(layer));
-      const fiber = yield* client.stream(requestOf()).pipe(
-        Stream.tap((event) =>
-          event.type === "text"
-            ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
-            : Effect.void,
-        ),
-        Stream.runCollect,
-        Effect.flip,
-        Effect.forkChild,
-      );
+      const fiber = yield* client
+        .stream(requestOf(), (retry) => Queue.offer(retries, retry).pipe(Effect.asVoid))
+        .pipe(
+          Stream.tap((event) =>
+            event.type === "text"
+              ? Deferred.succeed(seen, undefined).pipe(Effect.asVoid)
+              : Effect.void,
+          ),
+          Stream.runCollect,
+          Effect.forkChild,
+        );
       yield* Deferred.await(seen);
       yield* Effect.yieldNow;
       yield* TestClock.adjust("5 minutes");
-      const error = yield* Fiber.join(fiber);
-      assert.equal(error.kind, "timeout");
-      assert.isTrue(error.retryable);
+      const retry = yield* Queue.take(retries);
+      assert.equal(retry.error.kind, "timeout");
+      assert.isTrue(retry.error.retryable);
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.millis(retry.delayMs));
+      const events = yield* Fiber.join(fiber);
+      assert.equal(attempts, 2);
+      assert.equal(doneOf(events).stopReason, "tool_calls");
     }),
   );
 

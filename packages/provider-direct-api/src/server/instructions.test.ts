@@ -150,4 +150,25 @@ describe("direct API instructions", () => {
       assert.notInclude(system, "<workspace_folders>");
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
+
+  it.effect(
+    "adds large-file write guidance only when both write_file and edit_file are offered",
+    () =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-instr-" });
+        const line =
+          "- Write a large file in parts: create a short skeleton with write_file that has unique placeholder markers, then replace one marker per edit_file call. One reply has an output limit, and a tool call cut off by it does not run.";
+        const build = (tools: ReadonlyArray<string>) =>
+          buildDirectApiInstructions({
+            cwd,
+            runtimePolicy: makePolicy(cwd),
+            providerLabel: "OpenAI Compatible",
+            tools,
+          });
+        assert.include(yield* build(["write_file", "edit_file"]), line);
+        assert.notInclude(yield* build(["write_file"]), line);
+        assert.notInclude(yield* build(["edit_file"]), line);
+      }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
 });

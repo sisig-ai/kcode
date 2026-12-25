@@ -7,6 +7,7 @@ import type {
   ToolCall,
   WireEvent,
 } from "../types.ts";
+import { assistantWireText, cutNotice, replayArgumentsText } from "../cut.ts";
 import { imageDataUri, joinTextParts, resolveImageRefs } from "./http.ts";
 import type { SseEventData, StreamDecoder } from "./http.ts";
 
@@ -77,7 +78,12 @@ export const buildResponsesRequest = (
       continue;
     }
     flushToolImages();
-    if (includeReasoning && index >= request.currentTurnStart && entry.reasoning !== undefined) {
+    if (
+      includeReasoning &&
+      index >= request.currentTurnStart &&
+      entry.cut === undefined &&
+      entry.reasoning !== undefined
+    ) {
       for (const block of entry.reasoning) {
         if (block.type !== "encrypted") continue;
         input.push({
@@ -88,11 +94,12 @@ export const buildResponsesRequest = (
         });
       }
     }
-    if (entry.text.length > 0) {
+    const text = assistantWireText(entry);
+    if (text.length > 0) {
       input.push({
         type: "message",
         role: "assistant",
-        content: [{ type: "output_text", text: entry.text }],
+        content: [{ type: "output_text", text }],
       });
     }
     for (const call of entry.toolCalls) {
@@ -100,8 +107,11 @@ export const buildResponsesRequest = (
         type: "function_call",
         call_id: call.id,
         name: call.name,
-        arguments: call.arguments,
+        arguments: replayArgumentsText(call.arguments),
       });
+    }
+    if (entry.cut !== undefined) {
+      input.push(userItem(cutNotice(entry.cut), []));
     }
   }
   flushToolImages();

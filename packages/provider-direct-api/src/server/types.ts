@@ -45,6 +45,17 @@ export interface ToolDefinition {
   readonly parameters: Record<string, unknown>;
 }
 
+/** Why a reply ended before it was usable. The model is told on the next request. */
+export interface ReplyCut {
+  readonly reason: "output_limit" | "empty_reply" | "connection";
+  /** Names of tool calls the reply had started. None of them ran. */
+  readonly droppedTools: ReadonlyArray<string>;
+  /** Reasoning took most of the reply. */
+  readonly reasoningHeavy: boolean;
+}
+
+export type ReasoningLimit = "low" | "off";
+
 /** Protocol-neutral history. This is also what is persisted. JSON-safe, already redacted. */
 export type TranscriptEntry =
   | { readonly role: "user"; readonly text: string; readonly images?: ReadonlyArray<ImageRef> }
@@ -55,6 +66,7 @@ export type TranscriptEntry =
       readonly reasoning?: ReadonlyArray<ReasoningBlock>;
       readonly toolCalls: ReadonlyArray<ToolCall>;
       readonly model?: string;
+      readonly cut?: ReplyCut;
     }
   | {
       readonly role: "tool";
@@ -96,6 +108,11 @@ export interface ModelRequest {
   readonly tools: ReadonlyArray<ToolDefinition>;
   readonly maxOutputTokens: number | undefined;
   readonly effort?: string;
+  /**
+   * Set while recovering from a reply that reasoning used up; the client tries it first and falls
+   * back to `effort` when the endpoint rejects it.
+   */
+  readonly reasoningLimit?: ReasoningLimit;
   readonly images?: ReadonlyMap<string, ImageData>;
 }
 
@@ -105,6 +122,8 @@ export type WireEvent =
   | { readonly type: "model"; readonly model: string }
   | { readonly type: "text"; readonly delta: string }
   | { readonly type: "reasoning"; readonly delta: string }
+  /** The connection dropped and the request was sent again; text and reasoning so far are void. */
+  | { readonly type: "restart" }
   /** Emitted once, after the stream ended normally. */
   | {
       readonly type: "done";
@@ -191,7 +210,12 @@ export type ToolDecision =
       readonly prompt: string;
       readonly appName?: string;
     }
-  | { readonly type: "deny"; readonly reason: string };
+  | {
+      readonly type: "deny";
+      readonly reason: string;
+      /** True when the call itself was malformed, not forbidden. */
+      readonly invalidArguments?: boolean;
+    };
 
 export interface ToolDisplay {
   readonly kind: "read" | "list" | "search" | "file_change" | "command" | "plan" | "mcp";

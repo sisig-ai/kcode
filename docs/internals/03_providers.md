@@ -42,6 +42,11 @@ provider transcript store because the endpoint keeps no server-side sessions.
 - **Compaction is an appended summary entry.** Compaction never deletes transcript rows. A summary
   entry replaces the earlier messages when the model is called, so rollback and fork keep a
   consistent history.
+- **Cut replies are part of the history.** A reply that hit the output limit, came back empty or lost
+  its connection is stored with the reason on its assistant entry. Each wire serializer turns that
+  into a visible assistant message plus a notice to the model, because an assistant turn without
+  visible content would disappear and merge two user messages. Reasoning from a cut reply is not
+  stored: it is unsigned or incomplete, and endpoints reject it.
 
 ## Choose the integration shape
 

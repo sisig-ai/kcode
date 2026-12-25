@@ -24,9 +24,11 @@ import type {
 } from "../types.ts";
 import { makeStreamRedactor } from "../wire/redact.ts";
 import {
+  checkToolArguments,
   denyReason,
+  invalidToolArgumentsReason,
   makeDeniedToolCall,
-  parseToolArguments,
+  makeInvalidToolCall,
   resolveInRoots,
   type ToolServices,
 } from "./paths.ts";
@@ -58,7 +60,7 @@ const ShellArguments = Schema.Struct({
   description: Schema.optional(Schema.String),
   timeout_seconds: Schema.optional(Schema.Number.check(Schema.isGreaterThan(0))),
 });
-const decodeShellArguments = Schema.decodeUnknownOption(ShellArguments, {
+const decodeShellArguments = Schema.decodeUnknownResult(ShellArguments, {
   onExcessProperty: "error",
 });
 
@@ -170,25 +172,25 @@ export const prepareShell = Effect.fn("tools.prepareShell")(function* (
   policy: ToolPolicyInput,
   context: ToolContext,
 ): Effect.fn.Return<PreparedToolCall, never, ToolServices> {
-  const parsed = parseToolArguments(call);
-  if (!parsed.ok) {
-    return makeDeniedToolCall({
+  const checked = checkToolArguments(call, shellDefinition.parameters, context);
+  if (!checked.ok) {
+    return makeInvalidToolCall({
       call,
       display: { kind: "command", subject: call.name },
-      reason: denyReason(context, "Arguments must be valid JSON."),
+      reason: checked.reason,
       sessionGrantKey: call.name,
     });
   }
-  const decoded = decodeShellArguments(parsed.value);
-  if (Option.isNone(decoded)) {
-    return makeDeniedToolCall({
+  const decoded = decodeShellArguments(checked.value);
+  if (Result.isFailure(decoded)) {
+    return makeInvalidToolCall({
       call,
       display: { kind: "command", subject: call.name },
-      reason: denyReason(context, "Invalid arguments for shell."),
+      reason: invalidToolArgumentsReason(context, "shell", decoded.failure),
       sessionGrantKey: call.name,
     });
   }
-  const args = decoded.value;
+  const args = decoded.success;
   const commandRoutine =
     policy.runtimeMode === "auto" ? yield* routineArgumentsConfined(args.command, context) : false;
   const decision = decide("shell", policy, { commandRoutine });

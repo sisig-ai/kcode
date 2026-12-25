@@ -168,6 +168,28 @@ describe("transcript rows", () => {
     assert.deepEqual(decodeTranscriptEntry(encodeTranscriptEntry(entries[0]!)), entries[0]);
   });
 
+  it("round-trips a reply cut and decodes rows saved without one", () => {
+    const cut = {
+      reason: "output_limit",
+      droppedTools: ["write_file", "edit_file"],
+      reasoningHeavy: true,
+    } as const;
+    const entry: TranscriptEntry = {
+      role: "assistant",
+      text: "partial",
+      toolCalls: [toolCall("call_a")],
+      cut,
+    };
+    assert.deepEqual(decodeTranscriptEntry(encodeTranscriptEntry(entry)), entry);
+    const legacy = decodeTranscriptEntry({
+      role: "assistant",
+      text: "old reply",
+      toolCalls: [],
+    });
+    assert.equal(legacy.role, "assistant");
+    if (legacy.role === "assistant") assert.isUndefined(legacy.cut);
+  });
+
   it("rejects malformed payloads", () => {
     assert.throws(() => decodeTranscriptEntry({ role: "assistant", text: "missing calls" }));
   });

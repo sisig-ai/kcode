@@ -11,6 +11,7 @@ import {
   estimateViewTokens,
   summarize,
 } from "./compaction.ts";
+import { replyCut } from "./cut.ts";
 import { INTERRUPTED_TOOL_OUTPUT, modelView, repairHistory } from "./history.ts";
 import {
   DirectApiError,
@@ -20,7 +21,9 @@ import {
   type ModelRequest,
   type PreparedToolCall,
   type ReasoningBlock,
+  type ReasoningLimit,
   type Redact,
+  type ReplyCut,
   type StopReason,
   type TokenUsage,
   type ToolCall,
@@ -205,16 +208,104 @@ const stepLimitFailure = (maxSteps: number) =>
     `This turn reached its limit of ${maxSteps} steps. Send a message to continue.`,
   );
 
-const outputLimitFailure = () =>
+const formatTokenCount = (value: number): string =>
+  String(Math.trunc(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+
+const retriedWithoutSuccess = (count: number): string =>
+  `KCode continued it ${count === 1 ? "once" : `${count} times`} without success.`;
+
+const outputLimitFailure = (input: {
+  readonly cap: number | undefined;
+  readonly usage: TokenUsage | undefined;
+  readonly cut: ReplyCut;
+  readonly hasText: boolean;
+  readonly retries: number;
+}): DirectApiError => {
+  const { cap, usage, cut, hasText, retries } = input;
+  const sentences: Array<string> = [];
+  if (cap !== undefined) {
+    const capSentence = `The reply reached the output limit of ${formatTokenCount(cap)} tokens.`;
+    sentences.push(
+      usage !== undefined && usage.outputTokens !== cap
+        ? `${capSentence} It used ${formatTokenCount(usage.outputTokens)}.`
+        : capSentence,
+    );
+  } else if (usage !== undefined) {
+    sentences.push(
+      `The reply reached the endpoint's output limit after ${formatTokenCount(usage.outputTokens)} tokens.`,
+    );
+  } else {
+    sentences.push("The reply reached the endpoint's output limit.");
+  }
+  if (cut.droppedTools.length === 1) {
+    sentences.push(`The call to ${cut.droppedTools[0]} was cut off and did not run.`);
+  } else if (cut.droppedTools.length > 1) {
+    sentences.push(`The calls to ${cut.droppedTools.join(", ")} were cut off and did not run.`);
+  } else if (cut.reasoningHeavy && !hasText) {
+    sentences.push("The model used the whole reply for reasoning.");
+  }
+  if (retries > 0) sentences.push(retriedWithoutSuccess(retries));
+  sentences.push(
+    cut.reasoningHeavy
+      ? 'Send "Continue" to go on with less reasoning, or lower Reasoning for this model.'
+      : 'Send "Continue" to go on in smaller steps, or raise Max output tokens in this provider\'s settings.',
+  );
+  return failure("protocol", sentences.join(" "));
+};
+
+const emptyReplyFailure = (retries: number): DirectApiError =>
   failure(
     "protocol",
-    "The reply reached the output limit. Raise Max output tokens in this provider's settings, or ask it to continue.",
+    retries > 0
+      ? `The model returned an empty reply ${retries + 1} times in a row. Send "Continue" to try again.`
+      : 'The model returned an empty reply. Send "Continue" to try again.',
   );
 
 const contentFilterFailure = () =>
   failure("content_filter", "The model stopped this reply because of a content filter.");
 
-const emptyReplyFailure = () => failure("protocol", "The model returned an empty reply.");
+const MAX_RECOVERIES_IN_A_ROW = 3;
+const MAX_RECOVERIES_PER_TURN = 8;
+
+const cutRetryError = (cut: ReplyCut): DirectApiError => {
+  const base =
+    cut.reason === "output_limit"
+      ? "The reply reached the output limit"
+      : "The model returned an empty reply";
+  const dropped =
+    cut.droppedTools.length === 0
+      ? ""
+      : cut.droppedTools.length === 1
+        ? `: the call to ${cut.droppedTools[0]} did not run`
+        : `: the calls to ${cut.droppedTools.join(", ")} did not run`;
+  return new DirectApiError({
+    kind: "protocol",
+    detail: `${base}${dropped}`,
+    status: null,
+    retryable: true,
+    retryAfterMs: null,
+  });
+};
+
+const nextReasoningLimit = (
+  current: ReasoningLimit | undefined,
+  effort: string | undefined,
+): ReasoningLimit | undefined => {
+  if (effort === "none") return current;
+  if (effort === "low") return "off";
+  if (current === undefined) return "low";
+  return "off";
+};
+
+const lastAssistantEntry = (
+  entries: ReadonlyArray<TranscriptEntry>,
+): Extract<TranscriptEntry, { readonly role: "assistant" }> | undefined => {
+  for (let index = entries.length - 1; index >= 0; index -= 1) {
+    const entry = entries[index]!;
+    if (entry.role === "assistant") return entry;
+  }
+  return undefined;
+};
 
 const redactReasoningBlocks = (
   blocks: ReadonlyArray<ReasoningBlock>,
@@ -330,7 +421,13 @@ const sanitizeToolInfo = (
   },
   decision:
     prepared.decision.type === "deny"
-      ? { type: "deny", reason: redact(prepared.decision.reason) }
+      ? {
+          type: "deny",
+          reason: redact(prepared.decision.reason),
+          ...(prepared.decision.invalidArguments === undefined
+            ? {}
+            : { invalidArguments: prepared.decision.invalidArguments }),
+        }
       : prepared.decision.type === "ask"
         ? {
             type: "ask",
@@ -515,6 +612,55 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
     history.push(...entries);
   });
 
+  const appendInterruptedPartial = Effect.fnUntraced(function* (
+    text: string,
+    reasoning: ReadonlyArray<ReasoningBlock>,
+    model: string | undefined,
+  ) {
+    if (text.length === 0 && reasoning.length === 0) return;
+    yield* appendEntries([
+      {
+        role: "assistant",
+        text,
+        ...(reasoning.length > 0 ? { reasoning } : {}),
+        toolCalls: [],
+        model: model ?? input.model,
+      },
+    ]);
+  });
+
+  const appendSteers = Effect.fnUntraced(function* (steers: ReadonlyArray<LoopSteer>) {
+    if (steers.length === 0) return;
+    const steerEntries: Array<TranscriptEntry> = steers.map((steer) => ({
+      role: "user",
+      text: input.redact(steer.text),
+      ...(steer.images === undefined || steer.images.length === 0
+        ? {}
+        : { images: redactImages(steer.images, input.redact) }),
+    }));
+    for (const steer of steers) {
+      yield* input.onEvent({ type: "steer_consumed", id: steer.id });
+    }
+    yield* appendEntries(steerEntries);
+  });
+
+  const persistConnectionPartial = Effect.fnUntraced(function* (
+    rawText: string,
+    model: string | undefined,
+    receivedEvent: boolean,
+  ) {
+    if (!receivedEvent) return;
+    yield* appendEntries([
+      {
+        role: "assistant",
+        text: input.redact(rawText),
+        toolCalls: [],
+        model: model ?? input.model,
+        cut: { reason: "connection", droppedTools: [], reasoningHeavy: false },
+      },
+    ]);
+  });
+
   const finishFailure = Effect.fnUntraced(function* (
     error: DirectApiError,
   ): Effect.fn.Return<TurnOutcome, never> {
@@ -543,6 +689,13 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
     let reportedTokens: number | undefined;
     let reportedIndex = 0;
     let autoCompactionBlocked = false;
+    let recoveriesInARow = 0;
+    let recoveriesTotal = 0;
+    const previousAssistant = lastAssistantEntry(input.entries);
+    let reasoningLimit: ReasoningLimit | undefined =
+      previousAssistant?.cut?.reason === "output_limit" && previousAssistant.cut.reasoningHeavy
+        ? "low"
+        : undefined;
 
     const estimate = (
       tools: ReadonlyArray<ToolDefinition>,
@@ -608,12 +761,14 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           tools,
           maxOutputTokens: input.maxOutputTokens,
           ...(input.effort === undefined ? {} : { effort: input.effort }),
+          ...(reasoningLimit === undefined ? {} : { reasoningLimit }),
           images,
         };
         yield* logNative("direct_api.request", request);
 
         let rawText = "";
         let rawReasoning = "";
+        let receivedEvent = false;
         let doneEvent: DoneEvent | undefined;
 
         const consume = input.client
@@ -627,6 +782,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
             Stream.runForEach((event) =>
               Effect.gen(function* () {
                 yield* logNative(`direct_api.event.${event.type}`, event);
+                if (event.type !== "restart") receivedEvent = true;
                 switch (event.type) {
                   case "model":
                     servedModel = input.redact(event.model);
@@ -640,6 +796,16 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
                     rawReasoning += event.delta;
                     yield* input.onEvent({ type: "reasoning", text: rawReasoning });
                     break;
+                  case "restart": {
+                    const resetText = rawText.length > 0;
+                    const resetReasoning = rawReasoning.length > 0;
+                    rawText = "";
+                    rawReasoning = "";
+                    doneEvent = undefined;
+                    if (resetText) yield* input.onEvent({ type: "text", text: "" });
+                    if (resetReasoning) yield* input.onEvent({ type: "reasoning", text: "" });
+                    break;
+                  }
                   case "done":
                     doneEvent = event;
                     break;
@@ -685,7 +851,15 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
               model: servedModel,
               status: compacted._tag === "interrupted" ? "interrupted" : "failed",
             });
-            if (compacted._tag === "interrupted") return yield* finishInterrupted();
+            if (compacted._tag === "interrupted") {
+              yield* appendInterruptedPartial(
+                text,
+                partialReasoningBlocks(reasoningText),
+                servedModel,
+              );
+              return yield* finishInterrupted();
+            }
+            yield* persistConnectionPartial(rawText, servedModel, receivedEvent);
             return yield* finishFailure(error);
           }
           const text = input.redact(rawText);
@@ -700,6 +874,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
             model: servedModel,
             status: "failed",
           });
+          yield* persistConnectionPartial(rawText, servedModel, receivedEvent);
           return yield* finishFailure(error);
         }
 
@@ -718,17 +893,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
             model: servedModel,
             status: "interrupted",
           });
-          if (text.length > 0 || reasoning.length > 0) {
-            yield* appendEntries([
-              {
-                role: "assistant",
-                text,
-                ...(reasoning.length > 0 ? { reasoning } : {}),
-                toolCalls: [],
-                model: servedModel ?? input.model,
-              },
-            ]);
-          }
+          yield* appendInterruptedPartial(text, reasoning, servedModel);
           return yield* finishInterrupted();
         }
 
@@ -745,6 +910,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
             model: servedModel,
             status: "failed",
           });
+          yield* persistConnectionPartial(rawText, servedModel, receivedEvent);
           return yield* finishFailure(
             failure("protocol", "The model stream ended before the reply finished."),
           );
@@ -760,9 +926,57 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           : yield* normalizeToolCalls(done.toolCalls, usedCallIds, input.redact);
         const emptyReply =
           normalizedCalls.length === 0 && finalText.trim().length === 0 && !dropCalls;
-        const persistAssistant =
-          !emptyReply &&
-          (finalText.length > 0 || finalReasoning.length > 0 || normalizedCalls.length > 0);
+        const cut =
+          done.stopReason === "length"
+            ? replyCut({
+                reason: "output_limit",
+                text: finalText,
+                reasoning: finalReasoning,
+                toolCalls: done.toolCalls,
+                usage: done.usage,
+                redact: input.redact,
+              })
+            : emptyReply
+              ? replyCut({
+                  reason: "empty_reply",
+                  text: finalText,
+                  reasoning: finalReasoning,
+                  toolCalls: done.toolCalls,
+                  usage: done.usage,
+                  redact: input.redact,
+                })
+              : undefined;
+
+        if (cut !== undefined) {
+          yield* appendEntries([
+            {
+              role: "assistant",
+              text: cut.reason === "empty_reply" ? "" : finalText,
+              toolCalls: [],
+              model: modelForEntry,
+              cut,
+            },
+          ]);
+          if (done.usage !== undefined) {
+            reportedTokens = done.usage.inputTokens;
+            reportedIndex = history.length - 1;
+          }
+        }
+
+        const interrupted = yield* Deferred.isDone(input.interrupt);
+        const capExhausted =
+          request.reasoningLimit === "off" &&
+          cut?.reason === "output_limit" &&
+          cut.reasoningHeavy &&
+          finalText.trim().length === 0 &&
+          cut.droppedTools.length === 0;
+        const recoverable =
+          cut !== undefined &&
+          recoveriesInARow < MAX_RECOVERIES_IN_A_ROW &&
+          recoveriesTotal < MAX_RECOVERIES_PER_TURN &&
+          step < input.maxSteps &&
+          !interrupted &&
+          !capExhausted;
 
         yield* input.onEvent({
           type: "step_completed",
@@ -772,8 +986,58 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           stopReason: done.stopReason,
           usage: done.usage,
           model: servedModel,
-          status: dropCalls || emptyReply ? "failed" : "completed",
+          status:
+            cut !== undefined
+              ? interrupted
+                ? "interrupted"
+                : recoverable
+                  ? "completed"
+                  : "failed"
+              : dropCalls || emptyReply
+                ? "failed"
+                : "completed",
         });
+
+        if (cut !== undefined) {
+          if (cut.reason === "output_limit" && cut.reasoningHeavy) {
+            reasoningLimit = nextReasoningLimit(reasoningLimit, input.effort);
+          }
+          if (interrupted || (yield* Deferred.isDone(input.interrupt))) {
+            return yield* finishInterrupted();
+          }
+          if (!recoverable) {
+            return yield* finishFailure(
+              cut.reason === "output_limit"
+                ? outputLimitFailure({
+                    cap: input.maxOutputTokens,
+                    usage: done.usage,
+                    cut,
+                    hasText: finalText.trim().length > 0,
+                    retries: recoveriesInARow,
+                  })
+                : emptyReplyFailure(recoveriesInARow),
+            );
+          }
+          recoveriesInARow += 1;
+          recoveriesTotal += 1;
+          yield* input.onEvent({
+            type: "retry",
+            step,
+            retry: {
+              attempt: recoveriesInARow,
+              maxAttempts: MAX_RECOVERIES_IN_A_ROW,
+              delayMs: 0,
+              error: cutRetryError(cut),
+            },
+          });
+          yield* appendSteers(input.steering.take(false));
+          step += 1;
+          continue turns;
+        }
+        recoveriesInARow = 0;
+
+        const persistAssistant =
+          finalText.length > 0 || finalReasoning.length > 0 || normalizedCalls.length > 0;
 
         if (persistAssistant) {
           yield* appendEntries([
@@ -795,10 +1059,8 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           }
         }
 
-        if (done.stopReason === "length") return yield* finishFailure(outputLimitFailure());
         if (done.stopReason === "content_filter")
           return yield* finishFailure(contentFilterFailure());
-        if (emptyReply) return yield* finishFailure(emptyReplyFailure());
 
         if (normalizedCalls.length === 0) {
           const steers = input.steering.take(true);
@@ -814,17 +1076,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
             }
             return yield* finishFailure(stepLimitFailure(input.maxSteps));
           }
-          const steerEntries: Array<TranscriptEntry> = steers.map((steer) => ({
-            role: "user",
-            text: input.redact(steer.text),
-            ...(steer.images === undefined || steer.images.length === 0
-              ? {}
-              : { images: redactImages(steer.images, input.redact) }),
-          }));
-          for (const steer of steers) {
-            yield* input.onEvent({ type: "steer_consumed", id: steer.id });
-          }
-          yield* appendEntries(steerEntries);
+          yield* appendSteers(steers);
           step += 1;
           continue turns;
         }
@@ -883,16 +1135,18 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
               if (recheck.decision.type === "run") {
                 runnable[groupIndex] = recheck;
               } else {
-                const reason =
-                  recheck.decision.type === "deny"
-                    ? recheck.decision.reason
-                    : "This tool now needs approval.";
+                const deny = recheck.decision.type === "deny" ? recheck.decision : undefined;
+                const reason = deny?.reason ?? "This tool now needs approval.";
+                const invalid = deny?.invalidArguments === true;
                 const result = redactToolResult(
-                  { isError: true, output: `Denied: ${input.redact(reason)}` },
+                  {
+                    isError: true,
+                    output: invalid ? input.redact(reason) : `Denied: ${input.redact(reason)}`,
+                  },
                   input.redact,
                 );
                 results[groupIndex] = result;
-                toolStatuses[groupIndex] = "denied";
+                toolStatuses[groupIndex] = invalid ? "failed" : "denied";
               }
             }
             const runnableIndices = group.filter(
@@ -987,13 +1241,20 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
               tool: info,
               awaitingApproval: false,
             });
+            const invalid = decision.invalidArguments === true;
             const result = redactToolResult(
-              { isError: true, output: `Denied: ${input.redact(decision.reason)}` },
+              {
+                isError: true,
+                output: invalid
+                  ? input.redact(decision.reason)
+                  : `Denied: ${input.redact(decision.reason)}`,
+              },
               input.redact,
             );
+            const status: LoopToolStatus = invalid ? "failed" : "denied";
             results[toolIndex] = result;
-            toolStatuses[toolIndex] = "denied";
-            yield* input.onEvent({ type: "tool_finished", tool: info, result, status: "denied" });
+            toolStatuses[toolIndex] = status;
+            yield* input.onEvent({ type: "tool_finished", tool: info, result, status });
             yield* appendEntries([toolEntryFor(toolIndex, result)]);
             continue;
           }
@@ -1123,13 +1384,21 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
                 ? "This tool now needs approval."
                 : undefined;
           if (recheckDeny !== undefined) {
+            const invalid =
+              recheck.decision.type === "deny" && recheck.decision.invalidArguments === true;
             const result = redactToolResult(
-              { isError: true, output: `Denied: ${input.redact(recheckDeny)}` },
+              {
+                isError: true,
+                output: invalid
+                  ? input.redact(recheckDeny)
+                  : `Denied: ${input.redact(recheckDeny)}`,
+              },
               input.redact,
             );
+            const status: LoopToolStatus = invalid ? "failed" : "denied";
             results[toolIndex] = result;
-            toolStatuses[toolIndex] = "denied";
-            yield* input.onEvent({ type: "tool_finished", tool: info, result, status: "denied" });
+            toolStatuses[toolIndex] = status;
+            yield* input.onEvent({ type: "tool_finished", tool: info, result, status });
             yield* appendEntries([toolEntryFor(toolIndex, result)]);
             continue;
           }
@@ -1195,20 +1464,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
       if (step >= input.maxSteps) {
         return yield* finishFailure(stepLimitFailure(input.maxSteps));
       }
-      const steers = input.steering.take(false);
-      if (steers.length > 0) {
-        const steerEntries: Array<TranscriptEntry> = steers.map((steer) => ({
-          role: "user",
-          text: input.redact(steer.text),
-          ...(steer.images === undefined || steer.images.length === 0
-            ? {}
-            : { images: redactImages(steer.images, input.redact) }),
-        }));
-        for (const steer of steers) {
-          yield* input.onEvent({ type: "steer_consumed", id: steer.id });
-        }
-        yield* appendEntries(steerEntries);
-      }
+      yield* appendSteers(input.steering.take(false));
       step += 1;
     }
   });

@@ -24,13 +24,19 @@ import * as AdapterHarness from "@kcode/provider-testing/adapterHarness";
 import * as Cause from "effect/Cause";
 import * as DateTime from "effect/DateTime";
 import * as Deferred from "effect/Deferred";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Exit from "effect/Exit";
 import * as FileSystem from "effect/FileSystem";
+import * as HttpClient from "effect/http/HttpClient";
+import type * as HttpClientRequest from "effect/http/HttpClientRequest";
+import * as HttpClientResponse from "effect/http/HttpClientResponse";
 import * as FetchHttpClient from "effect/http/FetchHttpClient";
 import * as Layer from "effect/Layer";
 import * as Path from "effect/Path";
+import * as Redacted from "effect/Redacted";
 import * as Stream from "effect/Stream";
+import * as TestClock from "effect/testing/TestClock";
 import * as HostProcess from "@kcode/shared/HostProcess";
 
 import { makeDirectApiAdapter } from "./adapter.ts";
@@ -59,7 +65,17 @@ import type {
 } from "./mcp/connection.ts";
 import { McpConnectionError } from "./mcp/connection.ts";
 import { makeToolRuntime } from "./tools/runtime.ts";
-import type { ModelRequest, ToolRuntime, TranscriptEntry, WireEvent } from "./types.ts";
+import { makeDirectApiClient } from "./wire/client.ts";
+import type {
+  DirectApiClient,
+  DirectApiConnection,
+  DirectApiProtocol,
+  ModelRequest,
+  ToolCall,
+  ToolRuntime,
+  TranscriptEntry,
+  WireEvent,
+} from "./types.ts";
 import { makeRedactor } from "./wire/redact.ts";
 
 const DRIVER = ProviderDriverKind.make("openaiCompatibleApi");
@@ -79,7 +95,8 @@ const lastUserText = (request: ModelRequest): string => {
 const defaultFallback = dynamicReply((request) => `Reply: ${lastUserText(request)}`);
 
 const makeAdapter = (options: {
-  readonly fake: FakeDirectApi;
+  readonly fake?: FakeDirectApi;
+  readonly client?: DirectApiClient;
   readonly tools?: ToolRuntime;
   readonly redact?: (text: string) => string;
   readonly maxSteps?: number;
@@ -89,11 +106,13 @@ const makeAdapter = (options: {
 }) =>
   Effect.gen(function* () {
     const tools = options.tools ?? (yield* makeToolRuntime);
+    const client = options.client ?? options.fake?.client;
+    if (client === undefined) return yield* Effect.die("makeAdapter requires a fake or client");
     return yield* makeDirectApiAdapter({
       driver: DRIVER,
       instanceId: INSTANCE,
       providerLabel: "Test API",
-      client: options.fake.client,
+      client,
       tools,
       redact: options.redact ?? makeRedactor([KEY]),
       maxSteps: options.maxSteps ?? 100,
@@ -1550,6 +1569,55 @@ describe("DirectApiAdapter", () => {
       assert.equal(retryItems[retryItems.length - 1]?.title, "Provider recovered");
       const latestRetry = new Map(retryItems.map((item) => [item.id, item] as const));
       assert.isFalse([...latestRetry.values()].some((item) => item.status === "running"));
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("keeps a retry row failed when a resend fails after partial text", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-retry-fail-" });
+      const failingResend: FakeScript = (_request, _index, onRetry) =>
+        Stream.concat(
+          Stream.fromIterable([
+            { type: "model", model: "served-model" } as const,
+            { type: "text", delta: "old partial" } as const,
+          ]),
+          Stream.unwrap(
+            Effect.gen(function* () {
+              if (onRetry !== undefined) {
+                yield* onRetry({
+                  attempt: 1,
+                  maxAttempts: 5,
+                  delayMs: 1_500,
+                  error: fakeError({
+                    kind: "network",
+                    detail: "connection dropped",
+                    retryable: true,
+                  }),
+                });
+              }
+              return Stream.concat(
+                Stream.fromIterable([{ type: "restart" } as const]),
+                Stream.fail(
+                  fakeError({ kind: "auth", detail: "denied", status: 401, retryable: false }),
+                ),
+              );
+            }),
+          ),
+        );
+      const fake = yield* makeFake({ scripts: [failingResend] });
+      const adapter = yield* makeAdapter({ fake });
+      const harness = yield* AdapterHarness.open(adapter, { cwd, model: "requested-model" });
+      const thread = yield* harness.ensureThread();
+      const { turn, terminal } = yield* thread.turn("Fail after retry");
+      assert.equal(terminal.status, "failed");
+      const retryItems = harness
+        .turnItems(turn)
+        .filter((item) => item.type === "error" && item.retry !== undefined);
+      assert.isAbove(retryItems.length, 0);
+      assert.isTrue(retryItems.every((item) => item.status !== "running"));
+      assert.isTrue(retryItems.some((item) => item.status === "failed"));
+      assert.isFalse(retryItems.some((item) => item.status === "completed"));
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
@@ -3331,6 +3399,817 @@ describe("DirectApiAdapter MCP, images, compaction and fork", () => {
       assert.equal(fake.requests.length, 0);
       assert.isNull(thread.currentProviderThread().nativeConversationHeadRef);
       yield* Deferred.succeed(gate, undefined);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+});
+
+const PROTOCOLS = [
+  { name: "OpenAI Compatible", protocol: "openai" as const },
+  { name: "Anthropic Compatible", protocol: "anthropic" as const },
+  { name: "OpenAI Responses", protocol: "openai-responses" as const },
+] as const;
+
+const encoder = new TextEncoder();
+
+const sseEvent = (data: unknown): string =>
+  `data: ${typeof data === "string" ? data : JSON.stringify(data)}\n\n`;
+
+interface WireReply {
+  readonly text?: string;
+  readonly reasoning?: string;
+  readonly toolCalls?: ReadonlyArray<ToolCall>;
+  readonly stopReason?: "stop" | "length" | "tool_calls";
+}
+
+const sseReply = (protocol: DirectApiProtocol, reply: WireReply): string => {
+  const toolCalls = reply.toolCalls ?? [];
+  const stopReason = reply.stopReason ?? (toolCalls.length > 0 ? "tool_calls" : "stop");
+  const hasReasoning = reply.reasoning !== undefined && reply.reasoning.length > 0;
+  const hasText = reply.text !== undefined && reply.text.length > 0;
+  if (protocol === "openai") {
+    const events: Array<string> = [];
+    if (hasReasoning) {
+      events.push(
+        sseEvent({
+          model: "served-model",
+          choices: [{ index: 0, delta: { reasoning_content: reply.reasoning } }],
+        }),
+      );
+    }
+    if (hasText) {
+      events.push(
+        sseEvent({
+          model: "served-model",
+          choices: [{ index: 0, delta: { content: reply.text } }],
+        }),
+      );
+    }
+    if (toolCalls.length > 0) {
+      events.push(
+        sseEvent({
+          model: "served-model",
+          choices: [
+            {
+              index: 0,
+              delta: {
+                tool_calls: toolCalls.map((call, index) => ({
+                  index,
+                  id: call.id,
+                  type: "function",
+                  function: { name: call.name, arguments: call.arguments },
+                })),
+              },
+            },
+          ],
+        }),
+      );
+    }
+    if (events.length === 0) {
+      events.push(sseEvent({ model: "served-model", choices: [{ index: 0, delta: {} }] }));
+    }
+    events.push(
+      sseEvent({
+        model: "served-model",
+        choices: [
+          {
+            index: 0,
+            delta: {},
+            finish_reason:
+              stopReason === "length"
+                ? "length"
+                : stopReason === "tool_calls"
+                  ? "tool_calls"
+                  : "stop",
+          },
+        ],
+      }),
+    );
+    events.push(sseEvent("[DONE]"));
+    return events.join("");
+  }
+  if (protocol === "anthropic") {
+    const events: Array<string> = [
+      sseEvent({
+        type: "message_start",
+        message: { model: "served-model", usage: { input_tokens: 10, output_tokens: 0 } },
+      }),
+    ];
+    let index = 0;
+    if (hasReasoning) {
+      events.push(
+        sseEvent({
+          type: "content_block_start",
+          index,
+          content_block: { type: "thinking", thinking: "", signature: "" },
+        }),
+        sseEvent({
+          type: "content_block_delta",
+          index,
+          delta: { type: "thinking_delta", thinking: reply.reasoning },
+        }),
+        sseEvent({ type: "content_block_stop", index }),
+      );
+      index += 1;
+    }
+    if (hasText) {
+      events.push(
+        sseEvent({
+          type: "content_block_start",
+          index,
+          content_block: { type: "text", text: "" },
+        }),
+        sseEvent({
+          type: "content_block_delta",
+          index,
+          delta: { type: "text_delta", text: reply.text },
+        }),
+        sseEvent({ type: "content_block_stop", index }),
+      );
+      index += 1;
+    }
+    for (const call of toolCalls) {
+      events.push(
+        sseEvent({
+          type: "content_block_start",
+          index,
+          content_block: { type: "tool_use", id: call.id, name: call.name, input: {} },
+        }),
+        sseEvent({
+          type: "content_block_delta",
+          index,
+          delta: { type: "input_json_delta", partial_json: call.arguments },
+        }),
+        sseEvent({ type: "content_block_stop", index }),
+      );
+      index += 1;
+    }
+    events.push(
+      sseEvent({
+        type: "message_delta",
+        delta: {
+          stop_reason:
+            stopReason === "length"
+              ? "max_tokens"
+              : stopReason === "tool_calls"
+                ? "tool_use"
+                : "end_turn",
+        },
+        usage: { output_tokens: 20 },
+      }),
+      sseEvent({ type: "message_stop" }),
+    );
+    return events.join("");
+  }
+  const events: Array<string> = [
+    sseEvent({ type: "response.created", response: { id: "resp_1", model: "served-model" } }),
+  ];
+  let outputIndex = 0;
+  if (hasReasoning) {
+    events.push(
+      sseEvent({
+        type: "response.output_item.added",
+        output_index: outputIndex,
+        item: { type: "reasoning", id: "rs_1" },
+      }),
+      sseEvent({
+        type: "response.reasoning_text.delta",
+        item_id: "rs_1",
+        output_index: outputIndex,
+        delta: reply.reasoning,
+      }),
+    );
+    outputIndex += 1;
+  }
+  if (hasText) {
+    events.push(
+      sseEvent({
+        type: "response.output_item.added",
+        output_index: outputIndex,
+        item: { type: "message", id: "msg_1", role: "assistant" },
+      }),
+      sseEvent({
+        type: "response.output_text.delta",
+        item_id: "msg_1",
+        output_index: outputIndex,
+        delta: reply.text,
+      }),
+    );
+    outputIndex += 1;
+  }
+  for (const [toolIndex, call] of toolCalls.entries()) {
+    const itemId = `fc_${toolIndex + 1}`;
+    events.push(
+      sseEvent({
+        type: "response.output_item.added",
+        output_index: outputIndex,
+        item: {
+          type: "function_call",
+          id: itemId,
+          call_id: call.id,
+          name: call.name,
+          arguments: "",
+        },
+      }),
+      sseEvent({
+        type: "response.function_call_arguments.delta",
+        item_id: itemId,
+        output_index: outputIndex,
+        delta: call.arguments,
+      }),
+    );
+    outputIndex += 1;
+  }
+  events.push(
+    stopReason === "length"
+      ? sseEvent({
+          type: "response.incomplete",
+          response: {
+            status: "incomplete",
+            model: "served-model",
+            incomplete_details: { reason: "max_output_tokens" },
+            usage: { input_tokens: 10, output_tokens: 20 },
+            output: [],
+          },
+        })
+      : sseEvent({
+          type: "response.completed",
+          response: {
+            status: "completed",
+            model: "served-model",
+            usage: { input_tokens: 10, output_tokens: 20 },
+            output: [],
+          },
+        }),
+  );
+  return events.join("");
+};
+
+const partialTextSse = (protocol: DirectApiProtocol, text: string): string => {
+  if (protocol === "openai") {
+    return sseEvent({
+      model: "served-model",
+      choices: [{ index: 0, delta: { content: text } }],
+    });
+  }
+  if (protocol === "anthropic") {
+    return [
+      sseEvent({
+        type: "message_start",
+        message: { model: "served-model", usage: { input_tokens: 1, output_tokens: 0 } },
+      }),
+      sseEvent({
+        type: "content_block_start",
+        index: 0,
+        content_block: { type: "text", text: "" },
+      }),
+      sseEvent({
+        type: "content_block_delta",
+        index: 0,
+        delta: { type: "text_delta", text },
+      }),
+    ].join("");
+  }
+  return [
+    sseEvent({
+      type: "response.created",
+      response: { id: "resp_partial", model: "served-model" },
+    }),
+    sseEvent({
+      type: "response.output_item.added",
+      output_index: 0,
+      item: { type: "message", id: "msg_partial", role: "assistant" },
+    }),
+    sseEvent({
+      type: "response.output_text.delta",
+      item_id: "msg_partial",
+      output_index: 0,
+      delta: text,
+    }),
+  ].join("");
+};
+
+const asRecord = (value: unknown): Record<string, unknown> | undefined =>
+  typeof value === "object" && value !== null && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : undefined;
+
+const wireRequestBody = (request: HttpClientRequest.HttpClientRequest): Record<string, unknown> => {
+  if (request.body._tag !== "Uint8Array") return {};
+  const parsed: unknown = JSON.parse(new TextDecoder().decode(request.body.body));
+  return asRecord(parsed) ?? {};
+};
+
+const wireSseResponse = (
+  request: HttpClientRequest.HttpClientRequest,
+  body: string,
+): HttpClientResponse.HttpClientResponse =>
+  HttpClientResponse.fromWeb(
+    request,
+    new Response(
+      new ReadableStream<Uint8Array>({
+        start(controller) {
+          controller.enqueue(encoder.encode(body));
+          controller.close();
+        },
+      }),
+      { status: 200, headers: { "content-type": "text/event-stream" } },
+    ),
+  );
+
+const makeWireAdapter = (input: {
+  readonly protocol: DirectApiProtocol;
+  readonly replies: ReadonlyArray<string | ((body: Record<string, unknown>) => string)>;
+  readonly tools?: ToolRuntime;
+  readonly maxSteps?: number;
+}) =>
+  Effect.gen(function* () {
+    const bodies: Array<Record<string, unknown>> = [];
+    let nextReply = 0;
+    const layer = Layer.succeed(
+      HttpClient.HttpClient,
+      HttpClient.make((request) => {
+        const body = wireRequestBody(request);
+        bodies.push(body);
+        const reply = input.replies[nextReply] ?? input.replies[input.replies.length - 1];
+        nextReply += 1;
+        if (reply === undefined) return Effect.die("No scripted wire reply.");
+        return Effect.succeed(
+          wireSseResponse(request, typeof reply === "function" ? reply(body) : reply),
+        );
+      }),
+    );
+    const connection: DirectApiConnection = {
+      protocol: input.protocol,
+      baseUrl:
+        input.protocol === "anthropic" ? "https://api.test/inference" : "https://api.test/v1",
+      apiKey: Redacted.make(KEY),
+      authHeader: input.protocol === "anthropic" ? "x-api-key" : "bearer",
+      label: "Test API",
+    };
+    const client = yield* makeDirectApiClient(connection, {
+      redact: makeRedactor([KEY]),
+    }).pipe(Effect.provide(layer));
+    const adapter = yield* makeAdapter({
+      client,
+      ...(input.tools === undefined ? {} : { tools: input.tools }),
+      ...(input.maxSteps === undefined ? {} : { maxSteps: input.maxSteps }),
+    });
+    return { adapter, bodies };
+  });
+
+const textOfParts = (value: unknown, types: ReadonlyArray<string>): string => {
+  if (!Array.isArray(value)) return "";
+  const parts: Array<string> = [];
+  for (const part of value) {
+    const record = asRecord(part);
+    if (record === undefined) continue;
+    if (
+      typeof record.type === "string" &&
+      types.includes(record.type) &&
+      typeof record.text === "string"
+    ) {
+      parts.push(record.text);
+    }
+  }
+  return parts.join("");
+};
+
+const contentText = (value: unknown): string =>
+  typeof value === "string" ? value : textOfParts(value, ["text"]);
+
+type WireRow = {
+  readonly role: "user" | "assistant" | "tool";
+  readonly text: string;
+};
+
+const wireRows = (
+  protocol: DirectApiProtocol,
+  body: Record<string, unknown>,
+): ReadonlyArray<WireRow> => {
+  const rows: Array<WireRow> = [];
+  if (protocol === "anthropic") {
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    for (const raw of messages) {
+      const message = asRecord(raw);
+      if (message === undefined) continue;
+      const content = Array.isArray(message.content) ? message.content : [];
+      const hasToolResult = content.some((part) => asRecord(part)?.type === "tool_result");
+      rows.push({
+        role: hasToolResult ? "tool" : message.role === "assistant" ? "assistant" : "user",
+        text: textOfParts(content, ["text"]),
+      });
+    }
+    return rows;
+  }
+  if (protocol === "openai") {
+    const messages = Array.isArray(body.messages) ? body.messages : [];
+    for (const raw of messages) {
+      const message = asRecord(raw);
+      if (message === undefined || message.role === "system") continue;
+      rows.push({
+        role:
+          message.role === "assistant" ? "assistant" : message.role === "tool" ? "tool" : "user",
+        text: contentText(message.content),
+      });
+    }
+    return rows;
+  }
+  const input = Array.isArray(body.input) ? body.input : [];
+  for (const raw of input) {
+    const item = asRecord(raw);
+    if (item === undefined) continue;
+    if (item.type === "message") {
+      rows.push({
+        role: item.role === "assistant" ? "assistant" : "user",
+        text: textOfParts(item.content, ["input_text", "output_text"]),
+      });
+    } else if (item.type === "function_call_output") {
+      rows.push({
+        role: "tool",
+        text: typeof item.output === "string" ? item.output : "",
+      });
+    }
+  }
+  return rows;
+};
+
+const reasoningEffortOf = (protocol: DirectApiProtocol, body: Record<string, unknown>): unknown => {
+  if (protocol === "openai") return body.reasoning_effort;
+  if (protocol === "anthropic") return asRecord(body.output_config)?.effort;
+  return asRecord(body.reasoning)?.effort;
+};
+
+describe("DirectApiAdapter cut replies", () => {
+  it.effect.each(PROTOCOLS)(
+    "drops a truncated tool call and shows the notice on $name",
+    ({ protocol }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const path = yield* Path.Path;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-cut-tool-" });
+        const wire = yield* makeWireAdapter({
+          protocol,
+          replies: [
+            sseReply(protocol, {
+              text: "Working on it",
+              toolCalls: [
+                toolCall("call_write", "write_file", '{"path":"cut.txt","content":"partial'),
+              ],
+              stopReason: "length",
+            }),
+            sseReply(protocol, { text: "Finished without the file" }),
+          ],
+        });
+        const harness = yield* AdapterHarness.open(wire.adapter, {
+          cwd,
+          model: "requested-model",
+        });
+        const thread = yield* harness.ensureThread();
+        const { terminal } = yield* thread.turn("First question");
+        assert.equal(terminal.status, "completed");
+        assert.isFalse(yield* fs.exists(path.join(cwd, "cut.txt")));
+        assert.equal(wire.bodies.length, 2);
+        const rows = wireRows(protocol, wire.bodies[1]!);
+        assert.deepEqual(
+          rows.map((row) => row.role),
+          ["user", "assistant", "user"],
+        );
+        assert.equal(rows[0]?.text, "First question");
+        assert.isAbove(rows[1]?.text.trim().length ?? 0, 0);
+        const notice = rows[2]?.text ?? "";
+        assert.include(notice, "[KCode notice, not written by the user]");
+        assert.include(notice, "write_file");
+        assert.notInclude(rows[0]?.text ?? "", "[KCode notice");
+        assert.notInclude(rows[1]?.text ?? "", "[KCode notice");
+        yield* harness.assertCanonicalInvariants();
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect.each(PROTOCOLS)(
+    "lowers reasoning and uses a placeholder after a reasoning-only cut on $name",
+    ({ protocol }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-cut-reasoning-" });
+        const wire = yield* makeWireAdapter({
+          protocol,
+          replies: [
+            sseReply(protocol, {
+              reasoning: "Let me think for a very long time",
+              stopReason: "length",
+            }),
+            sseReply(protocol, { text: "Answer after lowering reasoning" }),
+          ],
+        });
+        const harness = yield* AdapterHarness.open(wire.adapter, {
+          cwd,
+          model: "requested-model",
+        });
+        const thread = yield* harness.ensureThread();
+        const { terminal } = yield* thread.turn("Think carefully");
+        assert.equal(terminal.status, "completed");
+        assert.equal(wire.bodies.length, 2);
+        assert.equal(reasoningEffortOf(protocol, wire.bodies[1]!), "low");
+        const rows = wireRows(protocol, wire.bodies[1]!);
+        assert.deepEqual(
+          rows.map((row) => row.role),
+          ["user", "assistant", "user"],
+        );
+        assert.equal(rows[1]?.text, "[reply cut off before any text]");
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect.each(PROTOCOLS)(
+    "fails after reasoning-only cuts, restarts, and continues on $name",
+    ({ protocol }) =>
+      Effect.gen(function* () {
+        const fs = yield* FileSystem.FileSystem;
+        const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-cut-exhaust-" });
+        const threadId = ThreadId.make("thread:cut-exhaust");
+        const cut = sseReply(protocol, {
+          reasoning: "Still thinking without answering",
+          stopReason: "length",
+        });
+        const first = yield* makeWireAdapter({
+          protocol,
+          replies: [cut, cut, cut],
+        });
+        const harness1 = yield* AdapterHarness.open(first.adapter, {
+          cwd,
+          model: "requested-model",
+          threadId,
+        });
+        const thread1 = yield* harness1.ensureThread();
+        const failed = yield* thread1.turn("First question");
+        assert.equal(failed.terminal.status, "failed");
+        assert.equal(first.bodies.length, 3);
+        const failureMessage =
+          failed.terminal.status === "failed" ? failed.terminal.failure.message : "";
+        assert.include(failureMessage, "The model used the whole reply for reasoning.");
+        assert.include(failureMessage, 'Send "Continue" to go on with less reasoning');
+        const providerThread = thread1.currentProviderThread();
+
+        const second = yield* makeWireAdapter({
+          protocol,
+          replies: [sseReply(protocol, { text: "Continued successfully" })],
+        });
+        const harness2 = yield* AdapterHarness.open(second.adapter, {
+          cwd,
+          model: "requested-model",
+          threadId,
+        });
+        const resumed = yield* harness2.session.resumeThread({
+          providerThread,
+          threadId,
+          modelSelection: harness2.defaultModelSelection,
+          runtimePolicy: harness2.defaultRuntimePolicy,
+        });
+        const thread2 = yield* harness2.ensureThread({
+          threadId,
+          existingProviderThread: resumed,
+        });
+        const continued = yield* thread2.turn("Continue");
+        assert.equal(continued.terminal.status, "completed");
+        assert.equal(harness2.assistantText(continued.turn), "Continued successfully");
+        assert.equal(second.bodies.length, 1);
+        const rows = wireRows(protocol, second.bodies[0]!);
+        assert.equal(rows[0]?.role, "user");
+        assert.equal(rows[0]?.text, "First question");
+        assert.equal(rows.at(-1)?.role, "user");
+        assert.include(rows.at(-1)?.text ?? "", "Continue");
+        assert.notInclude(rows[0]?.text ?? "", "[KCode notice");
+        const assistants = rows.filter((row) => row.role === "assistant");
+        assert.equal(assistants.length, 3);
+        for (const assistant of assistants) {
+          assert.equal(assistant.text, "[reply cut off before any text]");
+        }
+        const notices = rows.filter(
+          (row) =>
+            row.role === "user" && row.text.includes("[KCode notice, not written by the user]"),
+        );
+        assert.equal(notices.length, 3);
+        for (const [index, row] of rows.entries()) {
+          if (row.role === "assistant") {
+            assert.isAbove(row.text.trim().length, 0);
+          }
+          if (row.role === "user" && row.text.includes("[KCode notice, not written by the user]")) {
+            assert.equal(rows[index - 1]?.role, "assistant");
+          }
+          if (index > 0) {
+            assert.isFalse(rows[index - 1]?.role === "assistant" && row.role === "assistant");
+          }
+        }
+      }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("keeps a cut entry when rolling back or forking a turn into copied history", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-cut-fork-" });
+      const sourceThreadId = ThreadId.make("thread:cut-fork-source");
+      const targetThreadId = ThreadId.make("thread:cut-fork-target");
+      const sourceWire = yield* makeWireAdapter({
+        protocol: "openai",
+        replies: [
+          sseReply("openai", { text: "partial answer", stopReason: "length" }),
+          sseReply("openai", { text: "finished answer" }),
+          sseReply("openai", { text: "later answer" }),
+        ],
+      });
+      const sourceHarness = yield* AdapterHarness.open(sourceWire.adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: sourceThreadId,
+      });
+      const source = yield* sourceHarness.ensureThread();
+      const first = yield* source.turn("First question");
+      assert.equal(first.terminal.status, "completed");
+      assert.equal(sourceWire.bodies.length, 2);
+      const second = yield* source.turn("Second question");
+      assert.equal(second.terminal.status, "completed");
+      assert.equal(sourceWire.bodies.length, 3);
+      const turns = sourceHarness.providerTurns();
+      const firstTurn = turns.find((turn) => turn.id === first.terminal.providerTurnId);
+      assert.isDefined(firstTurn);
+      const rolledBack = yield* source.rollback(
+        {
+          type: "provider_turn",
+          checkpointId: CheckpointId.make("checkpoint:rollback:cut"),
+          appRunOrdinal: 1,
+          providerTurn: firstTurn!,
+        },
+        turns,
+      );
+      assert.deepEqual(
+        rolledBack.messages.map((message) => `${message.role}:${message.text}`),
+        ["user:First question", "assistant:partial answer", "assistant:finished answer"],
+      );
+      const host = yield* ProviderHost.ProviderHost;
+      const sourceNativeId = source.currentProviderThread().nativeThreadRef?.nativeId;
+      assert.isString(sourceNativeId);
+      const rolledRows =
+        (yield* host.transcripts.load({
+          providerInstanceId: INSTANCE,
+          nativeThreadId: sourceNativeId!,
+          threadId: sourceThreadId,
+        })) ?? [];
+      assert.equal(rolledRows.length, 3);
+      const rolledText = JSON.stringify(rolledRows);
+      assert.include(rolledText, '"reason":"output_limit"');
+      assert.notInclude(rolledText, "later answer");
+      assert.notInclude(rolledText, "Second question");
+      const forked = yield* source.fork({
+        targetThreadId,
+        providerTurnId: first.terminal.providerTurnId,
+      });
+      const targetNativeId = forked.nativeThreadRef?.nativeId;
+      assert.isString(targetNativeId);
+      const copied = yield* host.transcripts.load({
+        providerInstanceId: INSTANCE,
+        nativeThreadId: targetNativeId!,
+        threadId: targetThreadId,
+      });
+      const copiedRows = copied ?? [];
+      assert.equal(copiedRows.length, 3);
+      const copiedText = JSON.stringify(copiedRows);
+      assert.include(copiedText, '"cut":');
+      assert.include(copiedText, '"reason":"output_limit"');
+
+      const targetWire = yield* makeWireAdapter({
+        protocol: "openai",
+        replies: [sseReply("openai", { text: "After fork answer" })],
+      });
+      const targetHarness = yield* AdapterHarness.open(targetWire.adapter, {
+        cwd,
+        model: "requested-model",
+        threadId: targetThreadId,
+      });
+      const target = yield* targetHarness.ensureThread({
+        threadId: targetThreadId,
+        existingProviderThread: forked,
+      });
+      const next = yield* target.turn("After fork");
+      assert.equal(next.terminal.status, "completed");
+      assert.equal(targetWire.bodies.length, 1);
+      const rows = wireRows("openai", targetWire.bodies[0]!);
+      assert.deepEqual(
+        rows.map((row) => row.role),
+        ["user", "assistant", "user", "assistant", "user"],
+      );
+      assert.equal(rows[0]?.text, "First question");
+      assert.equal(rows[1]?.text, "partial answer");
+      assert.include(rows[2]?.text ?? "", "[KCode notice, not written by the user]");
+      assert.equal(rows[3]?.text, "finished answer");
+      assert.equal(rows[4]?.text, "After fork");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("replaces partial text when a dropped stream is resent", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-cut-drop-" });
+      const protocol = "openai-responses" as const;
+      const wire = yield* makeWireAdapter({
+        protocol,
+        replies: [
+          partialTextSse(protocol, "old partial text"),
+          sseReply(protocol, { text: "fresh reply" }),
+        ],
+      });
+      const harness = yield* AdapterHarness.open(wire.adapter, {
+        cwd,
+        model: "requested-model",
+      });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("Stream a reply");
+      yield* harness.awaitEventOf(
+        "turn_item.updated",
+        (event) =>
+          event.turnItem.type === "error" &&
+          event.turnItem.retry !== undefined &&
+          event.turnItem.status === "running",
+      );
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.seconds(5));
+      yield* Effect.yieldNow;
+      yield* TestClock.adjust(Duration.seconds(5));
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "completed");
+      assert.equal(wire.bodies.length, 2);
+      const assistantTexts = harness
+        .eventsOf("message.updated")
+        .filter((event) => event.message.role === "assistant")
+        .map((event) => event.message.text);
+      const clearedIndex = assistantTexts.indexOf("");
+      assert.isAbove(clearedIndex, 0);
+      assert.equal(assistantTexts[clearedIndex - 1], "old partial text");
+      assert.isTrue(assistantTexts.slice(clearedIndex + 1).includes("fresh reply"));
+      const assistantItems = harness
+        .turnItems(turn)
+        .filter((item) => item.type === "assistant_message");
+      assert.equal(assistantItems.length, 1);
+      assert.equal(
+        assistantItems[0]?.type === "assistant_message" ? assistantItems[0].text : "",
+        "fresh reply",
+      );
+      const retryItems = harness
+        .turnItems(turn)
+        .filter((item) => item.type === "error" && item.retry !== undefined);
+      assert.isAbove(retryItems.length, 0);
+      assert.isTrue(retryItems.every((item) => item.status !== "running"));
+      assert.isTrue(retryItems.some((item) => item.status === "completed"));
+      const host = yield* ProviderHost.ProviderHost;
+      const rows = yield* host.transcripts.load(transcriptKeyOf(thread));
+      const stored = JSON.stringify(rows);
+      assert.include(stored, "fresh reply");
+      assert.notInclude(stored, "old partial text");
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("returns malformed tool arguments as an error result without running the tool", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const path = yield* Path.Path;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-bad-args-" });
+      const malformed = '{"path":"bad.txt","content":';
+      const wire = yield* makeWireAdapter({
+        protocol: "openai",
+        replies: [
+          sseReply("openai", {
+            toolCalls: [toolCall("call_bad", "write_file", malformed)],
+            stopReason: "tool_calls",
+          }),
+          sseReply("openai", { text: "Recovered after bad arguments" }),
+        ],
+      });
+      const harness = yield* AdapterHarness.open(wire.adapter, {
+        cwd,
+        model: "requested-model",
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const thread = yield* harness.ensureThread();
+      const { terminal } = yield* thread.turn("Write a file");
+      assert.equal(terminal.status, "completed");
+      assert.isFalse(yield* fs.exists(path.join(cwd, "bad.txt")));
+      assert.equal(wire.bodies.length, 2);
+      const body = wire.bodies[1]!;
+      const messages = (Array.isArray(body.messages) ? body.messages : [])
+        .map(asRecord)
+        .filter((message): message is Record<string, unknown> => message !== undefined);
+      const assistantCall = messages.find((message) => Array.isArray(message.tool_calls));
+      const changedCalls = Array.isArray(assistantCall?.tool_calls) ? assistantCall.tool_calls : [];
+      const changedCall = asRecord(changedCalls[0]);
+      assert.equal(changedCall?.id, "call_bad");
+      const fn = asRecord(changedCall?.function);
+      assert.equal(fn?.name, "write_file");
+      assert.deepEqual(JSON.parse(typeof fn?.arguments === "string" ? fn.arguments : "null"), {
+        _invalid_arguments: malformed,
+      });
+      const toolMessage = messages.find((message) => message.role === "tool");
+      assert.equal(toolMessage?.tool_call_id, "call_bad");
+      const output = typeof toolMessage?.content === "string" ? toolMessage.content : "";
+      assert.include(output, "not valid JSON");
+      assert.include(output, "did not run");
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 });

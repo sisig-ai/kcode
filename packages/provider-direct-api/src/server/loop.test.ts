@@ -4,6 +4,7 @@ import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Queue from "effect/Queue";
 import * as Ref from "effect/Ref";
+import * as Stream from "effect/Stream";
 
 import {
   blockedResponse,
@@ -33,6 +34,7 @@ import type {
   ImageData,
   ImageRef,
   PreparedToolCall,
+  ReasoningBlock,
   ToolCall,
   ToolContext,
   ToolDecision,
@@ -100,6 +102,8 @@ interface RunLoopOptions {
     entries: ReadonlyArray<TranscriptEntry>,
   ) => Effect.Effect<ReadonlyMap<string, ImageData>>;
   readonly contextWindow?: (servedModel: string | undefined) => number;
+  readonly maxOutputTokens?: number;
+  readonly onPersist?: (entries: ReadonlyArray<TranscriptEntry>) => Effect.Effect<void>;
   readonly approvalReply?: (request: {
     readonly tool: LoopToolInfo;
     readonly prompt: string;
@@ -107,6 +111,10 @@ interface RunLoopOptions {
 }
 
 const noImages = () => Effect.succeed(new Map<string, ImageData>());
+
+const heavyReasoning: ReadonlyArray<ReasoningBlock> = [
+  { type: "thinking", text: "reasoned for a long time about the problem" },
+];
 
 const runLoop = (options: RunLoopOptions) =>
   Effect.gen(function* () {
@@ -131,15 +139,18 @@ const runLoop = (options: RunLoopOptions) =>
       client: fake.client,
       redact,
       maxSteps: options.maxSteps ?? 100,
-      maxOutputTokens: undefined,
+      maxOutputTokens: options.maxOutputTokens,
       sessionGrants: options.sessionGrants ?? new Set(),
       steering,
       interrupt,
       resolveImages: options.resolveImages ?? noImages,
       contextWindow: options.contextWindow ?? (() => 128_000),
       persist: (entries) =>
-        Effect.sync(() => {
-          persisted.push(...entries);
+        Effect.gen(function* () {
+          yield* Effect.sync(() => {
+            persisted.push(...entries);
+          });
+          if (options.onPersist !== undefined) yield* options.onPersist(entries);
         }),
       onEvent: (event) =>
         Effect.sync(() => {
@@ -613,10 +624,11 @@ describe("DirectApiLoop", () => {
     () =>
       Effect.gen(function* () {
         const outputLimit = yield* runLoop({
+          maxSteps: 1,
           scripts: [
             textTurn({
               model: "served-model",
-              text: "partial",
+              text: "partial answer",
               toolCalls: [toolCall("call_1", "echo", {})],
               stopReason: "length",
               usage: usage(),
@@ -626,13 +638,14 @@ describe("DirectApiLoop", () => {
         assert.equal(outputLimit.outcome.status, "failed");
         assert.equal(
           outputLimit.outcome.error?.detail,
-          "The reply reached the output limit. Raise Max output tokens in this provider's settings, or ask it to continue.",
+          "The reply reached the endpoint's output limit after 20 tokens. The call to echo was cut off and did not run. Send \"Continue\" to go on in smaller steps, or raise Max output tokens in this provider's settings.",
         );
         const limitAssistant = outputLimit.outcome.entries.find(
           (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
             entry.role === "assistant",
         );
         assert.deepEqual(limitAssistant?.toolCalls, []);
+        assert.equal(limitAssistant?.cut?.reason, "output_limit");
         assert.isUndefined(outputLimit.events.find((event) => event.type === "tool_started"));
 
         const filtered = yield* runLoop({
@@ -648,10 +661,14 @@ describe("DirectApiLoop", () => {
         assert.include(filtered.outcome.error?.detail ?? "", "content filter");
 
         const empty = yield* runLoop({
+          maxSteps: 1,
           scripts: [textTurn({ model: "served-model", text: "   ", usage: usage() })],
         });
         assert.equal(empty.outcome.status, "failed");
-        assert.equal(empty.outcome.error?.detail, "The model returned an empty reply.");
+        assert.equal(
+          empty.outcome.error?.detail,
+          'The model returned an empty reply. Send "Continue" to try again.',
+        );
 
         const capped = yield* runLoop({
           maxSteps: 1,
@@ -1054,6 +1071,55 @@ describe("DirectApiLoop", () => {
       assert.equal(below.outcome.error?.kind, "invalid_request");
       assert.equal(below.fake.requests.length, 1);
       assert.equal(compactionStarted(below.events).length, 0);
+    }),
+  );
+
+  it.effect("keeps partial text when interrupted during overflow compaction", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      const never = yield* Deferred.make<void>();
+      const interrupt = yield* Deferred.make<void>();
+      const overflow = fakeError({
+        kind: "context_overflow",
+        detail: "too big",
+        status: 400,
+      });
+      const fiber = yield* runLoop({
+        contextWindow: () => 1_000,
+        interrupt,
+        scripts: [
+          () =>
+            Stream.concat(
+              Stream.fromIterable([
+                { type: "model", model: "served-model" } as const,
+                { type: "text", delta: "partial before overflow" } as const,
+              ]),
+              Stream.fail(overflow),
+            ),
+          blockedResponse({
+            started,
+            finish: Deferred.await(never).pipe(
+              Effect.as([doneEvent({ text: "HANDOFF", usage: usage(30, 10) })]),
+            ),
+          }),
+        ],
+      }).pipe(Effect.forkChild({ startImmediately: true }));
+      yield* Deferred.await(started);
+      yield* Deferred.succeed(interrupt, undefined);
+      const result = yield* Fiber.join(fiber);
+      assert.equal(result.outcome.status, "interrupted");
+      const finished = compactionFinished(result.events);
+      assert.equal(finished[0]?.status, "interrupted");
+      const assistant = result.outcome.entries.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(assistant?.text, "partial before overflow");
+      assert.deepEqual(assistant?.toolCalls, []);
+      assert.deepEqual(
+        result.persisted.map((entry) => entry.role),
+        ["user", "assistant"],
+      );
     }),
   );
 
@@ -1604,6 +1670,543 @@ describe("DirectApiLoop", () => {
         reasoningEvent?.reasoning.find((block) => block.type === "encrypted")?.text ?? "",
         "visible summary",
       );
+    }),
+  );
+
+  it.effect("recovers a truncated tool call without running it and tells the model", () =>
+    Effect.gen(function* () {
+      const ran: Array<string> = [];
+      const tools = makeTool({
+        name: "write_file",
+        run: () =>
+          Effect.sync(() => {
+            ran.push("ran");
+            return { isError: false, output: "ran" };
+          }),
+      });
+      const result = yield* runLoop({
+        tools,
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "partial",
+            toolCalls: [toolCall("call_1", "write_file", { path: "a.txt" })],
+            stopReason: "length",
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.deepEqual(ran, []);
+      assert.equal(result.fake.requests.length, 2);
+      const cutEntry = result.fake.requests[1]!.entries.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(cutEntry?.text, "partial");
+      assert.deepEqual(cutEntry?.toolCalls, []);
+      assert.isUndefined(cutEntry?.reasoning);
+      assert.equal(cutEntry?.cut?.reason, "output_limit");
+      assert.deepEqual(cutEntry?.cut?.droppedTools, ["write_file"]);
+      assert.isUndefined(result.events.find((event) => event.type === "tool_started"));
+      const retries = result.events.filter(
+        (event): event is Extract<LoopEvent, { type: "retry" }> => event.type === "retry",
+      );
+      assert.equal(retries.length, 1);
+      assert.equal(retries[0]!.retry.attempt, 1);
+      assert.equal(retries[0]!.retry.maxAttempts, 3);
+      assert.equal(retries[0]!.retry.delayMs, 0);
+      assert.equal(retries[0]!.retry.error.kind, "protocol");
+      assert.isTrue(retries[0]!.retry.error.retryable);
+      assert.equal(
+        retries[0]!.retry.error.detail,
+        "The reply reached the output limit: the call to write_file did not run",
+      );
+      const stepCompleted = result.events.filter(
+        (event): event is Extract<LoopEvent, { type: "step_completed" }> =>
+          event.type === "step_completed",
+      );
+      assert.equal(stepCompleted[0]!.status, "completed");
+    }),
+  );
+
+  it.effect(
+    "lowers reasoning after a reasoning-heavy cut and keeps it for the rest of the turn",
+    () =>
+      Effect.gen(function* () {
+        const result = yield* runLoop({
+          tools: makeTool({ name: "echo" }),
+          scripts: [
+            textTurn({
+              model: "served-model",
+              text: "",
+              reasoning: heavyReasoning,
+              stopReason: "length",
+              usage: usage(100, 20, 0, 15),
+            }),
+            textTurn({
+              model: "served-model",
+              text: "",
+              reasoning: heavyReasoning,
+              stopReason: "length",
+              usage: usage(100, 20, 0, 15),
+            }),
+            textTurn({
+              model: "served-model",
+              text: "",
+              toolCalls: [toolCall("call_1", "echo", {})],
+              usage: usage(),
+            }),
+            reply("done", { model: "served-model", usage: usage() }),
+          ],
+        });
+        assert.equal(result.outcome.status, "completed");
+        assert.equal(result.fake.requests.length, 4);
+        assert.isUndefined(result.fake.requests[0]!.reasoningLimit);
+        assert.equal(result.fake.requests[1]!.reasoningLimit, "low");
+        assert.equal(result.fake.requests[2]!.reasoningLimit, "off");
+        assert.equal(result.fake.requests[3]!.reasoningLimit, "off");
+      }),
+  );
+
+  it.effect("stops at once when a reasoning-heavy cut repeats with reasoning off", () =>
+    Effect.gen(function* () {
+      const result = yield* runLoop({
+        effort: "low",
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            reasoning: heavyReasoning,
+            stopReason: "length",
+            usage: usage(100, 20, 0, 15),
+          }),
+          textTurn({
+            model: "served-model",
+            text: "",
+            reasoning: heavyReasoning,
+            stopReason: "length",
+            usage: usage(100, 20, 0, 15),
+          }),
+          reply("should not run", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(result.outcome.status, "failed");
+      assert.equal(result.fake.requests.length, 2);
+      assert.equal(result.fake.requests[1]!.reasoningLimit, "off");
+      assert.equal(
+        result.outcome.error?.detail,
+        'The reply reached the endpoint\'s output limit after 20 tokens. The model used the whole reply for reasoning. KCode continued it once without success. Send "Continue" to go on with less reasoning, or lower Reasoning for this model.',
+      );
+    }),
+  );
+
+  it.effect(
+    "fails after three recoveries with cap and usage, then Continue starts with low reasoning",
+    () =>
+      Effect.gen(function* () {
+        const cutTurn = () =>
+          textTurn({
+            model: "served-model",
+            text: "partial",
+            reasoning: heavyReasoning,
+            stopReason: "length",
+            usage: usage(100, 20_000, 0, 15_000),
+          });
+        const result = yield* runLoop({
+          maxOutputTokens: 32_000,
+          scripts: [cutTurn(), cutTurn(), cutTurn(), cutTurn()],
+        });
+        assert.equal(result.outcome.status, "failed");
+        assert.equal(result.fake.requests.length, 4);
+        assert.equal(
+          result.outcome.error?.detail,
+          'The reply reached the output limit of 32,000 tokens. It used 20,000. KCode continued it 3 times without success. Send "Continue" to go on with less reasoning, or lower Reasoning for this model.',
+        );
+        const continued = yield* runLoop({
+          maxOutputTokens: 32_000,
+          entries: result.outcome.entries,
+          userText: "Continue",
+          scripts: [reply("done", { model: "served-model", usage: usage() })],
+        });
+        assert.equal(continued.outcome.status, "completed");
+        assert.equal(continued.fake.requests.length, 1);
+        assert.equal(continued.fake.requests[0]!.reasoningLimit, "low");
+      }),
+  );
+
+  it.effect("keeps partial text on a text cut and resumes", () =>
+    Effect.gen(function* () {
+      const result = yield* runLoop({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "partial answer",
+            stopReason: "length",
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 2);
+      const cutEntry = result.fake.requests[1]!.entries.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(cutEntry?.text, "partial answer");
+      assert.deepEqual(cutEntry?.toolCalls, []);
+      assert.equal(cutEntry?.cut?.reason, "output_limit");
+      assert.isUndefined(cutEntry?.reasoning);
+    }),
+  );
+
+  it.effect("recovers an empty reply and fails after four empty replies in a row", () =>
+    Effect.gen(function* () {
+      const recovered = yield* runLoop({
+        scripts: [
+          textTurn({ model: "served-model", text: "   ", usage: usage() }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(recovered.outcome.status, "completed");
+      assert.equal(recovered.fake.requests.length, 2);
+      const cutEntry = recovered.fake.requests[1]!.entries.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(cutEntry?.cut?.reason, "empty_reply");
+      assert.equal(cutEntry?.text, "");
+
+      const failed = yield* runLoop({
+        scripts: Array.from({ length: 4 }, () =>
+          textTurn({ model: "served-model", text: "", usage: usage() }),
+        ),
+      });
+      assert.equal(failed.outcome.status, "failed");
+      assert.equal(failed.fake.requests.length, 4);
+      assert.equal(
+        failed.outcome.error?.detail,
+        'The model returned an empty reply 4 times in a row. Send "Continue" to try again.',
+      );
+    }),
+  );
+
+  it.effect("fails a cut at the last allowed step without another request", () =>
+    Effect.gen(function* () {
+      const result = yield* runLoop({
+        maxSteps: 2,
+        tools: makeTool({ name: "echo" }),
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_1", "echo", {})],
+            usage: usage(),
+          }),
+          textTurn({
+            model: "served-model",
+            text: "partial",
+            stopReason: "length",
+            usage: usage(),
+          }),
+        ],
+      });
+      assert.equal(result.outcome.status, "failed");
+      assert.equal(result.fake.requests.length, 2);
+      assert.include(result.outcome.error?.detail ?? "", "reached the endpoint's output limit");
+      assert.notInclude(result.outcome.error?.detail ?? "", "This turn reached its limit");
+    }),
+  );
+
+  it.effect("ends interrupted with the cut persisted when interrupted during cut handling", () =>
+    Effect.gen(function* () {
+      const interrupt = yield* Deferred.make<void>();
+      const result = yield* runLoop({
+        interrupt,
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "partial",
+            stopReason: "length",
+            usage: usage(),
+          }),
+        ],
+        onPersist: (entries) =>
+          entries.some((entry) => entry.role === "assistant" && entry.cut !== undefined)
+            ? Deferred.succeed(interrupt, undefined).pipe(Effect.asVoid)
+            : Effect.void,
+      });
+      assert.equal(result.outcome.status, "interrupted");
+      assert.equal(result.fake.requests.length, 1);
+      const cutEntry = result.outcome.entries.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(cutEntry?.cut?.reason, "output_limit");
+      assert.equal(cutEntry?.text, "partial");
+      const completed = result.events.find(
+        (event): event is Extract<LoopEvent, { type: "step_completed" }> =>
+          event.type === "step_completed",
+      );
+      assert.equal(completed?.status, "interrupted");
+    }),
+  );
+
+  it.effect("delivers a steer waiting during a cut after the cut entry", () =>
+    Effect.gen(function* () {
+      const steering = makeTurnSteering();
+      assert.isTrue(steering.accept({ id: "steer-1", text: "focus" }));
+      const result = yield* runLoop({
+        steering,
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "partial",
+            stopReason: "length",
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 2);
+      const entries = result.fake.requests[1]!.entries;
+      assert.deepEqual(
+        entries.map((entry) => entry.role),
+        ["user", "assistant", "user"],
+      );
+      const assistantEntry = entries[1];
+      assert.equal(
+        assistantEntry?.role === "assistant" ? assistantEntry.cut?.reason : undefined,
+        "output_limit",
+      );
+      assert.equal(entries[2]?.role === "user" ? entries[2].text : "", "focus");
+      assert.isTrue(
+        result.events.some((event) => event.type === "steer_consumed" && event.id === "steer-1"),
+      );
+    }),
+  );
+
+  it.effect("caps recoveries at 8 per turn even with progress in between", () =>
+    Effect.gen(function* () {
+      const scripts: Array<FakeScript> = [];
+      for (let index = 0; index < 8; index += 1) {
+        scripts.push(
+          textTurn({
+            model: "served-model",
+            text: "partial",
+            stopReason: "length",
+            usage: usage(),
+          }),
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall(`call_${index}`, "echo", {})],
+            usage: usage(),
+          }),
+        );
+      }
+      scripts.push(
+        textTurn({
+          model: "served-model",
+          text: "partial",
+          stopReason: "length",
+          usage: usage(),
+        }),
+      );
+      const result = yield* runLoop({ scripts });
+      assert.equal(result.outcome.status, "failed");
+      assert.equal(result.fake.requests.length, 17);
+      assert.equal(result.events.filter((event) => event.type === "retry").length, 8);
+      assert.include(result.outcome.error?.detail ?? "", "reached the endpoint's output limit");
+    }),
+  );
+
+  it.effect("restart resets partial text and reasoning and forgets an earlier done event", () =>
+    Effect.gen(function* () {
+      const restartScript: FakeScript = () =>
+        Stream.fromIterable([
+          { type: "model", model: "served-model" },
+          { type: "text", delta: "void partial" },
+          { type: "reasoning", delta: "void reasoning" },
+          doneEvent({ text: "void early done", usage: usage() }),
+          { type: "restart" },
+          { type: "text", delta: "final answer" },
+          doneEvent({ text: "final answer", usage: usage() }),
+        ]);
+      const result = yield* runLoop({ scripts: [restartScript] });
+      assert.equal(result.outcome.status, "completed");
+      assert.deepEqual(
+        result.events
+          .filter(
+            (event): event is Extract<LoopEvent, { type: "text" | "reasoning" }> =>
+              event.type === "text" || event.type === "reasoning",
+          )
+          .map((event) => [event.type, event.text]),
+        [
+          ["text", "void partial"],
+          ["reasoning", "void reasoning"],
+          ["text", ""],
+          ["reasoning", ""],
+          ["text", "final answer"],
+        ],
+      );
+      const assistant = result.outcome.entries.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(assistant?.text, "final answer");
+      assert.isUndefined(assistant?.cut);
+    }),
+  );
+
+  it.effect("persists partial output with a connection cut when the stream fails", () =>
+    Effect.gen(function* () {
+      const failed = yield* runLoop({
+        scripts: [
+          () =>
+            Stream.concat(
+              Stream.fromIterable([
+                { type: "model", model: "served-model" } as const,
+                { type: "text", delta: "partial text" } as const,
+              ]),
+              Stream.fail(fakeError({ kind: "network", detail: "connection lost" })),
+            ),
+        ],
+      });
+      assert.equal(failed.outcome.status, "failed");
+      assert.equal(failed.outcome.error?.detail, "connection lost");
+      const assistant = failed.persisted.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(assistant?.text, "partial text");
+      assert.deepEqual(assistant?.toolCalls, []);
+      assert.deepEqual(assistant?.cut, {
+        reason: "connection",
+        droppedTools: [],
+        reasoningHeavy: false,
+      });
+      assert.isUndefined(assistant?.reasoning);
+
+      const ended = yield* runLoop({
+        scripts: [
+          () =>
+            Stream.fromIterable([
+              { type: "model", model: "served-model" } as const,
+              { type: "text", delta: "cut short" } as const,
+            ]),
+        ],
+      });
+      assert.equal(ended.outcome.status, "failed");
+      const endedAssistant = ended.persisted.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(endedAssistant?.text, "cut short");
+      assert.equal(endedAssistant?.cut?.reason, "connection");
+
+      const reasoningOnly = yield* runLoop({
+        scripts: [
+          () =>
+            Stream.concat(
+              Stream.fromIterable([
+                { type: "model", model: "served-model" } as const,
+                { type: "reasoning", delta: "thinking only" } as const,
+              ]),
+              Stream.fail(fakeError({ kind: "network", detail: "connection lost" })),
+            ),
+        ],
+      });
+      assert.equal(reasoningOnly.outcome.status, "failed");
+      const reasoningAssistant = reasoningOnly.persisted.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(reasoningAssistant?.text, "");
+      assert.deepEqual(reasoningAssistant?.toolCalls, []);
+      assert.equal(reasoningAssistant?.cut?.reason, "connection");
+      const continued = yield* runLoop({
+        entries: reasoningOnly.outcome.entries,
+        userText: "Continue",
+        scripts: [reply("done", { model: "served-model", usage: usage() })],
+      });
+      assert.equal(continued.outcome.status, "completed");
+      assert.deepEqual(
+        continued.fake.requests[0]!.entries.map((entry) => entry.role),
+        ["user", "assistant", "user"],
+      );
+      const continuedAssistant = continued.fake.requests[0]!.entries[1];
+      assert.equal(
+        continuedAssistant?.role === "assistant" ? continuedAssistant.cut?.reason : undefined,
+        "connection",
+      );
+
+      const restarted = yield* runLoop({
+        scripts: [
+          () =>
+            Stream.concat(
+              Stream.fromIterable([
+                { type: "model", model: "served-model" } as const,
+                { type: "text", delta: "void partial" } as const,
+                { type: "restart" } as const,
+              ]),
+              Stream.fail(fakeError({ kind: "network", detail: "connection lost" })),
+            ),
+        ],
+      });
+      const restartedAssistant = restarted.persisted.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant",
+      );
+      assert.equal(restartedAssistant?.text, "");
+      assert.equal(restartedAssistant?.cut?.reason, "connection");
+
+      const refused = yield* runLoop({
+        scripts: [errorResponse(fakeError({ kind: "network", detail: "connection refused" }))],
+      });
+      assert.equal(refused.outcome.status, "failed");
+      assert.deepEqual(
+        refused.persisted.map((entry) => entry.role),
+        ["user"],
+      );
+    }),
+  );
+
+  it.effect("returns invalid arguments as a failed tool result without the denied prefix", () =>
+    Effect.gen(function* () {
+      const reason = 'Expected an object for "path".';
+      const result = yield* runLoop({
+        tools: makeTool({
+          name: "write_file",
+          decision: { type: "deny", reason, invalidArguments: true },
+        }),
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_1", "write_file", "not json")],
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 2);
+      const results = toolEntries(result.outcome.entries);
+      assert.equal(results.length, 1);
+      assert.isTrue(results[0]!.isError);
+      assert.equal(results[0]!.output, reason);
+      assert.notInclude(results[0]!.output, "Denied:");
+      const finished = result.events.find(
+        (event): event is Extract<LoopEvent, { type: "tool_finished" }> =>
+          event.type === "tool_finished",
+      );
+      assert.equal(finished?.status, "failed");
+      const secondEntry = result.fake.requests[1]!.entries.find((entry) => entry.role === "tool");
+      assert.equal(secondEntry?.role === "tool" ? secondEntry.output : "", reason);
     }),
   );
 });

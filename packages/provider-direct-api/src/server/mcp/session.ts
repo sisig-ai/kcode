@@ -32,7 +32,7 @@ import type {
   ToolRuntime,
 } from "../types.ts";
 import { makeRedactor } from "../wire/redact.ts";
-import { makeDeniedToolCall, parseToolArguments } from "../tools/paths.ts";
+import { checkToolArguments, makeDeniedToolCall, makeInvalidToolCall } from "../tools/paths.ts";
 import {
   openMcpConnection,
   type McpConnection,
@@ -799,24 +799,16 @@ export const makeMcpToolSession = Effect.fn("mcp.makeMcpToolSession")(function* 
   ): PreparedToolCall => {
     const display = displayFor(entry, context);
     const sessionGrantKey = `mcp\0${entry.server}\0${entry.tool}`;
-    const parsed = parseToolArguments(call);
-    if (!parsed.ok) {
-      return makeDeniedToolCall({
+    const checked = checkToolArguments(call, entry.parameters, context);
+    if (!checked.ok) {
+      return makeInvalidToolCall({
         call,
         display,
-        reason: context.redact("Arguments must be valid JSON."),
+        reason: checked.reason,
         sessionGrantKey,
       });
     }
-    if (!isRecord(parsed.value)) {
-      return makeDeniedToolCall({
-        call,
-        display,
-        reason: context.redact("Tool arguments must be a JSON object."),
-        sessionGrantKey,
-      });
-    }
-    const argumentsObject = parsed.value;
+    const argumentsObject = checked.value;
     const decision = decideMcpTool(policyInputFor(entry), policy);
     if (decision.type === "deny") {
       return makeDeniedToolCall({

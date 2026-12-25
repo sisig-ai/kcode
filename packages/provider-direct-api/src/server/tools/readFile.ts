@@ -14,9 +14,11 @@ import type {
   ToolResult,
 } from "../types.ts";
 import {
+  checkToolArguments,
   denyReason,
+  invalidToolArgumentsReason,
   makeDeniedToolCall,
-  parseToolArguments,
+  makeInvalidToolCall,
   resolveInRoots,
   toDisplayPath,
   type ToolServices,
@@ -55,7 +57,7 @@ const ReadFileArguments = Schema.Struct({
   offset: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
   limit: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });
-const decodeReadFileArguments = Schema.decodeUnknownOption(ReadFileArguments, {
+const decodeReadFileArguments = Schema.decodeUnknownResult(ReadFileArguments, {
   onExcessProperty: "error",
 });
 
@@ -76,27 +78,27 @@ export const prepareReadFile = Effect.fn("tools.prepareReadFile")(function* (
   policy: ToolPolicyInput,
   context: ToolContext,
 ): Effect.fn.Return<PreparedToolCall, never, ToolServices> {
-  const parsed = parseToolArguments(call);
-  if (!parsed.ok) {
-    return makeDeniedToolCall({
+  const checked = checkToolArguments(call, readFileDefinition.parameters, context);
+  if (!checked.ok) {
+    return makeInvalidToolCall({
       call,
       display: { kind: "read", subject: call.name },
-      reason: denyReason(context, "Arguments must be valid JSON."),
+      reason: checked.reason,
       sessionGrantKey: `read_file:${call.name}`,
       parallelSafe: true,
     });
   }
-  const decoded = decodeReadFileArguments(parsed.value);
-  if (Option.isNone(decoded)) {
-    return makeDeniedToolCall({
+  const decoded = decodeReadFileArguments(checked.value);
+  if (Result.isFailure(decoded)) {
+    return makeInvalidToolCall({
       call,
       display: { kind: "read", subject: call.name },
-      reason: denyReason(context, "Invalid arguments for read_file."),
+      reason: invalidToolArgumentsReason(context, "read_file", decoded.failure),
       sessionGrantKey: `read_file:${call.name}`,
       parallelSafe: true,
     });
   }
-  const args = decoded.value;
+  const args = decoded.success;
   const resolvedResult = yield* Effect.result(resolveInRoots(args.path, context, "read"));
   if (Result.isFailure(resolvedResult)) {
     return makeDeniedToolCall({

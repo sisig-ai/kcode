@@ -21,9 +21,11 @@ import type {
   ToolResult,
 } from "../types.ts";
 import {
+  checkToolArguments,
   denyReason,
+  invalidToolArgumentsReason,
   makeDeniedToolCall,
-  parseToolArguments,
+  makeInvalidToolCall,
   pathWithinRoot,
   resolveInRoots,
   toDisplayPath,
@@ -97,10 +99,10 @@ const SearchFilesArguments = Schema.Struct({
   caseSensitive: Schema.optional(Schema.Boolean),
   limit: Schema.optional(Schema.Int.check(Schema.isGreaterThanOrEqualTo(1))),
 });
-const decodeListFilesArguments = Schema.decodeUnknownOption(ListFilesArguments, {
+const decodeListFilesArguments = Schema.decodeUnknownResult(ListFilesArguments, {
   onExcessProperty: "error",
 });
-const decodeSearchFilesArguments = Schema.decodeUnknownOption(SearchFilesArguments, {
+const decodeSearchFilesArguments = Schema.decodeUnknownResult(SearchFilesArguments, {
   onExcessProperty: "error",
 });
 
@@ -329,27 +331,27 @@ export const prepareListFiles = Effect.fn("tools.prepareListFiles")(function* (
   policy: ToolPolicyInput,
   context: ToolContext,
 ): Effect.fn.Return<PreparedToolCall, never, ToolServices> {
-  const parsed = parseToolArguments(call);
-  if (!parsed.ok) {
-    return makeDeniedToolCall({
+  const checked = checkToolArguments(call, listFilesDefinition.parameters, context);
+  if (!checked.ok) {
+    return makeInvalidToolCall({
       call,
       display: { kind: "list", subject: call.name },
-      reason: denyReason(context, "Arguments must be valid JSON."),
+      reason: checked.reason,
       sessionGrantKey: `list_files:${call.name}`,
       parallelSafe: true,
     });
   }
-  const decoded = decodeListFilesArguments(parsed.value);
-  if (Option.isNone(decoded)) {
-    return makeDeniedToolCall({
+  const decoded = decodeListFilesArguments(checked.value);
+  if (Result.isFailure(decoded)) {
+    return makeInvalidToolCall({
       call,
       display: { kind: "list", subject: call.name },
-      reason: denyReason(context, "Invalid arguments for list_files."),
+      reason: invalidToolArgumentsReason(context, "list_files", decoded.failure),
       sessionGrantKey: `list_files:${call.name}`,
       parallelSafe: true,
     });
   }
-  const args = decoded.value;
+  const args = decoded.success;
   const inputPath = args.path ?? ".";
   const resolvedResult = yield* Effect.result(resolveInRoots(inputPath, context, "read"));
   if (Result.isFailure(resolvedResult)) {
@@ -516,27 +518,27 @@ export const prepareSearchFiles = Effect.fn("tools.prepareSearchFiles")(function
   policy: ToolPolicyInput,
   context: ToolContext,
 ): Effect.fn.Return<PreparedToolCall, never, ToolServices> {
-  const parsed = parseToolArguments(call);
-  if (!parsed.ok) {
-    return makeDeniedToolCall({
+  const checked = checkToolArguments(call, searchFilesDefinition.parameters, context);
+  if (!checked.ok) {
+    return makeInvalidToolCall({
       call,
       display: { kind: "search", subject: call.name },
-      reason: denyReason(context, "Arguments must be valid JSON."),
+      reason: checked.reason,
       sessionGrantKey: `search_files:${call.name}`,
       parallelSafe: true,
     });
   }
-  const decoded = decodeSearchFilesArguments(parsed.value);
-  if (Option.isNone(decoded)) {
-    return makeDeniedToolCall({
+  const decoded = decodeSearchFilesArguments(checked.value);
+  if (Result.isFailure(decoded)) {
+    return makeInvalidToolCall({
       call,
       display: { kind: "search", subject: call.name },
-      reason: denyReason(context, "Invalid arguments for search_files."),
+      reason: invalidToolArgumentsReason(context, "search_files", decoded.failure),
       sessionGrantKey: `search_files:${call.name}`,
       parallelSafe: true,
     });
   }
-  const args = decoded.value;
+  const args = decoded.success;
   const inputPath = args.path ?? ".";
   const resolvedResult = yield* Effect.result(resolveInRoots(inputPath, context, "read"));
   if (Result.isFailure(resolvedResult)) {

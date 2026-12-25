@@ -9,6 +9,7 @@ import type {
   ToolCall,
   WireEvent,
 } from "../types.ts";
+import { assistantWireText, cutNotice, replayArgumentsText } from "../cut.ts";
 import { imageDataUri, joinTextParts, resolveImageRefs } from "./http.ts";
 import type { SseEventData, StreamDecoder } from "./http.ts";
 
@@ -83,20 +84,27 @@ export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknow
       continue;
     }
     flushToolImages();
+    const text = assistantWireText(entry);
     const message: Record<string, unknown> = {
       role: "assistant",
-      content: entry.text === "" && entry.toolCalls.length > 0 ? null : entry.text,
+      content: text === "" && entry.toolCalls.length > 0 ? null : text,
     };
-    const reasoning = index >= request.currentTurnStart ? reasoningText(entry.reasoning) : "";
+    const reasoning =
+      index >= request.currentTurnStart && entry.cut === undefined
+        ? reasoningText(entry.reasoning)
+        : "";
     if (reasoning.length > 0) message.reasoning_content = reasoning;
     if (entry.toolCalls.length > 0) {
       message.tool_calls = entry.toolCalls.map((call) => ({
         id: call.id,
         type: "function",
-        function: { name: call.name, arguments: call.arguments },
+        function: { name: call.name, arguments: replayArgumentsText(call.arguments) },
       }));
     }
     messages.push(message);
+    if (entry.cut !== undefined) {
+      messages.push({ role: "user", content: cutNotice(entry.cut) });
+    }
   }
   flushToolImages();
 

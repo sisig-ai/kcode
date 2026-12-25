@@ -6,7 +6,7 @@ import * as Path from "effect/Path";
 import * as Result from "effect/Result";
 
 import type { ToolContext } from "../types.ts";
-import { isInsideGitDir, resolveInRoots } from "./paths.ts";
+import { checkToolArguments, isInsideGitDir, resolveInRoots } from "./paths.ts";
 
 const makeContext = (cwd: string, overrides: Partial<ToolContext> = {}): ToolContext => ({
   cwd,
@@ -101,5 +101,41 @@ describe("isInsideGitDir", () => {
     expect(isInsideGitDir("/repo2/.git/config", ["/repo"])).toBe(false);
     expect(isInsideGitDir("/repo/.git/config")).toBe(true);
     expect(isInsideGitDir("/repo/sub/.git")).toBe(true);
+  });
+});
+
+describe("checkToolArguments", () => {
+  it("treats blank arguments as {} and validates required fields and objects", () => {
+    const context = makeContext("/repo");
+    const parameters = {
+      type: "object",
+      properties: { path: { type: "string" }, content: { type: "string" } },
+      required: ["path", "content"],
+    };
+    const blank = checkToolArguments(
+      { id: "1", name: "write_file", arguments: "  " },
+      parameters,
+      context,
+    );
+    expect(blank).toEqual({
+      ok: false,
+      reason:
+        "The call to write_file did not run: missing required fields path, content. Send the call again with every required field.",
+    });
+    const inherited = checkToolArguments(
+      { id: "2", name: "write_file", arguments: '{"path":"a","content":"b"}' },
+      { ...parameters, required: ["toString"] },
+      context,
+    );
+    expect(inherited.ok).toBe(false);
+    const nonObject = checkToolArguments(
+      { id: "3", name: "write_file", arguments: "[]" },
+      parameters,
+      context,
+    );
+    expect(nonObject).toEqual({
+      ok: false,
+      reason: "The arguments for write_file must be a JSON object, so the call did not run.",
+    });
   });
 });
