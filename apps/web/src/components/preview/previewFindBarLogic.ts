@@ -14,7 +14,69 @@ export function mergePreviewFindResult(
   };
 }
 
-export function previewFindCountLabel(query: string, result: PreviewFindCounter | null): string {
-  if (query.length === 0 || result === null) return "";
+export function previewFindCountLabel(
+  query: string,
+  result: PreviewFindCounter | null,
+  error: string | null = null,
+): string {
+  if (query.length === 0) return "";
+  if (error !== null) return "-";
+  if (result === null) return "";
   return `${result.matches === 0 ? 0 : result.active}/${result.matches}`;
+}
+
+export interface PreviewFindSearchState {
+  readonly sequence: number;
+  readonly result: PreviewFindCounter | null;
+  readonly error: string | null;
+  readonly sessionId: string | null;
+}
+
+export const INITIAL_PREVIEW_FIND_SEARCH: PreviewFindSearchState = {
+  sequence: 0,
+  result: null,
+  error: null,
+  sessionId: null,
+};
+
+export type PreviewFindSearchEvent =
+  | { readonly type: "start"; readonly sequence: number; readonly newSession: boolean }
+  | {
+      readonly type: "result";
+      readonly sequence: number;
+      readonly activeMatchOrdinal: number;
+      readonly matches: number;
+      readonly sessionId?: string | undefined;
+    }
+  | { readonly type: "failure"; readonly sequence: number; readonly message: string }
+  | { readonly type: "stop"; readonly sequence: number };
+
+export function reducePreviewFindSearch(
+  state: PreviewFindSearchState,
+  event: PreviewFindSearchEvent,
+): PreviewFindSearchState {
+  if (event.type === "stop") {
+    return event.sequence < state.sequence
+      ? state
+      : { sequence: event.sequence, result: null, error: null, sessionId: null };
+  }
+  if (event.type === "start") {
+    return {
+      sequence: event.sequence,
+      // A new query drops the previous count; a step keeps it until the next reply lands.
+      result: event.newSession ? null : state.result,
+      error: null,
+      sessionId: event.newSession ? null : state.sessionId,
+    };
+  }
+  if (event.sequence !== state.sequence) return state;
+  if (event.type === "failure") {
+    return { ...state, result: null, error: event.message };
+  }
+  return {
+    sequence: state.sequence,
+    result: mergePreviewFindResult(state.result, event),
+    error: null,
+    sessionId: event.sessionId ?? state.sessionId,
+  };
 }

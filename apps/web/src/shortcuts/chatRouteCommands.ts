@@ -207,11 +207,10 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
             stackedThreadToast({
               type: "info",
               title: m(msg("Browser preview unavailable")),
-              description: m(
-                msg(
-                  "This environment's server does not support browser previews. Update its KCode server, or use the KCode desktop app.",
-                ),
-              ),
+              description: [
+                m(msg("This environment's server does not support browser previews.")),
+                m(msg("Update its KCode server, or use the KCode desktop app.")),
+              ].join(" "),
             }),
           );
           return;

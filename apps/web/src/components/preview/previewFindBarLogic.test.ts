@@ -1,6 +1,11 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { mergePreviewFindResult, previewFindCountLabel } from "./previewFindBarLogic";
+import {
+  INITIAL_PREVIEW_FIND_SEARCH,
+  mergePreviewFindResult,
+  previewFindCountLabel,
+  reducePreviewFindSearch,
+} from "./previewFindBarLogic";
 
 describe("preview find bar logic", () => {
   it("keeps the previous fields when a platform update reports -1", () => {
@@ -21,5 +26,108 @@ describe("preview find bar logic", () => {
     expect(previewFindCountLabel("needle", null)).toBe("");
     expect(previewFindCountLabel("needle", { active: 2, matches: 12 })).toBe("2/12");
     expect(previewFindCountLabel("needle", { active: 0, matches: 0 })).toBe("0/0");
+  });
+
+  it("replaces the count with an error marker while a search is failing", () => {
+    expect(previewFindCountLabel("needle", { active: 2, matches: 12 }, "Search failed")).toBe("-");
+    expect(previewFindCountLabel("", null, "Search failed")).toBe("");
+  });
+});
+
+describe("preview find search state", () => {
+  const started = reducePreviewFindSearch(INITIAL_PREVIEW_FIND_SEARCH, {
+    type: "start",
+    sequence: 1,
+    newSession: true,
+  });
+  const searched = reducePreviewFindSearch(started, {
+    type: "result",
+    sequence: 1,
+    activeMatchOrdinal: 2,
+    matches: 5,
+    sessionId: "session-1",
+  });
+
+  it("clears the previous count and session when a new query starts", () => {
+    expect(searched).toEqual({
+      sequence: 1,
+      result: { active: 2, matches: 5 },
+      error: null,
+      sessionId: "session-1",
+    });
+    expect(
+      reducePreviewFindSearch(searched, { type: "start", sequence: 2, newSession: true }),
+    ).toEqual({
+      sequence: 2,
+      result: null,
+      error: null,
+      sessionId: null,
+    });
+  });
+
+  it("keeps the count and session while a step runs", () => {
+    const stepped = reducePreviewFindSearch(searched, {
+      type: "start",
+      sequence: 2,
+      newSession: false,
+    });
+    expect(stepped).toEqual({
+      sequence: 2,
+      result: { active: 2, matches: 5 },
+      error: null,
+      sessionId: "session-1",
+    });
+    expect(
+      reducePreviewFindSearch(stepped, {
+        type: "result",
+        sequence: 2,
+        activeMatchOrdinal: 3,
+        matches: 5,
+        sessionId: "session-1",
+      }),
+    ).toEqual({
+      sequence: 2,
+      result: { active: 3, matches: 5 },
+      error: null,
+      sessionId: "session-1",
+    });
+  });
+
+  it("clears the count and records the error when the latest search fails", () => {
+    expect(
+      reducePreviewFindSearch(searched, { type: "failure", sequence: 1, message: "Search failed" }),
+    ).toEqual({
+      sequence: 1,
+      result: null,
+      error: "Search failed",
+      sessionId: "session-1",
+    });
+  });
+
+  it("ignores replies and stops from a superseded search", () => {
+    const current = reducePreviewFindSearch(searched, {
+      type: "start",
+      sequence: 2,
+      newSession: true,
+    });
+    expect(
+      reducePreviewFindSearch(current, {
+        type: "result",
+        sequence: 1,
+        activeMatchOrdinal: 9,
+        matches: 9,
+        sessionId: "session-1",
+      }),
+    ).toBe(current);
+    expect(
+      reducePreviewFindSearch(current, { type: "failure", sequence: 1, message: "Search failed" }),
+    ).toBe(current);
+    expect(reducePreviewFindSearch(current, { type: "stop", sequence: 1 })).toBe(current);
+    expect(reducePreviewFindSearch(current, { type: "stop", sequence: 2 })).toEqual({
+      sequence: 2,
+      result: null,
+      error: null,
+      sessionId: null,
+    });
   });
 });

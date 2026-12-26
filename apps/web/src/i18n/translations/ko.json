@@ -1869,7 +1869,8 @@
   "1584ac6104a32261": "플러그인으로 만든 다음 설치하세요.",
   "1584fe9f9ccad85c": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link KCode Connect for a public URL.",
   "158a785cabe10dda": "작업 영역 패널",
-  "72447f674fb660bf": "Browser previews need an environment whose server supports them. Update its KCode server, or use the KCode desktop app.",
+  "9bc4cfeda64c92f8": "Browser previews need an environment whose KCode server supports them.",
+  "f11e98cf56898fe3": "Update its KCode server, or use the KCode desktop app.",
   "1591611d81463719": "이 연결로는 기기 호스트를 테스트할 수 없습니다.",
   "159a22a3fe191ef2": "버전을 복사할 수 없습니다",
   "159ddd0d146a0f22": "지켜보는 중: 검사가 끝나거나, 누군가 댓글을 달거나, 브랜치가 충돌하면 에이전트가 깨어납니다. 클릭하여 중지하세요.",
@@ -6390,6 +6391,7 @@
   "454bb336dd9f898e": "돌아가기",
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "이 브라우저 탭에서 열 실행 중인 로컬 서버를 선택하세요.",
+  "82a3655f3ffa775f": "Search is unavailable while an agent is using this preview.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "새 터미널",
   "455cb08bf8dff9c6": "값",
@@ -7119,6 +7121,8 @@
     ]
   ],
   "4c3c081c81a78125": "브라우저 미리 보기를 제어하려면 미리 보기 액세스 권한으로 이 클라이언트를 다시 페어링하세요.",
+  "7d46bf16df84b129": "Browser previews need an environment whose KCode server supports them.",
+  "163ac664bf243fff": "Update its KCode server, or use the KCode desktop app.",
   "4c40c9be772c27e6": "프로젝트 스크립트 추가",
   "4c415d9205a45327": "스레드 모델을 기본값으로 재설정",
   "4c46497b3097aed7": [
@@ -12295,7 +12299,7 @@
   "81149d282e60295a": "잠시 걸릴 수 있습니다.",
   "81166a3a6d78cf1e": ["먼저 ", ["field"], "을(를) 입력하세요."],
   "812a2837be6f89a7": "이 스레드에는 아직 서브에이전트가 없습니다.",
-  "ad7f22acda51f24c": "Update the environment's KCode server, or use the desktop app.",
+  "69c50b0cdfd3bfa5": "Update the environment's KCode server, or use the KCode desktop app.",
   "812f4df4864ba0f4": "명령",
   "813305a79643db0f": [
     [
@@ -19553,7 +19557,7 @@
   "ce581268956c79c1": "입력창 컨텍스트 기본값으로 재설정",
   "ce5b07009ca18b9e": "Getting ready…",
   "39ba73d56a7ce1aa": "Browser preview unavailable",
-  "7e1add743a8f0758": "This environment's server does not support browser previews. Update its KCode server, or use the KCode desktop app.",
+  "440a678e6d262ba6": "This environment's server does not support browser previews.",
   "ce5c14971ba74aae": [["label"], ": ", ["used"], "% 사용"],
   "ce5c81a41b72193a": "새 작업",
   "ce5ca2a15e248983": "최근 스레드: 이전",
@@ -19934,7 +19938,6 @@
   "d2163c2201ff8bd5": "배터리",
   "d2186474e9a34805": "서버",
   "d22553856278d6d2": "Suite 채팅",
-  "d2259f8d0698dc4a": "Preview is only available in the KCode desktop app.",
   "d233ff3336e524e0": [["days"], " ", ["time"]],
   "d239ed7c6e542da6": "WSL만",
   "d24bd290598ff8dc": "이 연결로는 프로젝트 작업을 변경할 수 없습니다.",

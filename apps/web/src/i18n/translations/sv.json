@@ -1923,7 +1923,8 @@
   "1584ac6104a32261": "Skapa den som ett plugin och installera det sedan.",
   "1584fe9f9ccad85c": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link KCode Connect for a public URL.",
   "158a785cabe10dda": "Arbetsytepanel",
-  "72447f674fb660bf": "Browser previews need an environment whose server supports them. Update its KCode server, or use the KCode desktop app.",
+  "9bc4cfeda64c92f8": "Browser previews need an environment whose KCode server supports them.",
+  "f11e98cf56898fe3": "Update its KCode server, or use the KCode desktop app.",
   "1591611d81463719": "Den här anslutningen kan inte testa enhetsvärdar.",
   "159a22a3fe191ef2": "Kunde inte kopiera versionen",
   "159ddd0d146a0f22": "Bevakar: agenten vaknar när kontrollerna är klara, någon kommenterar eller grenen får konflikter. Klicka för att sluta.",
@@ -6635,6 +6636,7 @@
   "454bb336dd9f898e": "Tillbaka",
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "Välj en aktiv lokal server för att öppna den i den här webbläsarfliken.",
+  "82a3655f3ffa775f": "Search is unavailable while an agent is using this preview.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "Ny terminal",
   "455cb08bf8dff9c6": "Värde",
@@ -7385,6 +7387,8 @@
     ]
   ],
   "4c3c081c81a78125": "Parkoppla den här klienten igen med förhandsvisningsåtkomst för att styra webbläsarförhandsvisningar.",
+  "7d46bf16df84b129": "Browser previews need an environment whose KCode server supports them.",
+  "163ac664bf243fff": "Update its KCode server, or use the KCode desktop app.",
   "4c40c9be772c27e6": "Lägg till projektskript",
   "4c415d9205a45327": "Återställ trådens modell till standard",
   "4c46497b3097aed7": [
@@ -12806,7 +12810,7 @@
   "81149d282e60295a": "Det här kan ta en stund.",
   "81166a3a6d78cf1e": ["Ange ", ["field"], " först."],
   "812a2837be6f89a7": "Den här tråden har inga subagenter ännu.",
-  "ad7f22acda51f24c": "Update the environment's KCode server, or use the desktop app.",
+  "69c50b0cdfd3bfa5": "Update the environment's KCode server, or use the KCode desktop app.",
   "812f4df4864ba0f4": "Kommando",
   "813305a79643db0f": [
     [
@@ -20411,7 +20415,7 @@
   "ce581268956c79c1": "Återställ kontext i inmatningsfältet till standard",
   "ce5b07009ca18b9e": "Getting ready…",
   "39ba73d56a7ce1aa": "Browser preview unavailable",
-  "7e1add743a8f0758": "This environment's server does not support browser previews. Update its KCode server, or use the KCode desktop app.",
+  "440a678e6d262ba6": "This environment's server does not support browser previews.",
   "ce5c14971ba74aae": [["label"], ": ", ["used"], " % använt"],
   "ce5c81a41b72193a": "Ny uppgift",
   "ce5ca2a15e248983": "Senaste trådar: föregående",
@@ -20824,7 +20828,6 @@
   "d2163c2201ff8bd5": "Batteri",
   "d2186474e9a34805": "Server",
   "d22553856278d6d2": "Suite-chatten",
-  "d2259f8d0698dc4a": "Preview is only available in the KCode desktop app.",
   "d233ff3336e524e0": [["days"], " kl. ", ["time"]],
   "d239ed7c6e542da6": "Endast WSL",
   "d24bd290598ff8dc": "Den här anslutningen kan inte ändra projektåtgärder.",

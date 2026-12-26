@@ -1,4 +1,4 @@
-import { useGT } from "gt-react";
+import { T, useGT } from "gt-react";
 import {
   AuthPreviewOperateScope,
   type PreviewAnnotationPayload,
@@ -40,9 +40,14 @@ export function PreviewPanel({
       <PreviewPanelShell mode={mode}>
         <div className="flex min-h-0 flex-1 flex-col items-center justify-center gap-3 p-8 text-center">
           <p className="max-w-sm text-sm text-muted-foreground">
-            {canOperatePreview
-              ? gt`Preview is only available in the KCode desktop app.`
-              : gt`Pair this client again with preview access to control browser previews.`}
+            {canOperatePreview ? (
+              <>
+                <T>Browser previews need an environment whose KCode server supports them.</T>{" "}
+                <T>Update its KCode server, or use the KCode desktop app.</T>
+              </>
+            ) : (
+              gt`Pair this client again with preview access to control browser previews.`
+            )}
           </p>
         </div>
       </PreviewPanelShell>

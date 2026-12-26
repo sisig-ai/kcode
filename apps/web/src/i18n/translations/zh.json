@@ -1823,7 +1823,8 @@
   "1584ac6104a32261": "将其创建为插件，然后安装。",
   "1584fe9f9ccad85c": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link KCode Connect for a public URL.",
   "158a785cabe10dda": "工作区面板",
-  "72447f674fb660bf": "Browser previews need an environment whose server supports them. Update its KCode server, or use the KCode desktop app.",
+  "9bc4cfeda64c92f8": "Browser previews need an environment whose KCode server supports them.",
+  "f11e98cf56898fe3": "Update its KCode server, or use the KCode desktop app.",
   "1591611d81463719": "此连接无法测试设备主机。",
   "159a22a3fe191ef2": "无法复制版本",
   "159ddd0d146a0f22": "关注中：检查完成、有人评论或分支出现冲突时，智能体会被唤醒。点击停止关注。",
@@ -6274,6 +6275,7 @@
   "454bb336dd9f898e": "返回",
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "选择一个运行中的本地服务器，即可在此浏览器标签页中打开。",
+  "82a3655f3ffa775f": "Search is unavailable while an agent is using this preview.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "新建终端",
   "455cb08bf8dff9c6": "值",
@@ -6997,6 +6999,8 @@
     ]
   ],
   "4c3c081c81a78125": "请重新配对此客户端并授予预览权限，才能控制浏览器预览。",
+  "7d46bf16df84b129": "Browser previews need an environment whose KCode server supports them.",
+  "163ac664bf243fff": "Update its KCode server, or use the KCode desktop app.",
   "4c40c9be772c27e6": "添加项目脚本",
   "4c415d9205a45327": "将会话模型恢复为默认值",
   "4c46497b3097aed7": [
@@ -12100,7 +12104,7 @@
   "81149d282e60295a": "可能需要一点时间。",
   "81166a3a6d78cf1e": ["请先输入", ["field"], "。"],
   "812a2837be6f89a7": "此会话还没有子智能体。",
-  "ad7f22acda51f24c": "Update the environment's KCode server, or use the desktop app.",
+  "69c50b0cdfd3bfa5": "Update the environment's KCode server, or use the KCode desktop app.",
   "812f4df4864ba0f4": "命令",
   "813305a79643db0f": [
     [
@@ -19266,7 +19270,7 @@
   "ce581268956c79c1": "重置输入框上下文为默认值",
   "ce5b07009ca18b9e": "Getting ready…",
   "39ba73d56a7ce1aa": "Browser preview unavailable",
-  "7e1add743a8f0758": "This environment's server does not support browser previews. Update its KCode server, or use the KCode desktop app.",
+  "440a678e6d262ba6": "This environment's server does not support browser previews.",
   "ce5c14971ba74aae": [["label"], "：已用 ", ["used"], "%"],
   "ce5c81a41b72193a": "新建任务",
   "ce5ca2a15e248983": "最近会话：上一个",
@@ -19639,7 +19643,6 @@
   "d2163c2201ff8bd5": "电池",
   "d2186474e9a34805": "服务器",
   "d22553856278d6d2": "Suite 对话",
-  "d2259f8d0698dc4a": "Preview is only available in the KCode desktop app.",
   "d233ff3336e524e0": [["days"], " 的 ", ["time"]],
   "d239ed7c6e542da6": "仅 WSL",
   "d24bd290598ff8dc": "此连接无法更改项目操作。",

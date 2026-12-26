@@ -218,9 +218,10 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
 }
 
 const SURFACE_DISABLED_REASONS = {
-  browser: msg(
-    "Browser previews need an environment whose server supports them. Update its KCode server, or use the KCode desktop app.",
-  ),
+  browser: [
+    msg("Browser previews need an environment whose KCode server supports them."),
+    msg("Update its KCode server, or use the KCode desktop app."),
+  ],
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
   diff: msg("Diff is only available for server threads in Git repositories."),
@@ -247,7 +248,7 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   .join(",");
 
 const SURFACE_UNAVAILABLE_HINTS = {
-  browser: msg("Update the environment's KCode server, or use the desktop app."),
+  browser: msg("Update the environment's KCode server, or use the KCode desktop app."),
   terminal: msg("Available when a project is open."),
   files: msg("Available when a project is open."),
   diff: msg("Available for Git repositories."),
@@ -1370,7 +1371,9 @@ export function RightPanelTabs({ ref, ...props }: RightPanelTabsProps) {
       icon: Globe2,
       shortcut: "B",
       available: props.browserAvailable,
-      disabledReason: messages(SURFACE_DISABLED_REASONS.browser),
+      disabledReason: SURFACE_DISABLED_REASONS.browser
+        .map((message) => messages(message))
+        .join(" "),
       onClick: props.onAddBrowser,
     },
     {

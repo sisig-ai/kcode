@@ -56,6 +56,7 @@ export interface ServerBrowserHandle {
   readonly stopLoading: () => void;
   readonly viewport: (setting: PreviewViewportSetting) => void;
   readonly canvas: () => HTMLCanvasElement | null;
+  readonly focus: () => void;
 }
 
 const RESIZE_THROTTLE_MS = 150;
@@ -454,6 +455,10 @@ export function ServerBrowserSurface(props: {
       stopLoading: () => send({ type: "stopLoading" }),
       viewport: (setting) => send({ type: "viewport", setting }),
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
+      focus: () => {
+        const input = inputRef.current;
+        if (!pdfUrl && input && !input.disabled) input.focus({ preventScroll: true });
+      },
     }),
     [pdfUrl, send],
   );

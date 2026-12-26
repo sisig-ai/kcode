@@ -2064,7 +2064,8 @@
   "1584ac6104a32261": "Utwórz go jako wtyczkę, a następnie zainstaluj.",
   "1584fe9f9ccad85c": "Works wherever this environment's address is reachable, for example over Tailscale or your own proxy. Link KCode Connect for a public URL.",
   "158a785cabe10dda": "Panel obszaru roboczego",
-  "72447f674fb660bf": "Browser previews need an environment whose server supports them. Update its KCode server, or use the KCode desktop app.",
+  "9bc4cfeda64c92f8": "Browser previews need an environment whose KCode server supports them.",
+  "f11e98cf56898fe3": "Update its KCode server, or use the KCode desktop app.",
   "1591611d81463719": "To połączenie nie może testować hostów urządzeń.",
   "159a22a3fe191ef2": "Nie udało się skopiować wersji",
   "159ddd0d146a0f22": "Obserwacja: agent budzi się, gdy zakończą się sprawdzenia, ktoś doda komentarz lub gałęzie wejdą w konflikt. Kliknij, aby zatrzymać.",
@@ -7095,6 +7096,7 @@
   "454bb336dd9f898e": "Wróć",
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "Wybierz aktywny serwer lokalny, aby otworzyć go w tej karcie przeglądarki.",
+  "82a3655f3ffa775f": "Search is unavailable while an agent is using this preview.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "Nowy terminal",
   "455cb08bf8dff9c6": "Wartość",
@@ -7893,6 +7895,8 @@
     ]
   ],
   "4c3c081c81a78125": "Sparuj tego klienta ponownie z dostępem do podglądu, aby sterować podglądami przeglądarki.",
+  "7d46bf16df84b129": "Browser previews need an environment whose KCode server supports them.",
+  "163ac664bf243fff": "Update its KCode server, or use the KCode desktop app.",
   "4c40c9be772c27e6": "Dodaj skrypt projektu",
   "4c415d9205a45327": "Przywróć domyślny model wątku",
   "4c46497b3097aed7": [
@@ -13722,7 +13726,7 @@
   "81149d282e60295a": "To może chwilę potrwać.",
   "81166a3a6d78cf1e": ["Najpierw wpisz ", ["field"], "."],
   "812a2837be6f89a7": "Ten wątek nie ma jeszcze żadnych subagentów.",
-  "ad7f22acda51f24c": "Update the environment's KCode server, or use the desktop app.",
+  "69c50b0cdfd3bfa5": "Update the environment's KCode server, or use the KCode desktop app.",
   "812f4df4864ba0f4": "Polecenie",
   "813305a79643db0f": [
     [
@@ -21971,7 +21975,7 @@
   "ce581268956c79c1": "Przywróć domyślny kontekst edytora",
   "ce5b07009ca18b9e": "Getting ready…",
   "39ba73d56a7ce1aa": "Browser preview unavailable",
-  "7e1add743a8f0758": "This environment's server does not support browser previews. Update its KCode server, or use the KCode desktop app.",
+  "440a678e6d262ba6": "This environment's server does not support browser previews.",
   "ce5c14971ba74aae": [["label"], ": wykorzystano ", ["used"], "%"],
   "ce5c81a41b72193a": "Nowe zadanie",
   "ce5ca2a15e248983": "Ostatnie wątki: Poprzedni",
@@ -22460,7 +22464,6 @@
   "d2163c2201ff8bd5": "Bateria",
   "d2186474e9a34805": "Serwer",
   "d22553856278d6d2": "Czat Suite",
-  "d2259f8d0698dc4a": "Preview is only available in the KCode desktop app.",
   "d233ff3336e524e0": [["days"], " o ", ["time"]],
   "d239ed7c6e542da6": "Tylko WSL",
   "d24bd290598ff8dc": "To połączenie nie może zmieniać działań projektu.",
