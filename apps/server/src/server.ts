@@ -45,6 +45,7 @@ import * as ServerConfig from "./config.ts";
 import packageJson from "../package.json" with { type: "json" };
 import { withRootRequestSpans } from "./http.ts";
 import * as ServerHttp from "./http.ts";
+import * as MediaProxy from "./mediaProxy.ts";
 import {
   exemptLongUploadsFromRequestTimeout,
   guardHttpResponseWriteErrors,
@@ -1038,6 +1039,7 @@ const layerMakeRoutes = Layer.mergeAll(
     ServerHttp.layerDesktopReadinessProofRoute,
     ServerHttp.layerAssetRoute,
     ServerHttp.layerAttachmentUploadRoute,
+    MediaProxy.routeLayer,
     GuestHttp.layer,
     LinkThreadHttp.layer,
     PeerLinkProxy.layer,

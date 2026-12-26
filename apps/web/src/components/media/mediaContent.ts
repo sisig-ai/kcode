@@ -1,9 +1,35 @@
 import { type M, getMessages, msg } from "gt-react";
 
 import { translatableError } from "@kcode/client-runtime/errors";
+import { resolveEnvironmentUrl } from "@kcode/client-runtime/environment";
 import { base64Bytes } from "~/lib/base64";
 
+import { appAtomRegistry } from "../../rpc/atomRegistry";
+import { primaryEnvironmentIdAtom } from "../../state/primaryEnvironment";
+import { readPreparedConnection } from "../../state/session";
+
 export type AttachPreviewFile = (readFile: () => Promise<File>) => Promise<void>;
+
+/** Same-origin proxy URL used only when the page is served by the primary connection's own origin. */
+export function mediaProxyUrl(
+  baseUrl: string,
+  src: string,
+  pageOrigin: string | undefined,
+): string | null {
+  if (!/^https?:\/\//i.test(src)) return null;
+  let base: URL;
+  try {
+    base = new URL(baseUrl);
+  } catch {
+    return null;
+  }
+  if (pageOrigin === undefined || base.origin !== pageOrigin) return null;
+  try {
+    return resolveEnvironmentUrl(baseUrl, `/api/media/proxy?url=${encodeURIComponent(src)}`);
+  } catch {
+    return null;
+  }
+}
 
 /** Resolves web references without inheriting the desktop renderer's custom app scheme. */
 export function resolveProtocolRelativeMediaUrl(src: string): string {
@@ -55,6 +81,17 @@ function readDataUrlBlob(src: string, m: M): Blob {
   }
 }
 
+async function fetchViaMediaProxy(src: string): Promise<Response | null> {
+  if (typeof window === "undefined") return null;
+  const primaryId = appAtomRegistry.get(primaryEnvironmentIdAtom);
+  if (primaryId === null) return null;
+  const connection = readPreparedConnection(primaryId);
+  if (connection === null) return null;
+  const proxyUrl = mediaProxyUrl(connection.httpBaseUrl, src, window.location?.origin);
+  if (proxyUrl === null) return null;
+  return fetch(proxyUrl).catch(() => null);
+}
+
 async function fetchMediaBlob(src: string): Promise<Blob> {
   const response = await fetch(src).catch(() => null);
   if (response?.ok) return response.blob();
@@ -65,9 +102,11 @@ async function fetchMediaBlob(src: string): Promise<Blob> {
   if (native && native.status >= 200 && native.status < 300) {
     return new Blob([new Uint8Array(native.data)], { type: native.mimeType });
   }
+  const proxied = desktop === undefined ? await fetchViaMediaProxy(src) : null;
+  if (proxied?.ok) return proxied.blob();
   // After the reads: the language can change while they wait on the network.
   const m = await getMessages();
-  const status = native?.status ?? response?.status;
+  const status = native?.status ?? response?.status ?? proxied?.status;
   if (status !== undefined)
     throw new Error(m(msg`The file could not be fetched (HTTP ${{ status }}).`));
   throw new Error(

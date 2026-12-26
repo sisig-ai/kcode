@@ -1,6 +1,6 @@
 import { expect, it, vi } from "vite-plus/test";
 
-import { readMediaBlob, readMediaPng } from "./mediaContent";
+import { readMediaBlob, readMediaPng, mediaProxyUrl } from "./mediaContent";
 
 const PNG_BYTES = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
 
@@ -41,4 +41,45 @@ it("decodes data URL escapes as raw bytes and keeps malformed ones literal", asy
   expect([...new Uint8Array(await blob.arrayBuffer())]).toEqual([
     0x89, 0x61, 0x25, 0x32, 0x25, 0x7a, 0x7a, 0xc3, 0xa9, 0x25, 0x34, 0x41,
   ]);
+});
+
+it("builds a same-origin server proxy URL for remote http(s) media only", () => {
+  expect(
+    mediaProxyUrl(
+      "https://kcode.test",
+      "https://cdn.example.com/image.png?a=1&b=2",
+      "https://kcode.test",
+    ),
+  ).toBe(
+    `https://kcode.test/api/media/proxy?url=${encodeURIComponent("https://cdn.example.com/image.png?a=1&b=2")}`,
+  );
+  expect(
+    mediaProxyUrl("http://127.0.0.1:3773", "http://cdn.example.com/a.png", "http://127.0.0.1:3773"),
+  ).toBe(
+    `http://127.0.0.1:3773/api/media/proxy?url=${encodeURIComponent("http://cdn.example.com/a.png")}`,
+  );
+  expect(
+    mediaProxyUrl("https://kcode.test", "data:image/png;base64,AAAA", "https://kcode.test"),
+  ).toBeNull();
+  expect(
+    mediaProxyUrl("https://kcode.test", "blob:https://kcode.test/id", "https://kcode.test"),
+  ).toBeNull();
+  expect(
+    mediaProxyUrl(
+      "https://remote.example.com",
+      "https://cdn.example.com/a.png",
+      "https://kcode.test",
+    ),
+  ).toBeNull();
+  expect(
+    mediaProxyUrl("https://kcode.test", "https://cdn.example.com/a.png", undefined),
+  ).toBeNull();
+  expect(
+    mediaProxyUrl("not a url", "https://cdn.example.com/a.png", "https://kcode.test"),
+  ).toBeNull();
+  expect(
+    mediaProxyUrl("https://kcode.test/env/", "https://cdn.example.com/a.png", "https://kcode.test"),
+  ).toBe(
+    `https://kcode.test/env/api/media/proxy?url=${encodeURIComponent("https://cdn.example.com/a.png")}`,
+  );
 });
