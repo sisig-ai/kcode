@@ -4438,12 +4438,17 @@ const make = Effect.gen(function* () {
   const findInPage: ServerBrowser["Service"]["findInPage"] = Effect.fn("ServerBrowser.findInPage")(
     function* (input) {
       const tab = yield* findTab(input.threadId, input.tabId).pipe(Effect.mapError(findError));
+      if (tabOwner(tab) === "agent") {
+        return yield* new PreviewFindInPageError({ reason: "agent-in-control" });
+      }
+      const sessionId = NodeCrypto.randomUUID();
       const raw = yield* evaluateWithFindTimeout(
         () =>
           tab.page.evaluate(ServerBrowserPage.findInPageInDocument, {
             text: input.text,
             forward: input.forward,
             newSession: input.newSession,
+            sessionId,
           }) as Promise<unknown>,
       );
       const record = asRecord(raw);
@@ -4457,12 +4462,15 @@ const make = Effect.gen(function* () {
         matches > 0 && typeof activeValue === "number" && Number.isFinite(activeValue)
           ? Math.min(matches, Math.max(1, Math.floor(activeValue)))
           : 0;
+      const sessionValue = record?.sessionId;
       return {
         threadId: input.threadId,
         tabId: input.tabId,
         activeMatchOrdinal,
         matches,
         finalUpdate: true,
+        sessionId:
+          typeof sessionValue === "string" && sessionValue.length > 0 ? sessionValue : sessionId,
       };
     },
   );
@@ -4471,9 +4479,14 @@ const make = Effect.gen(function* () {
     "ServerBrowser.stopFindInPage",
   )(function* (input) {
     const tab = yield* findTab(input.threadId, input.tabId).pipe(Effect.mapError(findError));
+    if (tabOwner(tab) === "agent") return;
+    const sessionId = input.sessionId;
     // Stop is best-effort: a page that never answers must not keep the find bar open.
     yield* evaluateWithFindTimeout(() =>
-      tab.page.evaluate(ServerBrowserPage.stopFindInPageInDocument).then(constVoid),
+      (sessionId === undefined
+        ? tab.page.evaluate(ServerBrowserPage.stopFindInPageInDocument)
+        : tab.page.evaluate(ServerBrowserPage.stopFindInPageInDocument, { sessionId })
+      ).then(constVoid),
     ).pipe(Effect.ignore);
   });
 

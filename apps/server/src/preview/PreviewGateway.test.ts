@@ -1,4 +1,4 @@
-// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect, effecttsgo/global-timers -- tests serve loopback HTTP upstreams, send raw request paths, and delay upstream chunks.
+// oxlint-disable effecttsgo/node-builtin-import, effecttsgo/global-fetch-in-effect -- tests serve loopback HTTP upstreams and send raw request paths.
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeHttpServer from "@effect/platform-node/NodeHttpServer";
 import * as NodeServices from "@effect/platform-node/NodeServices";
@@ -255,6 +255,15 @@ it.effect("forwards HTTP requests with header, cookie and response hardening", (
           "service-worker-allowed": "/sw.js",
           "access-control-allow-origin": "*",
           "content-security-policy": "default-src 'self'",
+          "cache-control": "public, max-age=3600",
+          "cdn-cache-control": "public, max-age=60",
+          "surrogate-control": "max-age=60",
+          etag: '"upstream-v1"',
+          "last-modified": "Wed, 21 Oct 2015 07:28:00 GMT",
+          expires: "0",
+          pragma: "no-cache",
+          age: "12",
+          vary: "Accept-Encoding",
           "x-upstream": "kept",
         });
         res.end(`hello ${req.method}`);
@@ -294,6 +303,15 @@ it.effect("forwards HTTP requests with header, cookie and response hardening", (
       `default-src 'self', ${SANDBOX_POLICY}`,
     );
     expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+    expect(response.headers.get("cache-control")).toBe("private, no-store, no-transform");
+    expect(response.headers.get("cdn-cache-control")).toBeNull();
+    expect(response.headers.get("surrogate-control")).toBeNull();
+    expect(response.headers.get("etag")).toBeNull();
+    expect(response.headers.get("last-modified")).toBeNull();
+    expect(response.headers.get("expires")).toBeNull();
+    expect(response.headers.get("pragma")).toBeNull();
+    expect(response.headers.get("age")).toBeNull();
+    expect(response.headers.get("vary")).toBeNull();
     expect(response.headers.get("x-upstream")).toBe("kept");
 
     const upstreamRequest = recorded.at(-1)!;
@@ -371,6 +389,7 @@ it.effect("enforces browser origins and rejects WebSocket upgrade attempts", () 
 it.effect("rewrites loopback redirects and rejects non-http redirect targets", () =>
   Effect.gen(function* () {
     let redirectPort = 0;
+    const releaseSecondChunk = Promise.withResolvers<void>();
     const upstream = yield* listenUpstream((req, res) => {
       const path = new URL(req.url ?? "/", "http://127.0.0.1").pathname;
       if (path === "/redirect-other") {
@@ -388,6 +407,11 @@ it.effect("rewrites loopback redirects and rejects non-http redirect targets", (
         res.end();
         return;
       }
+      if (path === "/redirect-https-local") {
+        res.writeHead(302, { location: "https://localhost:8443/x" });
+        res.end();
+        return;
+      }
       if (path === "/redirect-file") {
         res.writeHead(302, { location: "file:///etc/passwd" });
         res.end();
@@ -396,7 +420,7 @@ it.effect("rewrites loopback redirects and rejects non-http redirect targets", (
       if (path === "/stream") {
         res.writeHead(200, { "content-type": "text/plain" });
         res.write("first-");
-        setTimeout(() => res.end("second"), 10);
+        void releaseSecondChunk.promise.then(() => res.end("second"));
         return;
       }
       res.end(req.url ?? "");
@@ -431,6 +455,14 @@ it.effect("rewrites loopback redirects and rejects non-http redirect targets", (
     expect(external.headers.get("location")).toBe("https://example.com/away");
     yield* readText(external);
 
+    const httpsLocal = yield* request(forward("/redirect-https-local"), {
+      headers: { cookie: session.cookie },
+      redirect: "manual",
+    });
+    expect(httpsLocal.status).toBe(502);
+    expect(httpsLocal.headers.get("location")).toBeNull();
+    yield* readText(httpsLocal);
+
     const file = yield* request(forward("/redirect-file"), {
       headers: { cookie: session.cookie },
       redirect: "manual",
@@ -444,7 +476,15 @@ it.effect("rewrites loopback redirects and rejects non-http redirect targets", (
     });
     expect(stream.status).toBe(200);
     expect(stream.headers.get("content-security-policy")).toBe(SANDBOX_POLICY);
-    expect(yield* readText(stream)).toBe("first-second");
+    const reader = stream.body!.getReader();
+    const firstChunk = yield* Effect.promise(() => reader.read());
+    expect(firstChunk.done).toBe(false);
+    expect(new TextDecoder().decode(firstChunk.value)).toBe("first-");
+    releaseSecondChunk.resolve();
+    const secondChunk = yield* Effect.promise(() => reader.read());
+    expect(secondChunk.done).toBe(false);
+    expect(new TextDecoder().decode(secondChunk.value)).toBe("second");
+    expect((yield* Effect.promise(() => reader.read())).done).toBe(true);
   }),
 );
 

@@ -86,16 +86,25 @@ const DROPPED_REQUEST_HEADERS = new Set([
 ]);
 
 const DROPPED_RESPONSE_HEADERS = new Set([
+  "age",
+  "cache-control",
+  "cdn-cache-control",
   "clear-site-data",
   "connection",
+  "etag",
+  "expires",
   "keep-alive",
+  "last-modified",
+  "pragma",
   "proxy-authenticate",
   "service-worker-allowed",
   "set-cookie",
+  "surrogate-control",
   "te",
   "trailer",
   "transfer-encoding",
   "upgrade",
+  "vary",
 ]);
 
 class PreviewGatewayRequestBodyTooLargeError extends Schema.TaggedError<PreviewGatewayRequestBodyTooLargeError>()(
@@ -206,7 +215,9 @@ const rewriteLocation = (value: string, upstreamUrl: string): string | null => {
   }
   if (location.protocol !== "http:" && location.protocol !== "https:") return null;
   if (!isLoopbackUrlHost(location.hostname)) return value;
-  const port = Number(location.port || (location.protocol === "https:" ? 443 : 80));
+  // The gateway dials upstreams over plain HTTP, so a loopback https redirect cannot be followed.
+  if (location.protocol === "https:") return null;
+  const port = Number(location.port || 80);
   return previewGatewayPath(port, `${location.pathname}${location.search}${location.hash}`);
 };
 
@@ -230,6 +241,8 @@ const forwardResponseHeaders = (
     }
     headers[header] = value;
   }
+  // Responses are authenticated per session, so shared or browser caches must never replay them.
+  headers["cache-control"] = "private, no-store, no-transform";
   const policy = headers["content-security-policy"];
   headers["content-security-policy"] =
     policy === undefined || policy.trim().length === 0

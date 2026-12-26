@@ -760,13 +760,19 @@ describe("server browser find in page", () => {
     expect(await page.evaluate("document.getElementById('kcode-find-highlight-style')")).toBeNull();
   });
 
-  it("keeps one owned highlight style across searches and removes it on stop", async () => {
-    await page.setContent("<p>needle one needle two needle three</p>");
+  it("keeps one owned highlight style across searches and leaves an unrelated same-id element alone", async () => {
+    await page.setContent(
+      '<style id="kcode-find-highlight-style">.foreign { color: red; }</style><p>needle one needle two needle three</p>',
+    );
     const search = (text: string, newSession: boolean) =>
       page.evaluate(ServerBrowserPage.findInPageInDocument, { text, forward: true, newSession });
     const highlightStyles = () =>
       page.evaluate(
         `[...document.querySelectorAll("style")].filter((style) => style.textContent.includes("kcode-find-all")).length`,
+      );
+    const foreignStyle = () =>
+      page.evaluate(
+        `[...document.querySelectorAll("#kcode-find-highlight-style")].filter((style) => style.textContent.includes(".foreign")).length`,
       );
 
     await search("needle", true);
@@ -776,14 +782,77 @@ describe("server browser find in page", () => {
     await search("two", false);
     expect(
       await page.evaluate("document.querySelectorAll('#kcode-find-highlight-style').length"),
-    ).toBe(1);
+    ).toBe(2);
     expect(await highlightStyles()).toBe(1);
+    expect(await foreignStyle()).toBe(1);
 
     await page.evaluate(ServerBrowserPage.stopFindInPageInDocument);
     expect(
       await page.evaluate("document.querySelectorAll('#kcode-find-highlight-style').length"),
-    ).toBe(0);
+    ).toBe(1);
     expect(await highlightStyles()).toBe(0);
+    expect(await foreignStyle()).toBe(1);
+  });
+
+  it("scopes stop to its own session id", async () => {
+    await page.setContent("<p>needle one needle two needle three</p>");
+    const search = (text: string, newSession: boolean, sessionId: string) =>
+      page.evaluate(ServerBrowserPage.findInPageInDocument, {
+        text,
+        forward: true,
+        newSession,
+        sessionId,
+      });
+    const highlightsActive = () =>
+      page.evaluate(
+        "CSS.highlights.has('kcode-find-all') && CSS.highlights.has('kcode-find-active')",
+      );
+    const ownedStyles = () =>
+      page.evaluate(
+        `[...document.querySelectorAll("style")].filter((style) => style.textContent.includes("kcode-find-all")).length`,
+      );
+
+    expect(await search("needle", true, "session-a")).toEqual({
+      activeMatchOrdinal: 1,
+      matches: 3,
+      sessionId: "session-a",
+    });
+    expect(await search("needle", false, "session-next")).toEqual({
+      activeMatchOrdinal: 2,
+      matches: 3,
+      sessionId: "session-a",
+    });
+    expect(await search("two", true, "session-b")).toEqual({
+      activeMatchOrdinal: 1,
+      matches: 1,
+      sessionId: "session-b",
+    });
+    expect(await highlightsActive()).toBe(true);
+    expect(await ownedStyles()).toBe(1);
+
+    await page.evaluate(ServerBrowserPage.stopFindInPageInDocument, { sessionId: "session-a" });
+    expect(await highlightsActive()).toBe(true);
+    expect(await ownedStyles()).toBe(1);
+
+    await page.evaluate(ServerBrowserPage.stopFindInPageInDocument, { sessionId: "session-b" });
+    expect(await highlightsActive()).toBe(false);
+    expect(await ownedStyles()).toBe(0);
+
+    expect(await search("needle", true, "session-c")).toMatchObject({
+      matches: 3,
+      sessionId: "session-c",
+    });
+    await page.evaluate(ServerBrowserPage.stopFindInPageInDocument);
+    expect(await highlightsActive()).toBe(false);
+    expect(await ownedStyles()).toBe(0);
+
+    expect(await search("needle", true, "session-d")).toMatchObject({
+      matches: 3,
+      sessionId: "session-d",
+    });
+    await page.evaluate("delete window.__kcodeFindInPage");
+    await page.evaluate(ServerBrowserPage.stopFindInPageInDocument, { sessionId: "stale" });
+    expect(await highlightsActive()).toBe(false);
   });
 
   it("clears a selection fallback when a later query finds nothing", async () => {

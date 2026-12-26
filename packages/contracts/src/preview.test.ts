@@ -3,6 +3,7 @@ import * as Schema from "effect/Schema";
 import {
   PreviewFindInPageInput,
   PreviewFindResult,
+  PreviewStopFindInPageInput,
   PREVIEW_FIND_TEXT_MAX_LENGTH,
   PREVIEW_SCREENSHOT_MAX_BASE64_LENGTH,
   PreviewScreenshotResult,
@@ -13,6 +14,9 @@ import { AuthPreviewOperateScope } from "./auth.ts";
 
 const decodeFindInput = Schema.decodeUnknownExit(PreviewFindInPageInput);
 const decodeFindResult = Schema.decodeUnknownExit(PreviewFindResult);
+const encodeFindResult = Schema.encodeSync(PreviewFindResult);
+const decodeStopFindInput = Schema.decodeUnknownExit(PreviewStopFindInPageInput);
+const encodeStopFindInput = Schema.encodeSync(PreviewStopFindInPageInput);
 const decodeScreenshotResult = Schema.decodeUnknownExit(PreviewScreenshotResult);
 
 const findInput = {
@@ -34,16 +38,30 @@ describe("preview find and screenshot contracts", () => {
     ).toBe("Failure");
   });
 
-  it("decodes find results and screenshot results within the base64 cap", () => {
-    expect(
-      decodeFindResult({
-        threadId: "thread-1",
-        tabId: "tab-1",
-        activeMatchOrdinal: 1,
-        matches: 3,
-        finalUpdate: true,
-      })._tag,
-    ).toBe("Success");
+  it("round-trips find results and stop inputs with and without a session id", () => {
+    const legacyResult = {
+      threadId: "thread-1",
+      tabId: "tab-1",
+      activeMatchOrdinal: 1,
+      matches: 3,
+      finalUpdate: true,
+    };
+    for (const result of [legacyResult, { ...legacyResult, sessionId: "find-1" }]) {
+      const decoded = decodeFindResult(result);
+      expect(decoded._tag).toBe("Success");
+      if (decoded._tag === "Success")
+        expect(decodeFindResult(encodeFindResult(decoded.value))._tag).toBe("Success");
+    }
+    const stopInput = { threadId: "thread-1", tabId: "tab-1" };
+    for (const input of [stopInput, { ...stopInput, sessionId: "find-1" }]) {
+      const decoded = decodeStopFindInput(input);
+      expect(decoded._tag).toBe("Success");
+      if (decoded._tag === "Success")
+        expect(decodeStopFindInput(encodeStopFindInput(decoded.value))._tag).toBe("Success");
+    }
+  });
+
+  it("decodes screenshot results within the base64 cap", () => {
     expect(
       decodeScreenshotResult({
         data: "aGVsbG8=",

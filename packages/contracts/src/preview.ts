@@ -304,6 +304,7 @@ export type PreviewFindInPageInput = typeof PreviewFindInPageInput.Type;
 export const PreviewStopFindInPageInput = Schema.Struct({
   threadId: ThreadId,
   tabId: PreviewTabId,
+  sessionId: Schema.optionalKey(Schema.String),
 });
 export type PreviewStopFindInPageInput = typeof PreviewStopFindInPageInput.Type;
 
@@ -313,6 +314,7 @@ export const PreviewFindResult = Schema.Struct({
   activeMatchOrdinal: NonNegativeInt,
   matches: NonNegativeInt,
   finalUpdate: Schema.Boolean,
+  sessionId: Schema.optionalKey(Schema.String),
 });
 export type PreviewFindResult = typeof PreviewFindResult.Type;
 
@@ -345,7 +347,7 @@ export class PreviewScreenshotError extends Schema.TaggedError<PreviewScreenshot
 export class PreviewFindInPageError extends Schema.TaggedError<PreviewFindInPageError>()(
   "PreviewFindInPageError",
   {
-    reason: Schema.Literals(["tab-not-found", "find-failed"]),
+    reason: Schema.Literals(["tab-not-found", "find-failed", "agent-in-control"]),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -355,6 +357,8 @@ export class PreviewFindInPageError extends Schema.TaggedError<PreviewFindInPage
         return "The server preview tab does not exist.";
       case "find-failed":
         return "The server could not search this page.";
+      case "agent-in-control":
+        return "An agent is using this browser tab. Try again when it finishes.";
     }
   }
 }

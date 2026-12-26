@@ -4204,16 +4204,74 @@ it.effect("rejects screenshots that are missing, frozen, or too large", () =>
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("finds in a server tab and reports search failures", () =>
+it.effect("blocks find while an agent controls a server tab", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { browser, tabId } = yield* ready;
       const page = contexts[0]!.page;
       const evaluate = page.evaluate as unknown as ReturnType<typeof vi.fn>;
+      const callsTo = (script: unknown) =>
+        evaluate.mock.calls.filter(([called]) => called === script).length;
+
+      const blocked = yield* browser
+        .findInPage({
+          threadId: scope.thread.threadId,
+          tabId,
+          text: "needle",
+          forward: true,
+          newSession: true,
+        })
+        .pipe(Effect.flip);
+      expect(blocked).toMatchObject({ _tag: "PreviewFindInPageError", reason: "agent-in-control" });
+      expect(callsTo(ServerBrowserPage.findInPageInDocument)).toBe(0);
+
+      yield* browser.stopFindInPage({ threadId: scope.thread.threadId, tabId });
+      expect(callsTo(ServerBrowserPage.stopFindInPageInDocument)).toBe(0);
+
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      evaluate.mockImplementation(async (script: unknown, arg: unknown) => {
+        if (script === ServerBrowserPage.findInPageInDocument)
+          return {
+            activeMatchOrdinal: 1,
+            matches: 2,
+            sessionId: (arg as { sessionId: string }).sessionId,
+          };
+        return { url: "about:blank", title: "", loading: false, visibleText: "" };
+      });
+      const allowed = yield* browser.findInPage({
+        threadId: scope.thread.threadId,
+        tabId,
+        text: "needle",
+        forward: true,
+        newSession: true,
+      });
+      expect(allowed).toMatchObject({ activeMatchOrdinal: 1, matches: 2 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("finds in a server tab and reports search failures", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const viewer = yield* browser.attachViewer(viewerInput(tabId, true));
+      yield* viewer.input({ type: "takeControl" });
+      const evaluate = page.evaluate as unknown as ReturnType<typeof vi.fn>;
+      const findInputs: Array<{
+        readonly text: string;
+        readonly forward: boolean;
+        readonly newSession: boolean;
+        readonly sessionId: string;
+      }> = [];
+      let pageSessionId: string | undefined;
       evaluate.mockImplementation(async (script: unknown, arg: unknown) => {
         if (script === ServerBrowserPage.findInPageInDocument) {
-          expect(arg).toEqual({ text: "needle", forward: true, newSession: true });
-          return { activeMatchOrdinal: 2, matches: 5 };
+          const input = arg as (typeof findInputs)[number];
+          findInputs.push(input);
+          if (input.newSession || pageSessionId === undefined) pageSessionId = input.sessionId;
+          return { activeMatchOrdinal: 2, matches: 5, sessionId: pageSessionId };
         }
         return { url: "about:blank", title: "", loading: false, visibleText: "" };
       });
@@ -4224,16 +4282,38 @@ it.effect("finds in a server tab and reports search failures", () =>
         forward: true,
         newSession: true,
       });
+      const firstSessionId = findInputs[0]!.sessionId;
+      expect(firstSessionId.length).toBeGreaterThan(0);
       expect(result).toEqual({
         threadId: scope.thread.threadId,
         tabId,
         activeMatchOrdinal: 2,
         matches: 5,
         finalUpdate: true,
+        sessionId: firstSessionId,
       });
 
+      const stepped = yield* browser.findInPage({
+        threadId: scope.thread.threadId,
+        tabId,
+        text: "needle",
+        forward: false,
+        newSession: false,
+      });
+      expect(findInputs[1]!.sessionId).not.toBe(firstSessionId);
+      expect(stepped.sessionId).toBe(firstSessionId);
+
+      yield* browser.stopFindInPage({
+        threadId: scope.thread.threadId,
+        tabId,
+        sessionId: firstSessionId,
+      });
+      expect(evaluate).toHaveBeenCalledWith(ServerBrowserPage.stopFindInPageInDocument, {
+        sessionId: firstSessionId,
+      });
       yield* browser.stopFindInPage({ threadId: scope.thread.threadId, tabId });
       expect(evaluate).toHaveBeenCalledWith(ServerBrowserPage.stopFindInPageInDocument);
+
       const missing = yield* browser
         .findInPage({
           threadId: ThreadId.make("other-thread"),

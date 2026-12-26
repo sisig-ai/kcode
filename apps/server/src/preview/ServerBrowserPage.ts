@@ -686,11 +686,13 @@ export interface PreviewFindPageInput {
   readonly text: string;
   readonly forward: boolean;
   readonly newSession: boolean;
+  readonly sessionId?: string;
 }
 
 export interface PreviewFindPageResult {
   readonly activeMatchOrdinal: number;
   readonly matches: number;
+  readonly sessionId?: string;
 }
 
 interface FindNodeLike {
@@ -733,6 +735,7 @@ interface FindTreeWalkerLike {
 interface FindStyleLike {
   id?: string;
   textContent: string | null;
+  readonly isConnected?: boolean;
   remove: () => void;
 }
 
@@ -752,6 +755,8 @@ interface FindState {
   readonly ranges: ReadonlyArray<FindRangeLike>;
   readonly activeIndex: number;
   readonly usedSelection: boolean;
+  readonly sessionId?: string;
+  readonly style: FindStyleLike | null;
 }
 
 interface FindGlobalLike {
@@ -779,17 +784,22 @@ export const findInPageInDocument = (input: PreviewFindPageInput): PreviewFindPa
     "::highlight(kcode-find-all) { background-color: rgba(255, 213, 0, 0.55); color: inherit; } ::highlight(kcode-find-active) { background-color: rgba(255, 145, 0, 0.85); color: inherit; }";
   const g = globalThis as unknown as FindGlobalLike;
   const doc = g.document;
-  const zero: PreviewFindPageResult = { activeMatchOrdinal: 0, matches: 0 };
+  const zero: PreviewFindPageResult = {
+    activeMatchOrdinal: 0,
+    matches: 0,
+    ...(input.sessionId === undefined ? {} : { sessionId: input.sessionId }),
+  };
   if (!doc || !doc.body || typeof doc.createRange !== "function") return zero;
   const query = typeof input.text === "string" ? input.text : "";
   if (query.length === 0) return zero;
   const needle = query.toLowerCase();
   const state = g.__kcodeFindInPage;
+  const sessionId = input.newSession ? input.sessionId : (state?.sessionId ?? input.sessionId);
   const clearHighlights = () => {
     g.CSS?.highlights?.delete(allHighlight);
     g.CSS?.highlights?.delete(activeHighlight);
-    const style = doc.getElementById?.(styleId);
-    if (style && typeof style.remove === "function") style.remove();
+    const ownedStyle = state?.style;
+    if (ownedStyle && typeof ownedStyle.remove === "function") ownedStyle.remove();
     if (state?.usedSelection) {
       try {
         doc.getSelection?.()?.removeAllRanges?.();
@@ -877,14 +887,26 @@ export const findInPageInDocument = (input: PreviewFindPageInput): PreviewFindPa
       }
     } catch {}
   }
-  if (!doc.getElementById?.(styleId)) {
+  let style: FindStyleLike | null = state?.style ?? null;
+  if (style && style.isConnected === false) {
     try {
-      const style = doc.createElement("style");
-      style.id = styleId;
-      style.textContent = highlightCss;
-      const container = doc.head ?? doc.documentElement;
-      if (container && typeof container.appendChild === "function") container.appendChild(style);
+      style.remove();
     } catch {}
+    style = null;
+  }
+  if (style === null) {
+    try {
+      const created = doc.createElement("style");
+      created.id = styleId;
+      created.textContent = highlightCss;
+      const container = doc.head ?? doc.documentElement;
+      if (container && typeof container.appendChild === "function") {
+        container.appendChild(created);
+        style = created;
+      }
+    } catch {
+      style = null;
+    }
   }
   try {
     const parent = ranges[activeIndex]!.startContainer.parentElement;
@@ -896,19 +918,30 @@ export const findInPageInDocument = (input: PreviewFindPageInput): PreviewFindPa
     ranges,
     activeIndex,
     usedSelection,
+    ...(sessionId === undefined ? {} : { sessionId }),
+    style,
   };
-  return { activeMatchOrdinal: activeIndex + 1, matches: ranges.length };
+  return {
+    activeMatchOrdinal: activeIndex + 1,
+    matches: ranges.length,
+    ...(sessionId === undefined ? {} : { sessionId }),
+  };
 };
 
-export const stopFindInPageInDocument = (): void => {
-  const styleId = "kcode-find-highlight-style";
+export const stopFindInPageInDocument = (input?: unknown): void => {
   const g = globalThis as unknown as FindGlobalLike;
   const doc = g.document;
   const state = g.__kcodeFindInPage;
+  const requested =
+    typeof input === "object" && input !== null && "sessionId" in input
+      ? (input as { readonly sessionId?: unknown }).sessionId
+      : undefined;
+  const sessionId = typeof requested === "string" ? requested : undefined;
+  if (sessionId !== undefined && state !== undefined && state.sessionId !== sessionId) return;
   g.CSS?.highlights?.delete("kcode-find-all");
   g.CSS?.highlights?.delete("kcode-find-active");
-  const style = doc?.getElementById?.(styleId);
-  if (style && typeof style.remove === "function") style.remove();
+  const ownedStyle = state?.style;
+  if (ownedStyle && typeof ownedStyle.remove === "function") ownedStyle.remove();
   if (state?.usedSelection) {
     try {
       doc?.getSelection?.()?.removeAllRanges?.();
