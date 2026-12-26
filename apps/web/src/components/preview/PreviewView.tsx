@@ -208,6 +208,7 @@ export function PreviewView({
 }: Props) {
   const gt = useGT();
   const messages = useMessages();
+  const view = useOwnerWindow();
   const showGatewayHint = usePreviewGatewayHint();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
@@ -429,6 +430,7 @@ export function PreviewView({
     previewCapabilities?.previewScreenshot === true &&
     pdfUrl === null &&
     !showEmptyState;
+  // A pop-out cannot show a desktop-hosted webview; it only offers the way back to the main window.
   const canFindInPage =
     (isServerTab &&
       runtimeTabId !== null &&
@@ -438,6 +440,7 @@ export function PreviewView({
       !showEmptyState &&
       !isUnreachable) ||
     (previewBridge !== null &&
+      view === window &&
       runtimeTabId !== null &&
       desktopOverlay !== null &&
       !isServerTab &&
@@ -1008,7 +1011,6 @@ export function PreviewView({
   }, [runtimeTabId]);
 
   // Subscribe only while visible; ChatView always owns URL-aware toggle-panel handling.
-  const view = useOwnerWindow();
   const onPreviewAction = useEffectEvent(
     (action: Parameters<Parameters<typeof subscribePreviewAction>[0]>[0]) => {
       switch (action) {
