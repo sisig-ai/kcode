@@ -20,6 +20,7 @@ import * as Schema from "effect/Schema";
 import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpEffect from "effect/http/HttpEffect";
 import * as Socket from "effect/socket/Socket";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -134,16 +135,22 @@ class PreviewGatewayTimeoutError extends Schema.TaggedError<PreviewGatewayTimeou
   }
 }
 
+const GATEWAY_RESPONSE_HEADERS = {
+  "cache-control": "private, no-store, no-transform",
+  "x-content-type-options": "nosniff",
+} as const;
+
 // Locally generated answers are authenticated responses too, so caches must never replay them.
 const gatewayText = (body: string, status: number, headers?: Record<string, string>) =>
   HttpServerResponse.text(body, {
     status,
-    headers: {
-      "cache-control": "private, no-store, no-transform",
-      "x-content-type-options": "nosniff",
-      ...headers,
-    },
+    headers: { ...GATEWAY_RESPONSE_HEADERS, ...headers },
   });
+
+// Authentication failures escape the handler and are answered by the router, bypassing gatewayText.
+const appendGatewayResponseHeaders = HttpEffect.appendPreResponseHandler((_request, response) =>
+  Effect.succeed(HttpServerResponse.setHeaders(response, GATEWAY_RESPONSE_HEADERS)),
+);
 
 const isLoopbackUrlHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
@@ -253,13 +260,13 @@ const forwardResponseHeaders = (
     headers[header] = value;
   }
   // Responses are authenticated per session, so shared or browser caches must never replay them.
-  headers["cache-control"] = "private, no-store, no-transform";
+  headers["cache-control"] = GATEWAY_RESPONSE_HEADERS["cache-control"];
   const policy = headers["content-security-policy"];
   headers["content-security-policy"] =
     policy === undefined || policy.trim().length === 0
       ? SANDBOX_CONTENT_SECURITY_POLICY
       : `${policy}, ${SANDBOX_CONTENT_SECURITY_POLICY}`;
-  headers["x-content-type-options"] = "nosniff";
+  headers["x-content-type-options"] = GATEWAY_RESPONSE_HEADERS["x-content-type-options"];
   return headers;
 };
 
@@ -491,6 +498,7 @@ const tunnelErrorResponse = (
 const handle = Effect.fn("PreviewGateway.handle")(function* (
   request: HttpServerRequest.HttpServerRequest,
 ) {
+  yield* appendGatewayResponseHeaders;
   const method = request.method;
   if (!ALLOWED_METHODS.has(method)) {
     return gatewayText("Method Not Allowed", 405);

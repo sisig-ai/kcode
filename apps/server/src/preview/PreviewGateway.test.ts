@@ -185,10 +185,12 @@ it.effect("rejects unauthenticated, wrong-scope, disabled and own-port requests"
 
     const unauthenticated = yield* request(forward);
     expect(unauthenticated.status).toBe(401);
+    expectNoStoreError(unauthenticated);
     yield* readText(unauthenticated);
 
     const wrongScope = yield* request(forward, { headers: { cookie: readOnly.cookie } });
     expect(wrongScope.status).toBe(403);
+    expectNoStoreError(wrongScope);
     yield* readText(wrongScope);
 
     const ownPort = yield* request(
