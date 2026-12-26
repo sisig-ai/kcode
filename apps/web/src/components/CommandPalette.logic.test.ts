@@ -9,6 +9,7 @@ import {
   buildProjectKnowledgeSearchItems,
   buildRootGroups,
   buildThreadActionItems,
+  canFindOnActivePreviewPage,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
   resolveAddProjectEntry,
@@ -533,5 +534,75 @@ describe("suite and wiki search groups", () => {
     });
     expect(groups.map((group) => group.value)).toEqual(["actions", "recent-threads", "suites"]);
     expect(groups.at(-1)?.label).toBe("Suites");
+  });
+});
+
+describe("canFindOnActivePreviewPage", () => {
+  const loadedServerTab = {
+    runtime: "server",
+    navStatus: { _tag: "Success", url: "https://example.com", title: "Example" },
+  } as const;
+  const base = {
+    previewOpen: true,
+    desktopPreviewBridge: false,
+    snapshot: loadedServerTab,
+    serverBrowser: true,
+    previewFindInPage: true,
+  };
+
+  it("allows a loaded server-rendered tab when the server advertises find in page", () => {
+    expect(canFindOnActivePreviewPage(base)).toBe(true);
+  });
+
+  it("hides the action when the preview is closed, not server-rendered, or unsupported", () => {
+    expect(canFindOnActivePreviewPage({ ...base, previewOpen: false })).toBe(false);
+    expect(canFindOnActivePreviewPage({ ...base, previewFindInPage: false })).toBe(false);
+    expect(canFindOnActivePreviewPage({ ...base, serverBrowser: false })).toBe(false);
+    expect(canFindOnActivePreviewPage({ ...base, snapshot: null })).toBe(false);
+    expect(
+      canFindOnActivePreviewPage({
+        ...base,
+        snapshot: { ...loadedServerTab, runtime: "desktop" },
+      }),
+    ).toBe(false);
+    expect(
+      canFindOnActivePreviewPage({
+        ...base,
+        snapshot: { runtime: "server", navStatus: { _tag: "Idle" } },
+      }),
+    ).toBe(false);
+    expect(
+      canFindOnActivePreviewPage({
+        ...base,
+        snapshot: {
+          runtime: "server",
+          navStatus: {
+            _tag: "LoadFailed",
+            url: "https://example.com",
+            title: "Example",
+            code: 500,
+            description: "Failed",
+          },
+        },
+      }),
+    ).toBe(false);
+  });
+
+  it("keeps the desktop preview bridge gate", () => {
+    expect(
+      canFindOnActivePreviewPage({
+        ...base,
+        desktopPreviewBridge: true,
+        snapshot: null,
+        previewFindInPage: false,
+      }),
+    ).toBe(true);
+    expect(
+      canFindOnActivePreviewPage({
+        ...base,
+        desktopPreviewBridge: true,
+        previewOpen: false,
+      }),
+    ).toBe(false);
   });
 });

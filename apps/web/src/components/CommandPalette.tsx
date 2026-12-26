@@ -205,9 +205,10 @@ import {
 import {
   ISSUES_PANEL_REF,
   PULL_REQUESTS_PANEL_REF,
-  selectActiveRightPanel,
+  selectActiveRightPanelSurface,
   useRightPanelStore,
 } from "../rightPanelStore";
+import { useThreadPreviewState } from "../previewStateStore";
 import { getLatestThreadForProject, sortThreads } from "@kcode/client-runtime/state/thread-sort";
 import { effectiveSnoozed } from "@kcode/client-runtime/state/thread-settled";
 import {
@@ -256,6 +257,7 @@ import {
   type AddProjectCloneFlow,
   type AddProjectEnvironmentOption,
   buildPaletteRemoteSourceReadiness,
+  canFindOnActivePreviewPage,
   errorMessage,
   getEnvironmentBrowsePlatform,
   remoteProjectInputPlaceholder,
@@ -958,9 +960,29 @@ function OpenCommandPaletteDialog(props: {
     : activeDraftThread
       ? scopeThreadRef(activeDraftThread.environmentId, activeDraftThread.threadId)
       : null;
-  const activeThreadPreviewOpen = useRightPanelStore(
-    (state) => selectActiveRightPanel(state.byThreadKey, previewPanelThreadRef) === "preview",
+  const activePreviewSurface = useRightPanelStore((state) =>
+    selectActiveRightPanelSurface(state.byThreadKey, previewPanelThreadRef),
   );
+  const activeThreadPreviewOpen = activePreviewSurface?.kind === "preview";
+  const activePreviewState = useThreadPreviewState(
+    activeThreadPreviewOpen ? previewPanelThreadRef : null,
+  );
+  const activePreviewTabId =
+    activePreviewSurface?.kind === "preview"
+      ? (activePreviewSurface.resourceId ?? activePreviewState.activeTabId)
+      : null;
+  const activePreviewSnapshot =
+    activePreviewTabId === null ? null : (activePreviewState.sessions[activePreviewTabId] ?? null);
+  const activePreviewCapabilities = environments.find(
+    (environment) => environment.environmentId === previewPanelThreadRef?.environmentId,
+  )?.serverConfig?.environment.capabilities;
+  const previewFindAvailable = canFindOnActivePreviewPage({
+    previewOpen: activeThreadPreviewOpen,
+    desktopPreviewBridge: previewBridge !== null,
+    snapshot: activePreviewSnapshot,
+    serverBrowser: activePreviewCapabilities?.serverBrowser === true,
+    previewFindInPage: activePreviewCapabilities?.previewFindInPage === true,
+  });
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)
       ?.serverConfig?.threadFind === true;
@@ -1766,7 +1788,7 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
-  if (activeThreadPreviewOpen && previewBridge) {
+  if (previewFindAvailable) {
     actionItems.push({
       kind: "action",
       value: "find-in-browser-page",
@@ -4013,12 +4035,16 @@ function OpenCommandPaletteDialog(props: {
           onClose={() => setBrowserFolderPicker(null)}
           onSelect={(path) => {
             setBrowserFolderPicker(null);
-            setQuery(path);
-            setBrowseGeneration((generation) => generation + 1);
             if (isCloneDestinationStep) {
-              void submitAddProjectCloneFlow(path);
+              void submitAddProjectCloneFlow(
+                getCloneDestinationForPickedFolder({
+                  pickedPath: path,
+                  cloneDirectoryName: pinnedCloneDirectoryName,
+                  caseSensitive: !isWindowsPlatform(browseEnvironmentPlatform),
+                }),
+              );
             } else {
-              void submitBrowseFolder(path);
+              void submitBrowseFolder(path, captureProjectViewClose(), "picked");
             }
           }}
         />

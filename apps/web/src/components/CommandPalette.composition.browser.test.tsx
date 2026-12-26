@@ -39,6 +39,7 @@ const scopes = vi.hoisted(() => ({
         readonly input: { readonly projectId: ProjectId; readonly workspaceRoot: string };
       }) => Promise<{ _tag: "Success"; value: Partial<EnvironmentProject> }>
     >(),
+  startProjectClone: vi.fn(),
   waitForProject: vi.fn<() => Promise<EnvironmentProject | undefined>>(),
 }));
 const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = false) => {
@@ -53,6 +54,10 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
   scopes.addProject.mockReset().mockResolvedValue({
     _tag: "Success",
     value: { id: ProjectId.make("project-cloned") },
+  });
+  scopes.startProjectClone.mockReset().mockResolvedValue({
+    _tag: "Success",
+    value: { projectId: "project-cloned" },
   });
   scopes.isBrowsePending = isBrowsePending;
   scopes.canReadFiles = true;
@@ -101,7 +106,9 @@ vi.mock("../state/use-atom-command", () => ({
         ? scopes.addProject
         : command === projectEnvironment.moveThreadWorkspace
           ? scopes.moveWorkspace
-          : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
+          : command === sourceControlEnvironment.startProjectClone
+            ? scopes.startProjectClone
+            : async () => ({ _tag: "Success", value: { projectId: "project-cloned" } }),
 }));
 vi.mock("../state/use-atom-query-runner", () => ({
   // Doubles as the add-project folder scan, which finds nothing to track.
@@ -236,6 +243,36 @@ it("adds a folder picked with the server folder picker in the browser", async ()
       expect.objectContaining({
         environmentId,
         input: expect.objectContaining({ workspaceRoot: "/workspace/picked" }),
+      }),
+    ),
+  );
+});
+
+it("clones a repository into a folder picked with the browser folder picker", async () => {
+  setup();
+  using _browser = stubGlobal("desktopBridge", undefined);
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Git URL", { exact: true }).click();
+  await page.getByRole("combobox").fill("https://github.com/owner/repo.git");
+  await userEvent.keyboard("{Enter}");
+
+  const browse = page.getByRole("button", { name: "Browse folders…", exact: true });
+  await expect.element(browse).toBeVisible();
+  await act(() => (browse.element() as HTMLButtonElement).click());
+  await expect.element(page.getByRole("dialog", { name: "Add folder" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Folder path" }).fill("/workspace");
+  await act(() =>
+    (
+      page.getByRole("button", { name: "Add folder", exact: true }).element() as HTMLButtonElement
+    ).click(),
+  );
+
+  await vi.waitFor(() =>
+    expect(scopes.startProjectClone).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId,
+        input: expect.objectContaining({ destinationPath: "/workspace/repo" }),
       }),
     ),
   );

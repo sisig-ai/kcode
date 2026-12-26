@@ -34,6 +34,8 @@ import {
   type EnvironmentMachineKind,
   type FilesystemBrowseEntry,
   type KeybindingCommand,
+  type PreviewNavStatus,
+  type PreviewRuntime,
   type SourceControlDiscoveryResult,
   type SourceControlRepositoryInfo,
   THREAD_JUMP_KEYBINDING_COMMANDS,
@@ -1032,6 +1034,30 @@ export function getEnvironmentBrowsePlatform(os: string | null | undefined): str
     return "Linux";
   }
   return typeof navigator === "undefined" ? "" : navigator.platform;
+}
+
+export function canFindOnActivePreviewPage(input: {
+  readonly previewOpen: boolean;
+  readonly desktopPreviewBridge: boolean;
+  readonly snapshot: {
+    readonly runtime?: PreviewRuntime | undefined;
+    readonly navStatus: PreviewNavStatus;
+  } | null;
+  readonly serverBrowser: boolean;
+  readonly previewFindInPage: boolean;
+}): boolean {
+  if (!input.previewOpen) return false;
+  // Desktop keeps its old bridge gate; browsers can only find in a loaded server-rendered tab.
+  if (input.desktopPreviewBridge) return true;
+  const snapshot = input.snapshot;
+  return (
+    snapshot !== null &&
+    snapshot.runtime === "server" &&
+    input.serverBrowser &&
+    input.previewFindInPage &&
+    snapshot.navStatus._tag !== "Idle" &&
+    snapshot.navStatus._tag !== "LoadFailed"
+  );
 }
 
 export interface AddProjectEnvironmentOption {
