@@ -16,6 +16,8 @@ import { resolveEnvironmentUrl } from "@kcode/client-runtime/environment";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
+import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { environmentServerConfigsAtom } from "~/state/server";
 import { readPreparedConnection } from "~/state/session";
 
 export { normalizeHostname, isLocalLoopbackHost } from "@kcode/shared/hostClassification";
@@ -28,7 +30,8 @@ const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   return new URL(connection.httpBaseUrl);
 };
 
-const isWebLoopbackHost = (host: string): boolean => {
+/** Loopback hosts a browser resolves to its own machine: `localhost`, `*.localhost`, loopback IPs and wildcard binds. */
+export const isWebLoopbackHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   return (
     isLocalLoopbackHost(normalized) ||
@@ -37,13 +40,41 @@ const isWebLoopbackHost = (host: string): boolean => {
   );
 };
 
-const resolvePreviewGatewayUrl = (environmentId: EnvironmentId, parsed: URL): string => {
-  const environmentUrl = readEnvironmentUrl(environmentId);
-  const port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+const supportsPreviewGateway = (environmentId: EnvironmentId): boolean =>
+  appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
+    .previewGateway === true;
+
+// A browser reaches a same-origin server's gateway with its own session cookie. A peer-link proxy
+// strips that cookie and forwards no credential for the linked environment, and a cross-origin
+// hosted connection has no cookie to send.
+const previewGatewayUrl = (environmentId: EnvironmentId, parsed: URL): string | null => {
+  if (isElectron || parsed.protocol !== "http:" || !isWebLoopbackHost(parsed.hostname)) return null;
+  const connection = readPreparedConnection(environmentId);
+  if (!connection) return null;
+  let environmentUrl: URL;
+  try {
+    environmentUrl = new URL(connection.httpBaseUrl);
+  } catch {
+    return null;
+  }
+  if (isWebLoopbackHost(environmentUrl.hostname)) return null;
+  if (isPeerLinkProxyUrl(connection.httpBaseUrl)) return null;
+  if (typeof window === "undefined" || environmentUrl.origin !== window.location.origin)
+    return null;
+  if (!supportsPreviewGateway(environmentId)) return null;
+  const port = Number(parsed.port || 80);
   const gatewayPath = `${PREVIEW_GATEWAY_ROUTE_PREFIX}/${port}${
     parsed.pathname.startsWith("/") ? parsed.pathname : `/${parsed.pathname}`
   }${parsed.search}${parsed.hash}`;
   return resolveEnvironmentUrl(environmentUrl.toString(), gatewayPath);
+};
+
+const isLocalWebEnvironment = (httpBaseUrl: string): boolean => {
+  try {
+    return isWebLoopbackHost(new URL(httpBaseUrl).hostname);
+  } catch {
+    return false;
+  }
 };
 
 const resolveEnvironmentPortTarget = (
@@ -105,12 +136,16 @@ const resolveLoopbackUrlOrThrow = (
   const parsed = new URL(normalizedUrl);
   const host = parsed.hostname;
   if (tunnelled) return normalizedUrl;
-  const loopback =
-    webGateway && !isElectron
-      ? isWebLoopbackHost(host)
-      : isLoopbackHost(host) || isWildcardHost(host);
-  if (!loopback) return normalizedUrl;
-  if (webGateway && !isElectron) return resolvePreviewGatewayUrl(environmentId, parsed);
+  if (webGateway && !isElectron) {
+    if (!isWebLoopbackHost(host)) return normalizedUrl;
+    // A server on this machine answers the browser's own loopback directly.
+    const connection = readPreparedConnection(environmentId);
+    if (connection && isLocalWebEnvironment(connection.httpBaseUrl)) return normalizedUrl;
+    const gatewayUrl = previewGatewayUrl(environmentId, parsed);
+    if (gatewayUrl !== null) return gatewayUrl;
+  } else if (!isLoopbackHost(host) && !isWildcardHost(host)) {
+    return normalizedUrl;
+  }
   const target = readPreparedConnection(environmentId)?.target;
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
   return resolveEnvironmentPortTarget(
@@ -144,7 +179,7 @@ const resolveLoopbackUrl = (
 export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, isElectron, false);
 
-/** The URL for the system browser. On the web, loopback URLs go through the environment's preview gateway. */
+/** The URL for the system browser. On the web, loopback URLs go through the environment's preview gateway when eligible. */
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, false, true);
 

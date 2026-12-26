@@ -1,7 +1,5 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope, type EnvironmentId } from "@kcode/contracts";
-import { isWildcardHost } from "@kcode/shared/hostClassification";
-import { isLoopbackHost } from "@kcode/shared/preview";
 import { msg, useMessages } from "gt-react";
 
 import { isElectron } from "~/env";
@@ -17,6 +15,7 @@ import {
 import { useEnvironmentScope } from "~/state/session";
 
 import {
+  isWebLoopbackHost,
   resolveReachableExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
@@ -26,11 +25,29 @@ export function loopbackWebPort(url: string): number | null {
   try {
     const parsed = new URL(url);
     if (parsed.protocol !== "http:" && parsed.protocol !== "https:") return null;
-    if (!isLoopbackHost(parsed.hostname) && !isWildcardHost(parsed.hostname)) return null;
+    if (!isWebLoopbackHost(parsed.hostname)) return null;
     return Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
   } catch {
     return null;
   }
+}
+
+/** Whether a link opens in the in-app preview before the system browser: only in a browser client with a previewable thread. */
+export function prefersInAppPreviewForLoopbackLink(input: {
+  readonly isElectron: boolean;
+  readonly href: string | undefined;
+  readonly hasThread: boolean;
+  readonly canOperatePreview: boolean;
+  readonly previewAvailable: boolean;
+}): boolean {
+  return (
+    !input.isElectron &&
+    input.hasThread &&
+    input.canOperatePreview &&
+    input.previewAvailable &&
+    input.href !== undefined &&
+    loopbackWebPort(input.href) !== null
+  );
 }
 
 /**
@@ -70,7 +87,14 @@ export function useOpenInSystemBrowser(
         ),
       );
     if (!isElectron) {
-      await api.shell.openExternal(resolveReachableExternalServerUrl(environmentId, url));
+      // No forward on the web: use the environment's preview gateway or private address, or refuse.
+      let reachable: string;
+      try {
+        reachable = resolveReachableExternalServerUrl(environmentId, url);
+      } catch {
+        throw unreachable();
+      }
+      await api.shell.openExternal(reachable);
       return;
     }
     if (locality === "local" || !tunnelsLoopback) {

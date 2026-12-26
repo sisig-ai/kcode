@@ -313,6 +313,7 @@ export const make = Effect.gen(function* () {
       serverBrowser: true,
       previewScreenshot: true,
       previewFindInPage: true,
+      previewGateway: true,
       peerLinks: true,
       clientViewState: true,
       clientConnections: true,

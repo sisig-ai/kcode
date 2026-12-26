@@ -1,16 +1,38 @@
 import { EnvironmentId } from "@kcode/contracts";
-import { beforeEach, describe, expect, it, vi } from "vite-plus/test";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
+
+type Capabilities = { readonly previewGateway?: boolean };
+type Config = { readonly environment: { readonly capabilities: Capabilities } };
 
 const readPreparedConnection = vi.fn();
 const env = vi.hoisted(() => ({ isElectron: false }));
+const serverConfigs = vi.hoisted(() => ({ value: new Map<string, Config>() }));
 
 vi.mock("~/state/session", () => ({ readPreparedConnection }));
 vi.mock("~/env", () => env);
+vi.mock("~/state/server", () => ({ environmentServerConfigsAtom: {} }));
+vi.mock("~/rpc/atomRegistry", () => ({
+  appAtomRegistry: { get: () => serverConfigs.value },
+}));
+
+const setWindowOrigin = (origin: string) => {
+  vi.stubGlobal("window", { location: { origin } });
+};
+
+const advertisePreviewGateway = (environmentId: string, previewGateway = true) => {
+  serverConfigs.value.set(environmentId, { environment: { capabilities: { previewGateway } } });
+};
 
 describe("browser target resolver", () => {
   beforeEach(() => {
     readPreparedConnection.mockReset();
     env.isElectron = false;
+    serverConfigs.value = new Map();
+    setWindowOrigin("https://relay.example.com");
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
   });
 
   it("keeps discovered loopback addresses unchanged for the server browser", async () => {
@@ -21,11 +43,12 @@ describe("browser target resolver", () => {
     ).toBe("http://localhost:5173");
   });
 
-  it("routes web system-browser loopback URLs through the preview gateway", async () => {
+  it("routes same-origin http loopback URLs through the preview gateway when advertised", async () => {
     const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
       await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-1");
-    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com" });
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com/" });
+    advertisePreviewGateway(environmentId);
     expect(resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
       "https://relay.example.com/api/preview/forward/3000/docs",
     );
@@ -35,64 +58,165 @@ describe("browser target resolver", () => {
     expect(resolveExternalServerUrl(environmentId, "http://app.localhost:5173/x?y=1#z")).toBe(
       "https://relay.example.com/api/preview/forward/5173/x?y=1#z",
     );
-    readPreparedConnection.mockReturnValue(undefined);
-    expect(() =>
-      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
-    ).toThrow();
-    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
-    expect(
-      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs?x=1#top"),
-    ).toBe("http://192.168.1.25:3773/api/preview/forward/3000/docs?x=1#top");
-    expect(resolveReachableExternalServerUrl(environmentId, "http://[::]:8000/")).toBe(
-      "http://192.168.1.25:3773/api/preview/forward/8000/",
-    );
-  });
-
-  it("builds gateway URLs under a linked environment's peer proxy path", async () => {
-    const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
-      await import("./browserTargetResolver");
-    const environmentId = EnvironmentId.make("environment-b");
-    readPreparedConnection.mockReturnValue({
-      httpBaseUrl: "https://app.example/api/links/proxy/environment-b/",
-    });
-    expect(resolveExternalServerUrl(environmentId, "http://localhost:5173/app?x=1#top")).toBe(
-      "https://app.example/api/links/proxy/environment-b/api/preview/forward/5173/app?x=1#top",
-    );
-    expect(resolveReachableExternalServerUrl(environmentId, "localhost:5173")).toBe(
-      "https://app.example/api/links/proxy/environment-b/api/preview/forward/5173/",
-    );
-    expect(resolveExternalServerUrl(environmentId, "https://example.com/app")).toBe(
-      "https://example.com/app",
-    );
-    expect(resolveExternalServerUrl(environmentId, "http://127.0.0.1:3000")).toBe(
-      "https://app.example/api/links/proxy/environment-b/api/preview/forward/3000/",
-    );
-  });
-
-  it("maps discovered loopback servers onto a remote environment host", async () => {
-    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
-    const { resolveDiscoveredServerUrl } = await import("./browserTargetResolver");
-    expect(
-      resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:3000/app"),
-    ).toBe("http://192.168.1.25:3000/app");
-  });
-
-  it("routes explicit loopback hosts through the preview gateway on the web", async () => {
-    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
-    const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");
-    const environmentId = EnvironmentId.make("environment-1");
     expect(
       resolveReachableExternalServerUrl(environmentId, "http://127.0.0.1:8081/config?q=1#top"),
-    ).toBe("http://127.0.0.1:3773/api/preview/forward/8081/config?q=1#top");
+    ).toBe("https://relay.example.com/api/preview/forward/8081/config?q=1#top");
     expect(resolveReachableExternalServerUrl(environmentId, "http://[::1]:8081/config")).toBe(
-      "http://127.0.0.1:3773/api/preview/forward/8081/config",
+      "https://relay.example.com/api/preview/forward/8081/config",
     );
     expect(resolveReachableExternalServerUrl(environmentId, "http://0.0.0.0:8081/config")).toBe(
-      "http://127.0.0.1:3773/api/preview/forward/8081/config",
+      "https://relay.example.com/api/preview/forward/8081/config",
     );
     expect(resolveReachableExternalServerUrl(environmentId, "https://example.com/config")).toBe(
       "https://example.com/config",
     );
+  });
+
+  it("keeps the previous behavior when the server does not advertise the preview gateway", async () => {
+    const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com/" });
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "http://localhost:3000/docs",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
+    advertisePreviewGateway(environmentId, false);
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "http://localhost:3000/docs",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
+  });
+
+  it("does not build gateway URLs under a linked environment's peer proxy path", async () => {
+    const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-b");
+    setWindowOrigin("https://app.example");
+    readPreparedConnection.mockReturnValue({
+      httpBaseUrl: "https://app.example/api/links/proxy/environment-b/",
+    });
+    advertisePreviewGateway(environmentId);
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:5173/app?x=1#top")).toBe(
+      "http://localhost:5173/app?x=1#top",
+    );
+    expect(() => resolveReachableExternalServerUrl(environmentId, "localhost:5173")).toThrow();
+    expect(resolveExternalServerUrl(environmentId, "http://app.localhost:5173/x")).toBe(
+      "http://app.localhost:5173/x",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://app.localhost:5173/x"),
+    ).toThrow();
+    expect(resolveExternalServerUrl(environmentId, "https://example.com/app")).toBe(
+      "https://example.com/app",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://127.0.0.1:3000"),
+    ).toThrow();
+  });
+
+  it("does not use the gateway for a cross-origin hosted connection", async () => {
+    const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-hosted");
+    setWindowOrigin("https://app.kcode.local");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://environment.example.test/" });
+    advertisePreviewGateway(environmentId);
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "http://localhost:3000/docs",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
+  });
+
+  it("never gateway-encodes https loopback URLs", async () => {
+    const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    setWindowOrigin("http://192.168.1.25:3773");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
+    advertisePreviewGateway(environmentId);
+    expect(resolveReachableExternalServerUrl(environmentId, "https://localhost:8443/x")).toBe(
+      "https://192.168.1.25:8443/x",
+    );
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "http://192.168.1.25:3773/api/preview/forward/3000/docs",
+    );
+  });
+
+  it("returns normalized URLs directly for a server on this machine", async () => {
+    const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    setWindowOrigin("http://127.0.0.1:3773");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://127.0.0.1:3773" });
+    advertisePreviewGateway(environmentId);
+    expect(
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:8081/config?q=1#top"),
+    ).toBe("http://localhost:8081/config?q=1#top");
+    expect(resolveReachableExternalServerUrl(environmentId, "http://[::1]:8081/config")).toBe(
+      "http://[::1]:8081/config",
+    );
+    expect(resolveReachableExternalServerUrl(environmentId, "http://0.0.0.0:8081/config")).toBe(
+      "http://0.0.0.0:8081/config",
+    );
+    expect(resolveExternalServerUrl(environmentId, "http://app.localhost:5173/x")).toBe(
+      "http://app.localhost:5173/x",
+    );
+    expect(resolveReachableExternalServerUrl(environmentId, "https://example.com/config")).toBe(
+      "https://example.com/config",
+    );
+  });
+
+  it("maps loopback URLs to a private-network environment host without the gateway", async () => {
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "http://192.168.1.25:3773" });
+    const { resolveDiscoveredServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    expect(
+      resolveDiscoveredServerUrl(EnvironmentId.make("environment-1"), "localhost:3000/app"),
+    ).toBe("http://192.168.1.25:3000/app");
+    expect(
+      resolveReachableExternalServerUrl(
+        EnvironmentId.make("environment-1"),
+        "http://localhost:3000/docs?x=1#top",
+      ),
+    ).toBe("http://192.168.1.25:3000/docs?x=1#top");
+    expect(
+      resolveReachableExternalServerUrl(EnvironmentId.make("environment-1"), "http://[::]:8000/"),
+    ).toBe("http://192.168.1.25:8000/");
+  });
+
+  it("recognizes every web loopback host the resolver and link interception share", async () => {
+    const { isWebLoopbackHost } = await import("./browserTargetResolver");
+    for (const host of [
+      "localhost",
+      "LOCALHOST.",
+      "app.localhost",
+      "a.b.localhost",
+      "127.0.0.1",
+      "127.4.5.6",
+      "::1",
+      "[::1]",
+      "0.0.0.0",
+      "::",
+      "[::]",
+    ]) {
+      expect(isWebLoopbackHost(host)).toBe(true);
+    }
+    for (const host of [
+      "example.com",
+      "localhost.example.com",
+      "app.localhost.example.com",
+      "192.168.1.25",
+      "10.0.0.1",
+    ]) {
+      expect(isWebLoopbackHost(host)).toBe(false);
+    }
   });
 
   it("keeps localhost for servers on the desktop's own WSL or primary backend", async () => {
@@ -128,6 +252,32 @@ describe("browser target resolver", () => {
       expect(
         resolveExternalServerUrl(EnvironmentId.make("environment-1"), "http://[::1]:8081/config"),
       ).toBe("http://localhost:8081/config");
+    } finally {
+      env.isElectron = false;
+    }
+  });
+
+  it("leaves desktop resolution unchanged even when the gateway capability is advertised", async () => {
+    const { resolveExternalServerUrl } = await import("./browserTargetResolver");
+    env.isElectron = true;
+    try {
+      const environmentId = EnvironmentId.make("environment-1");
+      setWindowOrigin("http://127.0.0.1:3773");
+      advertisePreviewGateway(environmentId);
+      readPreparedConnection.mockReturnValue({
+        httpBaseUrl: "http://127.0.0.1:3773",
+        target: { _tag: "PrimaryConnectionTarget" },
+      });
+      expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+        "http://localhost:3000/docs",
+      );
+      readPreparedConnection.mockReturnValue({
+        httpBaseUrl: "http://192.168.1.25:3773",
+        target: { _tag: "BearerConnectionTarget", connectionId: "saved:remote" },
+      });
+      expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+        "http://192.168.1.25:3000/docs",
+      );
     } finally {
       env.isElectron = false;
     }

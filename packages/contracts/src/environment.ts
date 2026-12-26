@@ -202,6 +202,8 @@ export const ExecutionEnvironmentCapabilities = Schema.Struct({
   previewScreenshot: Schema.optionalKey(Schema.Boolean),
   /** Serves preview.findInPage and preview.stopFindInPage for server-browser tabs. */
   previewFindInPage: Schema.optionalKey(Schema.Boolean),
+  /** Serves the `/api/preview/forward` loopback preview gateway. */
+  previewGateway: Schema.optionalKey(Schema.Boolean),
   /** Server links to other environments (`PeerLink`) and its agents can work
       in them. Absent on servers from before linking, which clients must not
       offer linking for. */

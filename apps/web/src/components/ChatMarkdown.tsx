@@ -204,7 +204,11 @@ import {
 } from "~/lib/openPullRequestLink";
 import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
-import { loopbackWebPort, useOpenInSystemBrowser } from "../browser/useOpenInSystemBrowser";
+import {
+  loopbackWebPort,
+  prefersInAppPreviewForLoopbackLink,
+  useOpenInSystemBrowser,
+} from "../browser/useOpenInSystemBrowser";
 import { writeTextToClipboard } from "../hooks/useCopyToClipboard";
 import { isPreviewAvailableFor } from "../browser/previewRuntime";
 import { isPreviewSupportedInRuntime } from "../previewStateStore";
@@ -1783,8 +1787,16 @@ const CHAT_MARKDOWN_COMPONENTS = {
                   if (target !== null) preloadPullRequestDetailPanel();
                 }
               : undefined;
-      const canOpenInPreview =
-        canOperatePreview && Boolean(threadRef && isPreviewAvailableFor(threadRef.environmentId));
+      const previewAvailable =
+        threadRef !== undefined && isPreviewAvailableFor(threadRef.environmentId);
+      const canOpenInPreview = canOperatePreview && previewAvailable;
+      const opensLoopbackInPreview = prefersInAppPreviewForLoopbackLink({
+        isElectron,
+        href,
+        hasThread: threadRef !== undefined,
+        canOperatePreview,
+        previewAvailable,
+      });
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
       const link = (
         <a
@@ -1864,7 +1876,21 @@ const CHAT_MARKDOWN_COMPONENTS = {
               ) {
                 event.preventDefault();
                 event.stopPropagation();
-                void openExternalLink(href);
+                if (opensLoopbackInPreview) {
+                  // The environment's loopback is another machine's; try the in-app preview first.
+                  void openExternalLinkInPreview(href).then((result) => {
+                    if (result._tag === "Success") return;
+                    if (!isAtomCommandInterrupted(result)) {
+                      reportMarkdownActionFailure(
+                        { operation: "open-link-in-preview", target: href },
+                        result.cause,
+                      );
+                    }
+                    void openExternalLink(href);
+                  });
+                } else {
+                  void openExternalLink(href);
+                }
               }
               return;
             }
