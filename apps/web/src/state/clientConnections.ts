@@ -1,7 +1,7 @@
 import {
   createClientConnectionsEnvironmentAtoms,
   offersClientConnections,
-} from "../../../../packages/client-runtime/src/state/clientConnections.ts";
+} from "@kcode/client-runtime/state/clientConnections";
 import type { ClientConnectionSummary, EnvironmentId } from "@kcode/contracts";
 
 import { connectionAtomRuntime } from "../connection/runtime";
@@ -11,7 +11,7 @@ import { useEnvironmentQuery } from "./query";
 export {
   sharedClientConnections,
   unshareClientConnectionRequest,
-} from "../../../../packages/client-runtime/src/state/clientConnections.ts";
+} from "@kcode/client-runtime/state/clientConnections";
 
 export const clientConnectionsEnvironment =
   createClientConnectionsEnvironmentAtoms(connectionAtomRuntime);

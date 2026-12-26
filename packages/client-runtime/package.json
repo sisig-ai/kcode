@@ -331,6 +331,10 @@
       "types": "./src/delayedStatus.ts",
       "default": "./src/delayedStatus.ts"
     },
+    "./state/clientConnections": {
+      "types": "./src/state/clientConnections.ts",
+      "default": "./src/state/clientConnections.ts"
+    },
     "./state/connections": {
       "types": "./src/state/connections.ts",
       "default": "./src/state/connections.ts"
