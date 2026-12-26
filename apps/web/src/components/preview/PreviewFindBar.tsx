@@ -121,9 +121,6 @@ function previewFindStopInput(
   return { threadId, tabId, ...(sessionId !== null ? { sessionId } : {}) };
 }
 
-// The server contract gains the expected session id for steps; intersect until the schema carries it.
-type FindInputWithSession = PreviewFindInPageInput & { readonly sessionId?: string };
-
 function previewFindFailure(
   outcome: Parameters<typeof atomCommandFailureMessage>[0],
   resolve: MessageResolver,
@@ -203,7 +200,7 @@ function ServerPreviewFindBar({
     stoppedRef.current = false;
     dispatch({ type: "start", sequence, newSession: options.newSession });
     const expectedSessionId = options.newSession ? null : findState.sessionId;
-    const input: FindInputWithSession = {
+    const input: PreviewFindInPageInput = {
       threadId,
       tabId: previewTabId,
       text,
