@@ -1045,6 +1045,7 @@ export function canFindOnActivePreviewPage(input: {
   } | null;
   readonly serverBrowser: boolean;
   readonly previewFindInPage: boolean;
+  readonly pdf: boolean;
 }): boolean {
   if (!input.previewOpen) return false;
   // Desktop keeps its old bridge gate; browsers can only find in a loaded server-rendered tab.
@@ -1055,6 +1056,7 @@ export function canFindOnActivePreviewPage(input: {
     snapshot.runtime === "server" &&
     input.serverBrowser &&
     input.previewFindInPage &&
+    !input.pdf &&
     snapshot.navStatus._tag !== "Idle" &&
     snapshot.navStatus._tag !== "LoadFailed"
   );

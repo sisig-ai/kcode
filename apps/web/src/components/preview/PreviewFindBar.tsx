@@ -15,6 +15,7 @@ import { FindBar } from "../FindBar";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
+  canStepPreviewFind,
   INITIAL_PREVIEW_FIND_SEARCH,
   mergePreviewFindResult,
   previewFindCountLabel,
@@ -187,8 +188,10 @@ function ServerPreviewFindBar({
     // Never send an unscoped stop: it would clear another viewer's search.
     stopSession(sessionId);
   });
-  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- stops the server find session when the find bar unmounts
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- stops the server find session when the find bar unmounts; Strict Mode replays setup after cleanup, so reset the closed flag
   useEffect(() => {
+    closedRef.current = false;
+    stoppedRef.current = false;
     return () => {
       closedRef.current = true;
       stop();
@@ -254,7 +257,7 @@ function ServerPreviewFindBar({
   };
 
   const step = (forward: boolean) => {
-    if (query.length === 0) return;
+    if (!canStepPreviewFind(findState, query)) return;
     search(query, { forward, newSession: false });
   };
 

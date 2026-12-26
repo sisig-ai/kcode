@@ -105,7 +105,9 @@ describe("browser target resolver", () => {
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com/" });
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
-    ).toThrow();
+    ).toThrow(
+      "This environment's port cannot be reached from here. Open it in the in-app preview instead.",
+    );
     advertisePreviewGateway(environmentId, { previewGateway: false });
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),

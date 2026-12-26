@@ -15,6 +15,8 @@ import {
 
 import { isPeerLinkProxyUrl, type ConnectionTarget } from "@kcode/client-runtime/connection";
 import { resolveEnvironmentUrl } from "@kcode/client-runtime/environment";
+import { translatableError } from "@kcode/client-runtime/errors";
+import { msg } from "gt-react";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
@@ -113,8 +115,10 @@ const resolveEnvironmentPortTarget = (
   sourceUrl?: URL,
 ): PreviewUrlResolution => {
   if (isPeerLinkProxyUrl(environmentUrl.href) || !isPrivateNetworkHost(environmentUrl.hostname)) {
-    throw new Error(
-      "This environment's port cannot be reached from here. Open it in the in-app preview instead.",
+    throw translatableError(
+      msg(
+        "This environment's port cannot be reached from here. Open it in the in-app preview instead.",
+      ),
     );
   }
   const protocol = target.protocol ?? "http";

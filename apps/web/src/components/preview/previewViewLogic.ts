@@ -1,5 +1,22 @@
-import type { PreviewRuntime, PreviewSessionSnapshot } from "@kcode/contracts";
+import type { PreviewNavStatus, PreviewRuntime, PreviewSessionSnapshot } from "@kcode/contracts";
+import { previewPdfAssetUrl } from "@kcode/shared/preview";
 import { base64Bytes } from "~/lib/base64";
+
+export function previewPdfUrl(
+  navStatus: PreviewNavStatus,
+  environmentHttpBaseUrl: string | null,
+): string | null {
+  return navStatus._tag === "Success"
+    ? previewPdfAssetUrl(navStatus.url, environmentHttpBaseUrl)
+    : null;
+}
+
+export function isServerPreviewPdf(
+  navStatus: PreviewNavStatus,
+  environmentHttpBaseUrl: string | null,
+): boolean {
+  return previewPdfUrl(navStatus, environmentHttpBaseUrl) !== null;
+}
 
 export function legacyDesktopTabMoveTarget(input: {
   readonly hasPreviewBridge: boolean;

@@ -102,6 +102,7 @@ import { openThreadFind } from "./chat/threadFindStore";
 import { preloadThreadPullRequestsPanel } from "./chat/rightPanelSurfacePreload";
 import { dispatchPreviewAction } from "./preview/previewActionBus";
 import { previewBridge } from "./preview/previewBridge";
+import { isServerPreviewPdf } from "./preview/previewViewLogic";
 import {
   useDeferredValue,
   useEffect,
@@ -161,6 +162,7 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
   readEnvironmentProviders,
+  useEnvironmentHttpBaseUrl,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
@@ -974,6 +976,12 @@ function OpenCommandPaletteDialog(props: {
       : null;
   const activePreviewSnapshot =
     activePreviewTabId === null ? null : (activePreviewState.sessions[activePreviewTabId] ?? null);
+  const activePreviewHttpBaseUrl = useEnvironmentHttpBaseUrl(
+    previewPanelThreadRef?.environmentId ?? null,
+  );
+  const activePreviewPdf =
+    activePreviewSnapshot !== null &&
+    isServerPreviewPdf(activePreviewSnapshot.navStatus, activePreviewHttpBaseUrl);
   const activePreviewCapabilities = environments.find(
     (environment) => environment.environmentId === previewPanelThreadRef?.environmentId,
   )?.serverConfig?.environment.capabilities;
@@ -983,6 +991,7 @@ function OpenCommandPaletteDialog(props: {
     snapshot: activePreviewSnapshot,
     serverBrowser: activePreviewCapabilities?.serverBrowser === true,
     previewFindInPage: activePreviewCapabilities?.previewFindInPage === true,
+    pdf: activePreviewPdf,
   });
   const supportsThreadFind =
     environments.find((environment) => environment.environmentId === activeThread?.environmentId)

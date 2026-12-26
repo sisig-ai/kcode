@@ -22,6 +22,7 @@ import {
   resolveReachableExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "../../browser/browserTargetResolver";
+import { usePreviewGatewayHint } from "../../browser/useOpenInSystemBrowser";
 import { readLocalApi } from "../../localApi";
 import { cn, isMacPlatform } from "../../lib/utils";
 import { useThreadDiscoveredPorts } from "../../portDiscoveryState";
@@ -90,6 +91,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
   const [stoppingKey, setStoppingKey] = useState<string | null>(null);
   const [forwardingPort, setForwardingPort] = useState<number | null>(null);
   const [visibleCount, setVisibleCount] = useState(SERVER_PAGE_COUNT);
+  const showGatewayHint = usePreviewGatewayHint();
 
   if (servers.length === 0) return null;
   const externalClickLabel = isMacPlatform(navigator.platform) ? "⌘-click" : "Ctrl-click";
@@ -147,6 +149,7 @@ function ThreadServersList(props: ThreadServersPanelProps) {
         );
         return;
       }
+      showGatewayHint(url);
       await readLocalApi()
         ?.shell.openExternal(url)
         .catch((error: unknown) => reportFailure(gt`Unable to open in browser`, error));

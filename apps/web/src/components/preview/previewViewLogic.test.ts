@@ -1,6 +1,10 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { legacyDesktopTabMoveTarget, previewScreenshotFile } from "./previewViewLogic";
+import {
+  isServerPreviewPdf,
+  legacyDesktopTabMoveTarget,
+  previewScreenshotFile,
+} from "./previewViewLogic";
 
 describe("preview view fallbacks", () => {
   it("offers moving a desktop-runtime tab to a server browser only in the web app", () => {
@@ -36,6 +40,26 @@ describe("preview view fallbacks", () => {
     expect(
       legacyDesktopTabMoveTarget({ hasPreviewBridge: false, serverBrowser: true, snapshot: null }),
     ).toBeNull();
+  });
+
+  it("recognizes an embedded PDF served from the environment's assets", () => {
+    expect(
+      isServerPreviewPdf(
+        {
+          _tag: "Success",
+          url: "https://relay.example.com/api/assets/report.pdf",
+          title: "Report",
+        },
+        "https://relay.example.com",
+      ),
+    ).toBe(true);
+    expect(
+      isServerPreviewPdf(
+        { _tag: "Success", url: "https://relay.example.com/docs", title: "Docs" },
+        "https://relay.example.com",
+      ),
+    ).toBe(false);
+    expect(isServerPreviewPdf({ _tag: "Idle" }, "https://relay.example.com")).toBe(false);
   });
 
   it("builds a PNG file from the server screenshot payload", async () => {

@@ -590,6 +590,7 @@ describe("canFindOnActivePreviewPage", () => {
     snapshot: loadedServerTab,
     serverBrowser: true,
     previewFindInPage: true,
+    pdf: false,
   };
 
   it("allows a loaded server-rendered tab when the server advertises find in page", () => {
@@ -601,6 +602,7 @@ describe("canFindOnActivePreviewPage", () => {
     expect(canFindOnActivePreviewPage({ ...base, previewFindInPage: false })).toBe(false);
     expect(canFindOnActivePreviewPage({ ...base, serverBrowser: false })).toBe(false);
     expect(canFindOnActivePreviewPage({ ...base, snapshot: null })).toBe(false);
+    expect(canFindOnActivePreviewPage({ ...base, pdf: true })).toBe(false);
     expect(
       canFindOnActivePreviewPage({
         ...base,

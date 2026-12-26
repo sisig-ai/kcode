@@ -56,6 +56,17 @@ export type PreviewFindSearchEvent =
     }
   | { readonly type: "stop"; readonly sequence: number };
 
+/** A step reuses the session this bar already owns; without one the server would adopt any session. */
+export function canStepPreviewFind(state: PreviewFindSearchState, query: string): boolean {
+  return (
+    query.length > 0 &&
+    state.error === null &&
+    state.sessionId !== null &&
+    state.result !== null &&
+    state.result.matches > 0
+  );
+}
+
 export function reducePreviewFindSearch(
   state: PreviewFindSearchState,
   event: PreviewFindSearchEvent,

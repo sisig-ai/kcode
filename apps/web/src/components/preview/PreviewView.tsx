@@ -28,7 +28,6 @@ import {
   normalizePreviewUrl,
   isPreviewUrlNormalizationError,
   resolveAddressBarInput,
-  previewPdfAssetUrl,
   resolveSearchUrlTemplate,
 } from "@kcode/shared/preview";
 import { msg, T, useGT, useMessages } from "gt-react";
@@ -108,7 +107,11 @@ import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
 import { PreviewFindBar } from "./PreviewFindBar";
-import { legacyDesktopTabMoveTarget, previewScreenshotFile } from "./previewViewLogic";
+import {
+  legacyDesktopTabMoveTarget,
+  previewPdfUrl,
+  previewScreenshotFile,
+} from "./previewViewLogic";
 import {
   findActiveBrowserRecordingRuntimeTabId,
   isBrowserRecordingStartCancelledError,
@@ -281,8 +284,7 @@ export function PreviewView({
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const navStatus = previewNavStatus(snapshot, desktopOverlay);
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
-  const pdfUrl =
-    navStatus._tag === "Success" ? previewPdfAssetUrl(url, environmentHttpBaseUrl) : null;
+  const pdfUrl = previewPdfUrl(navStatus, environmentHttpBaseUrl);
   const loading = desktopOverlay?.loading ?? navStatus._tag === "Loading";
   const canGoBack = desktopOverlay?.canGoBack ?? snapshot?.canGoBack ?? false;
   const canGoForward = desktopOverlay?.canGoForward ?? snapshot?.canGoForward ?? false;

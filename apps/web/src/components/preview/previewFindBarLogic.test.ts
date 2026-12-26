@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 
 import {
+  canStepPreviewFind,
   INITIAL_PREVIEW_FIND_SEARCH,
   mergePreviewFindResult,
   previewFindCountLabel,
@@ -63,6 +64,35 @@ describe("preview find search state", () => {
       error: null,
       sessionId: null,
     });
+  });
+
+  it("allows stepping only with a live session and matches", () => {
+    expect(canStepPreviewFind(searched, "needle")).toBe(true);
+    expect(canStepPreviewFind(started, "needle")).toBe(false);
+    expect(canStepPreviewFind(searched, "")).toBe(false);
+    expect(
+      canStepPreviewFind(
+        reducePreviewFindSearch(searched, {
+          type: "result",
+          sequence: 1,
+          activeMatchOrdinal: 0,
+          matches: 0,
+          sessionId: "session-1",
+        }),
+        "needle",
+      ),
+    ).toBe(false);
+    expect(
+      canStepPreviewFind(
+        reducePreviewFindSearch(searched, {
+          type: "failure",
+          sequence: 1,
+          message: "Another viewer started a new search",
+          clearSession: true,
+        }),
+        "needle",
+      ),
+    ).toBe(false);
   });
 
   it("keeps the count and session while a step runs", () => {
