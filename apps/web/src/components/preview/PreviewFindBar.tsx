@@ -19,8 +19,10 @@ import {
   INITIAL_PREVIEW_FIND_SEARCH,
   mergePreviewFindResult,
   previewFindCountLabel,
+  PreviewFindQueue,
   reducePreviewFindSearch,
   type PreviewFindCounter,
+  type PreviewFindRequest,
 } from "./previewFindBarLogic";
 import { previewBridge } from "./previewBridge";
 
@@ -172,79 +174,103 @@ function ServerPreviewFindBar({
   const ownedSessionRef = useRef<string | null>(null);
   const stoppedRef = useRef(false);
   const closedRef = useRef(false);
-  const stopSession = useEffectEvent((sessionId: string | null) => {
+  // Scheduling is per mounted bar so a closed bar's pending search never shares a reopened bar's result.
+  const queueRef = useRef(new PreviewFindQueue());
+  const stopSession = (sessionId: string | null) => {
     if (sessionId === null) return;
     void stopFindInPage({
       environmentId,
       input: previewFindStopInput(threadId, previewTabId, sessionId),
     }).catch(() => undefined);
-  });
-  const stop = useEffectEvent(() => {
+  };
+  const stop = () => {
     const sequence = (requestSequence.current += 1);
-    const sessionId = ownedSessionRef.current ?? findState.sessionId;
+    const sessionId = ownedSessionRef.current ?? null;
     ownedSessionRef.current = null;
     stoppedRef.current = true;
+    queueRef.current.dropPending();
     dispatch({ type: "stop", sequence });
     // Never send an unscoped stop: it would clear another viewer's search.
     stopSession(sessionId);
+  };
+  const runFindRequest = async (request: PreviewFindRequest) => {
+    if (closedRef.current) return;
+    const expectedSessionId = request.newSession ? null : ownedSessionRef.current;
+    const input: PreviewFindInPageInput = {
+      threadId,
+      tabId: previewTabId,
+      text: request.text,
+      forward: request.forward,
+      newSession: request.newSession,
+      ...(expectedSessionId === null ? {} : { sessionId: expectedSessionId }),
+    };
+    const outcome = await findInPage({ environmentId, input }).catch(() => null);
+    if (outcome === null) return;
+    if (outcome._tag === "Success") {
+      const sessionId = outcome.value.sessionId ?? null;
+      if (closedRef.current) {
+        stopSession(sessionId);
+        return;
+      }
+      if (request.sequence !== requestSequence.current) {
+        if (stoppedRef.current) stopSession(sessionId);
+        return;
+      }
+      if (sessionId !== null) ownedSessionRef.current = sessionId;
+      dispatch({
+        type: "result",
+        sequence: request.sequence,
+        activeMatchOrdinal: outcome.value.activeMatchOrdinal,
+        matches: outcome.value.matches,
+        sessionId: outcome.value.sessionId,
+      });
+      return;
+    }
+    if (isAtomCommandInterrupted(outcome)) return;
+    if (closedRef.current || request.sequence !== requestSequence.current) return;
+    const failure = previewFindFailure(outcome, m);
+    if (failure.stale) ownedSessionRef.current = null;
+    dispatch({
+      type: "failure",
+      sequence: request.sequence,
+      message: failure.message,
+      clearSession: failure.stale,
+    });
+  };
+  const drainFindRequests = async () => {
+    do {
+      let next = queueRef.current.take();
+      while (next !== null && !closedRef.current) {
+        await runFindRequest(next);
+        next = queueRef.current.take();
+      }
+    } while (queueRef.current.finish() && !closedRef.current);
+  };
+  const stopOnUnmount = useEffectEvent(() => {
+    closedRef.current = true;
+    stop();
   });
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- stops the server find session when the find bar unmounts; Strict Mode replays setup after cleanup, so reset the closed flag
   useEffect(() => {
     closedRef.current = false;
     stoppedRef.current = false;
-    return () => {
-      closedRef.current = true;
-      stop();
-    };
+    return () => stopOnUnmount();
   }, []);
 
   const search = (text: string, options: { forward: boolean; newSession: boolean }) => {
     const sequence = (requestSequence.current += 1);
     stoppedRef.current = false;
     dispatch({ type: "start", sequence, newSession: options.newSession });
-    const expectedSessionId = options.newSession ? null : findState.sessionId;
-    const input: PreviewFindInPageInput = {
-      threadId,
-      tabId: previewTabId,
-      text,
-      forward: options.forward,
-      newSession: options.newSession,
-      ...(expectedSessionId === null ? {} : { sessionId: expectedSessionId }),
-    };
-    void findInPage({ environmentId, input }).then(
-      (outcome) => {
-        if (outcome._tag === "Success") {
-          const sessionId = outcome.value.sessionId ?? null;
-          if (closedRef.current) {
-            stopSession(sessionId);
-            return;
-          }
-          if (sequence !== requestSequence.current) {
-            if (stoppedRef.current) stopSession(sessionId);
-            return;
-          }
-          if (sessionId !== null) ownedSessionRef.current = sessionId;
-          dispatch({
-            type: "result",
-            sequence,
-            activeMatchOrdinal: outcome.value.activeMatchOrdinal,
-            matches: outcome.value.matches,
-            sessionId: outcome.value.sessionId,
-          });
-        } else if (!isAtomCommandInterrupted(outcome)) {
-          if (closedRef.current || sequence !== requestSequence.current) return;
-          const failure = previewFindFailure(outcome, m);
-          if (failure.stale) ownedSessionRef.current = null;
-          dispatch({
-            type: "failure",
-            sequence,
-            message: failure.message,
-            clearSession: failure.stale,
-          });
-        }
-      },
-      () => undefined,
-    );
+    if (
+      queueRef.current.enqueue({
+        sequence,
+        text,
+        forward: options.forward,
+        newSession: options.newSession,
+      })
+    ) {
+      void drainFindRequests();
+    }
   };
 
   const handleQueryChange = (next: string) => {
@@ -271,7 +297,7 @@ function ServerPreviewFindBar({
         query={query}
         countLabel={previewFindCountLabel(query, count, error)}
         noResults={hasQuery && error === null && count !== null && count.matches === 0}
-        navigationDisabled={error !== null || !count || count.matches === 0}
+        navigationDisabled={!canStepPreviewFind(findState, query)}
         focusRequestId={focusRequestId}
         onQueryChange={handleQueryChange}
         onStep={step}

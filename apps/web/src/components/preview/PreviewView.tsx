@@ -427,6 +427,7 @@ export function PreviewView({
     isServerTab &&
     serverBrowser &&
     previewCapabilities?.previewScreenshot === true &&
+    pdfUrl === null &&
     !showEmptyState;
   const canFindInPage =
     (isServerTab &&

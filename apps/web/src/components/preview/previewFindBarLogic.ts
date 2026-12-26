@@ -25,6 +25,45 @@ export function previewFindCountLabel(
   return `${result.matches === 0 ? 0 : result.active}/${result.matches}`;
 }
 
+export interface PreviewFindRequest {
+  readonly sequence: number;
+  readonly text: string;
+  readonly forward: boolean;
+  readonly newSession: boolean;
+}
+
+/** Per-bar search scheduling: coalesces typing while a request is in flight. */
+export class PreviewFindQueue {
+  private pending: PreviewFindRequest | null = null;
+  private inFlight = false;
+
+  /** Stores the newest request; returns true when the caller should start draining. */
+  enqueue(request: PreviewFindRequest): boolean {
+    this.pending = request;
+    if (this.inFlight) return false;
+    this.inFlight = true;
+    return true;
+  }
+
+  /** Takes the next request to issue, or null when nothing is queued. */
+  take(): PreviewFindRequest | null {
+    const next = this.pending;
+    this.pending = null;
+    return next;
+  }
+
+  /** Drops any request that has not been issued yet (the in-flight one is untouched). */
+  dropPending(): void {
+    this.pending = null;
+  }
+
+  /** Marks the drain loop finished; returns true if a request arrived while finishing (caller must drain again). */
+  finish(): boolean {
+    this.inFlight = false;
+    return this.pending !== null;
+  }
+}
+
 export interface PreviewFindSearchState {
   readonly sequence: number;
   readonly result: PreviewFindCounter | null;

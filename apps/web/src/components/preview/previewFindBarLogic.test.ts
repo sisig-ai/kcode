@@ -5,7 +5,9 @@ import {
   INITIAL_PREVIEW_FIND_SEARCH,
   mergePreviewFindResult,
   previewFindCountLabel,
+  PreviewFindQueue,
   reducePreviewFindSearch,
+  type PreviewFindRequest,
 } from "./previewFindBarLogic";
 
 describe("preview find bar logic", () => {
@@ -32,6 +34,46 @@ describe("preview find bar logic", () => {
   it("replaces the count with an error marker while a search is failing", () => {
     expect(previewFindCountLabel("needle", { active: 2, matches: 12 }, "Search failed")).toBe("-");
     expect(previewFindCountLabel("", null, "Search failed")).toBe("");
+  });
+});
+
+describe("preview find request queue", () => {
+  const request = (sequence: number): PreviewFindRequest => ({
+    sequence,
+    text: `needle ${sequence}`,
+    forward: true,
+    newSession: true,
+  });
+
+  it("keeps only the newest request queued behind an in-flight search", () => {
+    const queue = new PreviewFindQueue();
+    expect(queue.enqueue(request(1))).toBe(true);
+    expect(queue.take()).toEqual(request(1));
+    expect(queue.enqueue(request(2))).toBe(false);
+    expect(queue.enqueue(request(3))).toBe(false);
+    expect(queue.take()).toEqual(request(3));
+    expect(queue.take()).toBeNull();
+    expect(queue.finish()).toBe(false);
+  });
+
+  it("drops only the pending request when stopped", () => {
+    const queue = new PreviewFindQueue();
+    expect(queue.enqueue(request(1))).toBe(true);
+    expect(queue.take()).toEqual(request(1));
+    expect(queue.enqueue(request(2))).toBe(false);
+    queue.dropPending();
+    expect(queue.take()).toBeNull();
+    expect(queue.finish()).toBe(false);
+  });
+
+  it("reports a request that arrived while finishing so the caller drains again", () => {
+    const queue = new PreviewFindQueue();
+    expect(queue.enqueue(request(1))).toBe(true);
+    expect(queue.take()).toEqual(request(1));
+    expect(queue.enqueue(request(2))).toBe(false);
+    expect(queue.finish()).toBe(true);
+    expect(queue.enqueue(request(3))).toBe(true);
+    expect(queue.take()).toEqual(request(3));
   });
 });
 

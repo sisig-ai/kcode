@@ -118,14 +118,11 @@ export function createPreviewEnvironmentAtoms<R, E>(
       label: "environment-data:preview:capture-screenshot",
       tag: WS_METHODS.previewCaptureScreenshot,
     }),
+    // Each mounted find bar coalesces its own searches (PreviewFindQueue); a shared latest lane
+    // would hand a reopened bar's result to a closed bar's pending caller.
     findInPage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:find-in-page",
       tag: WS_METHODS.previewFindInPage,
-      concurrency: {
-        mode: "latest",
-        key: ({ environmentId, input }) =>
-          JSON.stringify([environmentId, input.threadId, input.tabId]),
-      },
     }),
     stopFindInPage: createEnvironmentRpcCommand(runtime, {
       label: "environment-data:preview:stop-find-in-page",
