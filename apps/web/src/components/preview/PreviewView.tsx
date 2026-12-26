@@ -492,10 +492,7 @@ export function PreviewView({
   const closeFind = () => {
     setFind(null);
     if (isServerTab) {
-      // ServerBrowserHandle gains focus with the server find bar.
-      (
-        serverSurfaceRef.current as (ServerBrowserHandle & { readonly focus?: () => void }) | null
-      )?.focus?.();
+      serverSurfaceRef.current?.focus();
     } else if (runtimeTabId) {
       focusPreviewPage(runtimeTabId);
     }

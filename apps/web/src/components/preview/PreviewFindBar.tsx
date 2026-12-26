@@ -3,11 +3,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
-import type {
-  PreviewFindResult,
-  PreviewStopFindInPageInput,
-  ScopedThreadRef,
-} from "@kcode/contracts";
+import type { PreviewStopFindInPageInput, ScopedThreadRef } from "@kcode/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -113,21 +109,12 @@ function DesktopPreviewFindBar({
   );
 }
 
-// The server adds a find session id that this client's contract may not declare yet.
-type PreviewStopFindInput = PreviewStopFindInPageInput & { readonly sessionId?: string };
-
 function previewFindStopInput(
   threadId: PreviewStopFindInPageInput["threadId"],
   tabId: PreviewStopFindInPageInput["tabId"],
   sessionId: string | null,
-): PreviewStopFindInput {
+): PreviewStopFindInPageInput {
   return { threadId, tabId, ...(sessionId !== null ? { sessionId } : {}) };
-}
-
-function previewFindSessionId(result: PreviewFindResult): string | undefined {
-  return "sessionId" in result && typeof result.sessionId === "string"
-    ? result.sessionId
-    : undefined;
 }
 
 function previewFindFailureMessage(
@@ -199,7 +186,7 @@ function ServerPreviewFindBar({
             sequence,
             activeMatchOrdinal: outcome.value.activeMatchOrdinal,
             matches: outcome.value.matches,
-            sessionId: previewFindSessionId(outcome.value),
+            sessionId: outcome.value.sessionId,
           });
         } else if (!isAtomCommandInterrupted(outcome)) {
           dispatch({
