@@ -11,13 +11,16 @@ import {
   isWildcardHost,
   normalizeHostname,
 } from "@kcode/shared/hostClassification";
+import * as Context from "effect/Context";
+import * as Duration from "effect/Duration";
 import * as Effect from "effect/Effect";
 import * as Fiber from "effect/Fiber";
 import * as Option from "effect/Option";
 import * as Schema from "effect/Schema";
+import * as Sink from "effect/Sink";
 import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer, HttpServerRequest, HttpServerResponse } from "effect/http";
-import type * as Socket from "effect/socket/Socket";
+import * as Socket from "effect/socket/Socket";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
 import { authenticateMediaRequest, failEnvironmentInternal } from "../auth/http.ts";
@@ -31,7 +34,24 @@ const SANDBOX_CONTENT_SECURITY_POLICY =
   "sandbox allow-scripts allow-forms allow-popups allow-modals allow-downloads";
 const REQUEST_MAX_BYTES = 25 * 1024 * 1024;
 const RESPONSE_MAX_BYTES = 50 * 1024 * 1024;
-const RESPONSE_TIMEOUT = "30 seconds";
+const RESPONSE_HEADER_TIMEOUT_MS = 30_000;
+const RESPONSE_BODY_INACTIVITY_MS = 60_000;
+
+export interface PreviewGatewayTimeouts {
+  readonly headerMs: number;
+  readonly bodyInactivityMs: number;
+}
+
+/** Overridable so tests can exercise the deadlines without waiting a minute. */
+export const PreviewGatewayTimeouts = Context.Reference<PreviewGatewayTimeouts>(
+  "kcode/preview/PreviewGateway/PreviewGatewayTimeouts",
+  {
+    defaultValue: () => ({
+      headerMs: RESPONSE_HEADER_TIMEOUT_MS,
+      bodyInactivityMs: RESPONSE_BODY_INACTIVITY_MS,
+    }),
+  },
+);
 
 const ALLOWED_METHODS: ReadonlySet<string> = new Set([
   "GET",
@@ -219,13 +239,19 @@ const forwardResponseHeaders = (
   return headers;
 };
 
+const isSocketError = Schema.is(Socket.SocketError);
+const isCleanSocketClose = (error: unknown): boolean =>
+  isSocketError(error) && error.reason._tag === "SocketCloseError" && error.reason.code === 1000;
+
 // Bridges the tunnel's Effect socket to the Node Duplex the HTTP client reads and writes.
 const tunnelDuplex = (reader: Socket.Reader, writer: Socket.Writer): NodeStream.Duplex => {
   const pending: Array<Uint8Array | string> = [];
   let pulling = false;
+  let ended = false;
   const duplex = new NodeStream.Duplex({
     allowHalfOpen: true,
     read() {
+      if (ended) return;
       const pumpPending = () => {
         while (pending.length > 0) {
           const chunk = pending.shift()!;
@@ -238,13 +264,21 @@ const tunnelDuplex = (reader: Socket.Reader, writer: Socket.Writer): NodeStream.
       Effect.runPromise(reader.pull).then(
         (chunks) => {
           pulling = false;
-          if (duplex.destroyed) return;
+          if (duplex.destroyed || ended) return;
           pending.push(...chunks);
           pumpPending();
         },
         (error) => {
           pulling = false;
-          if (!duplex.destroyed) duplex.destroy(error);
+          if (duplex.destroyed || ended) return;
+          // A close-delimited HTTP body ends at a normal socket EOF, which Effect reports as code 1000.
+          if (isCleanSocketClose(error)) {
+            ended = true;
+            pumpPending();
+            duplex.push(null);
+            return;
+          }
+          duplex.destroy(error);
         },
       );
     },
@@ -273,6 +307,7 @@ const tunnelDuplex = (reader: Socket.Reader, writer: Socket.Writer): NodeStream.
 
 const waitForResponse = (
   clientRequest: NodeHttp.ClientRequest,
+  headerTimeoutMs: number,
 ): Effect.Effect<
   NodeHttp.IncomingMessage,
   PreviewGatewayUpstreamError | PreviewGatewayTimeoutError
@@ -307,7 +342,7 @@ const waitForResponse = (
     return Effect.sync(cleanup);
   }).pipe(
     Effect.timeoutOrElse({
-      duration: RESPONSE_TIMEOUT,
+      duration: Duration.millis(headerTimeoutMs),
       orElse: () => Effect.fail(new PreviewGatewayTimeoutError()),
     }),
   );
@@ -370,8 +405,8 @@ const uploadRequestBody = Effect.fn("PreviewGateway.uploadRequestBody")(function
 
 const responseBody = (
   response: NodeHttp.IncomingMessage,
-  stop: Effect.Effect<void>,
-): Stream.Stream<Uint8Array, PreviewGatewayUpstreamError> =>
+  inactivityMs: number,
+): Stream.Stream<Uint8Array, PreviewGatewayUpstreamError | PreviewGatewayTimeoutError> =>
   EffectNodeStream.fromReadable<Uint8Array, PreviewGatewayUpstreamError>({
     evaluate: () => response,
     onError: (cause) => new PreviewGatewayUpstreamError({ cause }),
@@ -389,7 +424,10 @@ const responseBody = (
           : Effect.succeed([next, [chunk]] as const);
       },
     ),
-    Stream.interruptWhen(stop),
+    Stream.timeoutOrElse({
+      duration: Duration.millis(inactivityMs),
+      orElse: () => Stream.fail(new PreviewGatewayTimeoutError()),
+    }),
   );
 
 const requestServedPort = Effect.fn("PreviewGateway.requestServedPort")(function* (
@@ -477,20 +515,7 @@ const handle = Effect.fn("PreviewGateway.handle")(function* (
   const tunnel = yield* PreviewTunnel.PreviewTunnel;
   const turnedOff = yield* tunnel.watchTurnedOff;
   const servedPort = yield* requestServedPort(request);
-  const connected = yield* tunnel.connect({ port: parsed.port, servedPort }).pipe(
-    Effect.map((connection) => ({ ok: true as const, connection })),
-    Effect.catchTags({
-      PreviewTunnelDisabledError: (error) =>
-        Effect.succeed({ ok: false as const, response: tunnelErrorResponse(error) }),
-      PreviewTunnelPortRefusedError: (error) =>
-        Effect.succeed({ ok: false as const, response: tunnelErrorResponse(error) }),
-      PreviewTunnelConnectError: (error) =>
-        Effect.succeed({ ok: false as const, response: tunnelErrorResponse(error) }),
-    }),
-  );
-  if (!connected.ok) return connected.response;
-
-  const duplex = tunnelDuplex(connected.connection.reader, connected.connection.writer);
+  const timeouts = yield* PreviewGatewayTimeouts;
   const invalidated = sessions
     .awaitInvalidation(session.sessionId, session.proofKeyThumbprint)
     .pipe(
@@ -499,13 +524,30 @@ const handle = Effect.fn("PreviewGateway.handle")(function* (
           failEnvironmentInternal("internal_error", error).pipe(Effect.ignore),
       }),
     );
-  const stop = Effect.race(invalidated, turnedOff);
+  const stop = Effect.raceFirst(
+    invalidated.pipe(Effect.as("invalidated" as const)),
+    turnedOff.pipe(Effect.as("disabled" as const)),
+  );
   const requestSearch = forwardSearch(parsed.search);
   const upstreamPath = `${parsed.path}${requestSearch}`;
   const upstreamUrl = `http://127.0.0.1:${parsed.port}${upstreamPath}`;
   const headers = forwardRequestHeaders(request, parsed.port);
 
-  return yield* Effect.gen(function* () {
+  const upstream = Effect.gen(function* () {
+    const connected = yield* tunnel.connect({ port: parsed.port, servedPort }).pipe(
+      Effect.map((connection) => ({ ok: true as const, connection })),
+      Effect.catchTags({
+        PreviewTunnelDisabledError: (error) =>
+          Effect.succeed({ ok: false as const, response: tunnelErrorResponse(error) }),
+        PreviewTunnelPortRefusedError: (error) =>
+          Effect.succeed({ ok: false as const, response: tunnelErrorResponse(error) }),
+        PreviewTunnelConnectError: (error) =>
+          Effect.succeed({ ok: false as const, response: tunnelErrorResponse(error) }),
+      }),
+    );
+    if (!connected.ok) return connected.response;
+
+    const duplex = tunnelDuplex(connected.connection.reader, connected.connection.writer);
     const agent = new NodeHttp.Agent({ keepAlive: false, maxSockets: 1 });
     agent.createConnection = () => duplex;
     const clientRequest = NodeHttp.request({
@@ -518,55 +560,78 @@ const handle = Effect.fn("PreviewGateway.handle")(function* (
     });
     // Errors after the response starts have no consumer; the request's own error listener must exist.
     clientRequest.on("error", () => undefined);
-    yield* Effect.addFinalizer(() =>
-      Effect.sync(() => {
-        clientRequest.destroy();
-        agent.destroy();
-      }),
-    );
+    const destroyUpstream = () => {
+      clientRequest.destroy();
+      agent.destroy();
+    };
+    yield* Effect.addFinalizer(() => Effect.sync(destroyUpstream));
 
-    const upload = yield* Effect.forkScoped(
-      uploadRequestBody({ request, clientRequest, method }).pipe(
-        Effect.as<PreviewGatewayRequestBodyTooLargeError | PreviewGatewayUpstreamError | undefined>(
-          undefined,
+    const respond = Effect.gen(function* () {
+      const upload = yield* Effect.forkScoped(
+        uploadRequestBody({ request, clientRequest, method }).pipe(
+          Effect.as<
+            PreviewGatewayRequestBodyTooLargeError | PreviewGatewayUpstreamError | undefined
+          >(undefined),
+          Effect.catch((error) => Effect.succeed(error)),
         ),
-        Effect.catch((error) => Effect.succeed(error)),
-      ),
-    );
-    const response = yield* Effect.raceFirst(
-      waitForResponse(clientRequest),
-      Fiber.join(upload).pipe(
-        Effect.flatMap((error) => (error === undefined ? Effect.never : Effect.fail(error))),
-      ),
-    );
-    const status = response.statusCode ?? 502;
-    if (status < 200 || status > 599) {
-      response.destroy();
-      return HttpServerResponse.text("Bad Gateway", { status: 502 });
-    }
-    const declaredLength = response.headers["content-length"];
-    if (declaredLength !== undefined) {
-      const size = Number(declaredLength);
-      if (Number.isFinite(size) && size > RESPONSE_MAX_BYTES) {
+      );
+      const response = yield* Effect.raceFirst(
+        waitForResponse(clientRequest, timeouts.headerMs),
+        Fiber.join(upload).pipe(
+          Effect.flatMap((error) => (error === undefined ? Effect.never : Effect.fail(error))),
+        ),
+      );
+      const status = response.statusCode ?? 502;
+      if (status < 200 || status > 599) {
         response.destroy();
         return HttpServerResponse.text("Bad Gateway", { status: 502 });
       }
-    }
-    const responseHeaders = forwardResponseHeaders(upstreamUrl, response.headers);
-    if (responseHeaders === null) {
-      response.destroy();
-      return HttpServerResponse.text("Bad Gateway", { status: 502 });
-    }
-    const emptyBody = method === "HEAD" || status === 204 || status === 304;
-    const body = emptyBody ? Stream.empty : responseBody(response, stop);
-    return HttpServerResponse.stream(body, {
-      status,
-      headers: responseHeaders,
-      ...(responseHeaders["content-type"] !== undefined
-        ? { contentType: responseHeaders["content-type"] }
-        : {}),
-    });
-  }).pipe(
+      const declaredLength = response.headers["content-length"];
+      if (declaredLength !== undefined) {
+        const size = Number(declaredLength);
+        if (Number.isFinite(size) && size > RESPONSE_MAX_BYTES) {
+          response.destroy();
+          return HttpServerResponse.text("Bad Gateway", { status: 502 });
+        }
+      }
+      const responseHeaders = forwardResponseHeaders(upstreamUrl, response.headers);
+      if (responseHeaders === null) {
+        response.destroy();
+        return HttpServerResponse.text("Bad Gateway", { status: 502 });
+      }
+      const options = {
+        status,
+        headers: responseHeaders,
+        ...(responseHeaders["content-type"] !== undefined
+          ? { contentType: responseHeaders["content-type"] }
+          : {}),
+      };
+      if (method === "HEAD" || status === 204 || status === 304) {
+        return HttpServerResponse.stream(Stream.empty, options);
+      }
+      const body = responseBody(response, timeouts.bodyInactivityMs);
+      // Hold the headers until the first body chunk so a stalled body can still answer 504;
+      // once streaming, a stall can only close the response.
+      const [first, rest] = yield* Stream.peel(body, Sink.head());
+      if (Option.isNone(first)) return HttpServerResponse.stream(Stream.empty, options);
+      return HttpServerResponse.stream(
+        Stream.concat(Stream.make(first.value), rest).pipe(Stream.interruptWhen(stop)),
+        options,
+      );
+    }).pipe(Effect.onInterrupt(() => Effect.sync(destroyUpstream)));
+    return yield* respond;
+  }).pipe(Effect.interruptible);
+
+  return yield* Effect.raceFirst(
+    upstream,
+    stop.pipe(
+      Effect.map((reason) =>
+        reason === "disabled"
+          ? tunnelErrorResponse(new PreviewTunnel.PreviewTunnelDisabledError())
+          : HttpServerResponse.text("Bad Gateway", { status: 502 }),
+      ),
+    ),
+  ).pipe(
     Effect.catchTags({
       PreviewGatewayRequestBodyTooLargeError: () =>
         Effect.succeed(HttpServerResponse.text("Request body too large", { status: 413 })),
@@ -584,5 +649,3 @@ export const routeLayer = HttpRouter.add(
   (request) => handle(request),
   { redactedParams: ["*"] },
 );
-
-export const layer = routeLayer;

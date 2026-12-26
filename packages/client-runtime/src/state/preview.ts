@@ -60,13 +60,6 @@ export function createPreviewEnvironmentAtoms<R, E>(
       // Stream atoms publish only the last value per chunk; every preview event must arrive.
       transform: (stream) => stream.pipe(Stream.rechunk(1)),
     }),
-    findResults: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
-      label: "environment-data:preview:find-results",
-      tag: WS_METHODS.subscribePreviewFindResults,
-      // Stream atoms publish only the last value per chunk; every find update must arrive.
-      idleTtlMs: 0,
-      transform: (stream) => stream.pipe(Stream.rechunk(1)),
-    }),
     discoveredServers: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:preview:discovered-servers",
       tag: WS_METHODS.subscribeDiscoveredLocalServers,

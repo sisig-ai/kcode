@@ -207,9 +207,6 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthPreviewOperateScope);
     }
-    expect(requiredScopeForRpcMethod(WS_METHODS.subscribePreviewFindResults)).toBe(
-      AuthOrchestrationReadScope,
-    );
   });
 });
 

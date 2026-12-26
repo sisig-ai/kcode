@@ -366,7 +366,6 @@ const RPC_AGGREGATES = {
   [WS_METHODS.previewFindInPage]: "preview",
   [WS_METHODS.previewStopFindInPage]: "preview",
   [WS_METHODS.subscribePreviewEvents]: "preview",
-  [WS_METHODS.subscribePreviewFindResults]: "preview",
   [WS_METHODS.subscribeHtmlPreviewTheme]: "preview",
   [WS_METHODS.subscribeDiscoveredLocalServers]: "preview",
   [WS_METHODS.previewStopLocalServer]: "preview",

@@ -77,7 +77,6 @@ import { constVoid } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
-import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -464,12 +463,6 @@ export class ServerBrowser extends Context.Service<
     readonly stopFindInPage: (
       input: PreviewStopFindInPageInput,
     ) => Effect.Effect<void, PreviewFindInPageError>;
-    readonly findResults: Stream.Stream<PreviewFindResult>;
-    readonly subscribeFindResults: Effect.Effect<
-      PubSub.Subscription<PreviewFindResult>,
-      never,
-      Scope.Scope
-    >;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
   }
@@ -4361,10 +4354,6 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
-  const findResultsPubSub = yield* PubSub.unbounded<PreviewFindResult>();
-  const publishFindResult = (result: PreviewFindResult) =>
-    PubSub.publish(findResultsPubSub, result).pipe(Effect.asVoid);
-
   const isServerBrowserOperationError = Schema.is(ServerBrowserPage.ServerBrowserOperationError);
   const screenshotError = (cause: unknown): PreviewScreenshotError =>
     isServerBrowserOperationError(cause) &&
@@ -4421,28 +4410,42 @@ const make = Effect.gen(function* () {
       ? new PreviewFindInPageError({ reason: "tab-not-found", cause })
       : new PreviewFindInPageError({ reason: "find-failed", cause });
 
+  // A page that never answers the search must fail the search rather than report 0 matches.
+  const FIND_EVALUATE_TIMEOUT_MS = 2_000;
+
+  const evaluateWithFindTimeout = <A>(run: () => Promise<A>) =>
+    Effect.tryPromise({
+      try: () =>
+        new Promise<A>((resolve, reject) => {
+          const timer = setTimeout(
+            () => reject(new Error("The page did not answer the search within 2 seconds.")),
+            FIND_EVALUATE_TIMEOUT_MS,
+          );
+          run().then(
+            (value) => {
+              clearTimeout(timer);
+              resolve(value);
+            },
+            (cause) => {
+              clearTimeout(timer);
+              reject(cause);
+            },
+          );
+        }),
+      catch: findError,
+    });
+
   const findInPage: ServerBrowser["Service"]["findInPage"] = Effect.fn("ServerBrowser.findInPage")(
     function* (input) {
       const tab = yield* findTab(input.threadId, input.tabId).pipe(Effect.mapError(findError));
-      const raw = yield* Effect.promise(async () => {
-        let timer: ReturnType<typeof setTimeout> | undefined;
-        try {
-          return await Promise.race([
-            tab.page.evaluate(ServerBrowserPage.findInPageInDocument, {
-              text: input.text,
-              forward: input.forward,
-              newSession: input.newSession,
-            }) as Promise<unknown>,
-            new Promise<null>((resolve) => {
-              timer = setTimeout(() => resolve(null), 2_000);
-            }),
-          ]);
-        } catch {
-          return null;
-        } finally {
-          clearTimeout(timer);
-        }
-      });
+      const raw = yield* evaluateWithFindTimeout(
+        () =>
+          tab.page.evaluate(ServerBrowserPage.findInPageInDocument, {
+            text: input.text,
+            forward: input.forward,
+            newSession: input.newSession,
+          }) as Promise<unknown>,
+      );
       const record = asRecord(raw);
       const matchesValue = record?.matches;
       const activeValue = record?.activeMatchOrdinal;
@@ -4454,15 +4457,13 @@ const make = Effect.gen(function* () {
         matches > 0 && typeof activeValue === "number" && Number.isFinite(activeValue)
           ? Math.min(matches, Math.max(1, Math.floor(activeValue)))
           : 0;
-      const result: PreviewFindResult = {
+      return {
         threadId: input.threadId,
         tabId: input.tabId,
         activeMatchOrdinal,
         matches,
         finalUpdate: true,
       };
-      yield* publishFindResult(result);
-      return result;
     },
   );
 
@@ -4470,9 +4471,10 @@ const make = Effect.gen(function* () {
     "ServerBrowser.stopFindInPage",
   )(function* (input) {
     const tab = yield* findTab(input.threadId, input.tabId).pipe(Effect.mapError(findError));
-    yield* Effect.promise(() =>
-      tab.page.evaluate(ServerBrowserPage.stopFindInPageInDocument).then(constVoid, constVoid),
-    );
+    // Stop is best-effort: a page that never answers must not keep the find bar open.
+    yield* evaluateWithFindTimeout(() =>
+      tab.page.evaluate(ServerBrowserPage.stopFindInPageInDocument).then(constVoid),
+    ).pipe(Effect.ignore);
   });
 
   return ServerBrowser.of({
@@ -4481,8 +4483,6 @@ const make = Effect.gen(function* () {
     captureScreenshot,
     findInPage,
     stopFindInPage,
-    findResults: Stream.fromPubSub(findResultsPubSub),
-    subscribeFindResults: PubSub.subscribe(findResultsPubSub),
     profileReporter,
     openDownload,
     answerFileChooser,

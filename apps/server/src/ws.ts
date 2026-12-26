@@ -5431,7 +5431,6 @@ export const layerWsRpc = (
           [WS_METHODS.previewFindInPage]: (input) => serverBrowser.findInPage(input),
           [WS_METHODS.previewStopFindInPage]: (input) => serverBrowser.stopFindInPage(input),
           [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
-          [WS_METHODS.subscribePreviewFindResults]: (_input) => serverBrowser.findResults,
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),

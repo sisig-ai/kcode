@@ -701,6 +701,7 @@ interface FindNodeLike {
 }
 
 interface FindElementLike {
+  id?: string;
   readonly tagName?: string;
   readonly parentElement: FindElementLike | null;
   readonly isConnected?: boolean;
@@ -730,6 +731,7 @@ interface FindTreeWalkerLike {
 }
 
 interface FindStyleLike {
+  id?: string;
   textContent: string | null;
   remove: () => void;
 }
@@ -788,6 +790,11 @@ export const findInPageInDocument = (input: PreviewFindPageInput): PreviewFindPa
     g.CSS?.highlights?.delete(activeHighlight);
     const style = doc.getElementById?.(styleId);
     if (style && typeof style.remove === "function") style.remove();
+    if (state?.usedSelection) {
+      try {
+        doc.getSelection?.()?.removeAllRanges?.();
+      } catch {}
+    }
   };
   const reused =
     !input.newSession &&
@@ -873,6 +880,7 @@ export const findInPageInDocument = (input: PreviewFindPageInput): PreviewFindPa
   if (!doc.getElementById?.(styleId)) {
     try {
       const style = doc.createElement("style");
+      style.id = styleId;
       style.textContent = highlightCss;
       const container = doc.head ?? doc.documentElement;
       if (container && typeof container.appendChild === "function") container.appendChild(style);

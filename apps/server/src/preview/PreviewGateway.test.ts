@@ -13,6 +13,7 @@ import * as NodeHttp from "node:http";
 import type * as NodeNet from "node:net";
 import * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { HttpRouter, HttpServer } from "effect/http";
@@ -34,6 +35,7 @@ const SANDBOX_POLICY =
 const serveGateway = (options?: {
   readonly enablePreviewTunnel?: boolean;
   readonly managedPolicy?: ManagedPolicySummary;
+  readonly timeouts?: PreviewGateway.PreviewGatewayTimeouts;
   readonly wrapTunnel?: (
     tunnel: PreviewTunnel.PreviewTunnel["Service"],
   ) => PreviewTunnel.PreviewTunnel["Service"];
@@ -68,12 +70,19 @@ const serveGateway = (options?: {
             PreviewTunnel.PreviewTunnel,
             Effect.map(PreviewTunnel.PreviewTunnel, options.wrapTunnel),
           ).pipe(Layer.provide(baseTunnelLayer));
+    const gatewayLayer = HttpRouter.serve(PreviewGateway.routeLayer, {
+      disableListenLog: true,
+    }).pipe(
+      Layer.provideMerge(NodeHttpServer.layerTest),
+      Layer.provideMerge(tunnelLayer),
+      Layer.provideMerge(layerAuth),
+    );
     const services = yield* Layer.build(
-      HttpRouter.serve(PreviewGateway.routeLayer, { disableListenLog: true }).pipe(
-        Layer.provideMerge(NodeHttpServer.layerTest),
-        Layer.provideMerge(tunnelLayer),
-        Layer.provideMerge(layerAuth),
-      ),
+      options?.timeouts === undefined
+        ? gatewayLayer
+        : gatewayLayer.pipe(
+            Layer.provide(Layer.succeed(PreviewGateway.PreviewGatewayTimeouts, options.timeouts)),
+          ),
     );
     const auth = Context.get(services, EnvironmentAuth.EnvironmentAuth);
     const sessions = Context.get(services, SessionStore.SessionStore);
@@ -497,6 +506,114 @@ it.effect("ends a streaming response when the session is revoked", () =>
     expect(new TextDecoder().decode(first.value)).toBe("one");
     yield* gateway.auth.revokeSession(session.sessionId);
     expect((yield* Effect.promise(() => reader.read())).done).toBe(true);
+  }),
+);
+
+it.effect("returns a close-delimited upstream response in full", () =>
+  Effect.gen(function* () {
+    const upstream = yield* listenUpstream((_req, res) => {
+      res.useChunkedEncodingByDefault = false;
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.write("close-delimited body");
+      res.end();
+    });
+    const gateway = yield* serveGateway();
+    const session = yield* gateway.sessionFor();
+    const response = yield* request(
+      `http://127.0.0.1:${gateway.port}/api/preview/forward/${upstream.port}/`,
+      { headers: { cookie: session.cookie } },
+    );
+    expect(response.status).toBe(200);
+    expect(yield* readText(response)).toBe("close-delimited body");
+  }),
+);
+
+it.live("answers 504 when an upstream response body stalls past the inactivity deadline", () =>
+  Effect.gen(function* () {
+    const upstream = yield* listenUpstream((_req, res) => {
+      res.writeHead(200, { "content-type": "text/plain" });
+      res.flushHeaders();
+    });
+    const gateway = yield* serveGateway({
+      timeouts: { headerMs: 30_000, bodyInactivityMs: 50 },
+    });
+    const session = yield* gateway.sessionFor();
+    const response = yield* request(
+      `http://127.0.0.1:${gateway.port}/api/preview/forward/${upstream.port}/`,
+      { headers: { cookie: session.cookie } },
+    );
+    expect(response.status).toBe(504);
+    expect(yield* readText(response)).toBe("Gateway Timeout");
+  }),
+);
+
+it.effect("revoking the session interrupts a header wait or an upload", () =>
+  Effect.gen(function* () {
+    const headerRequested = Promise.withResolvers<void>();
+    const headerClosed = Promise.withResolvers<void>();
+    const headerUpstream = yield* listenUpstream((req, _res) => {
+      headerRequested.resolve();
+      req.once("close", () => headerClosed.resolve());
+    });
+    const uploadReceived = Promise.withResolvers<void>();
+    const uploadClosed = Promise.withResolvers<void>();
+    const uploadUpstream = yield* listenUpstream((req, _res) => {
+      req.once("data", () => uploadReceived.resolve());
+      req.once("close", () => uploadClosed.resolve());
+    });
+    const gateway = yield* serveGateway({
+      timeouts: { headerMs: 2_000, bodyInactivityMs: 2_000 },
+    });
+
+    const headerSession = yield* gateway.sessionFor();
+    const waiting = yield* request(
+      `http://127.0.0.1:${gateway.port}/api/preview/forward/${headerUpstream.port}/hang`,
+      { headers: { cookie: headerSession.cookie } },
+    ).pipe(Effect.forkScoped);
+    yield* Effect.promise(() => headerRequested.promise);
+    yield* gateway.auth.revokeSession(headerSession.sessionId);
+    const headerResponse = yield* Fiber.join(waiting);
+    expect(headerResponse.status).toBe(502);
+    yield* readText(headerResponse);
+    yield* Effect.promise(() => headerClosed.promise);
+
+    const uploadSession = yield* gateway.sessionFor();
+    const clientRequests: Array<NodeHttp.ClientRequest> = [];
+    yield* Effect.addFinalizer(() =>
+      Effect.sync(() => {
+        for (const clientRequest of clientRequests) clientRequest.destroy();
+      }),
+    );
+    const uploading = yield* Effect.promise(
+      () =>
+        new Promise<{ readonly status: number }>((resolve, reject) => {
+          const target = new URL(gateway.origin);
+          const clientRequest = NodeHttp.request(
+            {
+              hostname: target.hostname,
+              port: target.port,
+              method: "POST",
+              path: `/api/preview/forward/${uploadUpstream.port}/upload`,
+              headers: { cookie: uploadSession.cookie, origin: gateway.origin },
+            },
+            (response) => {
+              response.on("end", () => {
+                clientRequest.destroy();
+                resolve({ status: response.statusCode ?? 0 });
+              });
+              response.resume();
+            },
+          );
+          clientRequests.push(clientRequest);
+          clientRequest.on("error", (error) => reject(error));
+          clientRequest.write("partial");
+        }),
+    ).pipe(Effect.forkScoped);
+    yield* Effect.promise(() => uploadReceived.promise);
+    yield* gateway.auth.revokeSession(uploadSession.sessionId);
+    const uploadResponse = yield* Fiber.join(uploading);
+    expect(uploadResponse.status).toBe(502);
+    yield* Effect.promise(() => uploadClosed.promise);
   }),
 );
 

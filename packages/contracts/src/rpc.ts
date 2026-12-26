@@ -1086,7 +1086,6 @@ export const WS_METHODS = {
   worktreeSetupCancel: "worktreeSetup.cancel",
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
-  subscribePreviewFindResults: "subscribePreviewFindResults",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
@@ -3074,13 +3073,6 @@ const WsSubscribePreviewEventsRpc = Rpc.make(WS_METHODS.subscribePreviewEvents, 
   stream: true,
 });
 
-const WsSubscribePreviewFindResultsRpc = Rpc.make(WS_METHODS.subscribePreviewFindResults, {
-  payload: Schema.Struct({}),
-  success: PreviewFindResult,
-  error: EnvironmentAuthorizationError,
-  stream: true,
-});
-
 const WsSubscribeHtmlPreviewThemeRpc = Rpc.make(WS_METHODS.subscribeHtmlPreviewTheme, {
   payload: Schema.Struct({ threadId: ThreadId, theme: HtmlPreviewTheme }),
   success: Schema.Literal(true),
@@ -3965,7 +3957,6 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewFindInPageRpc,
   WsPreviewStopFindInPageRpc,
   WsSubscribePreviewEventsRpc,
-  WsSubscribePreviewFindResultsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,

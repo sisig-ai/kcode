@@ -760,6 +760,57 @@ describe("server browser find in page", () => {
     expect(await page.evaluate("document.getElementById('kcode-find-highlight-style')")).toBeNull();
   });
 
+  it("keeps one owned highlight style across searches and removes it on stop", async () => {
+    await page.setContent("<p>needle one needle two needle three</p>");
+    const search = (text: string, newSession: boolean) =>
+      page.evaluate(ServerBrowserPage.findInPageInDocument, { text, forward: true, newSession });
+    const highlightStyles = () =>
+      page.evaluate(
+        `[...document.querySelectorAll("style")].filter((style) => style.textContent.includes("kcode-find-all")).length`,
+      );
+
+    await search("needle", true);
+    await search("needle", false);
+    await search("needle", false);
+    await search("two", true);
+    await search("two", false);
+    expect(
+      await page.evaluate("document.querySelectorAll('#kcode-find-highlight-style').length"),
+    ).toBe(1);
+    expect(await highlightStyles()).toBe(1);
+
+    await page.evaluate(ServerBrowserPage.stopFindInPageInDocument);
+    expect(
+      await page.evaluate("document.querySelectorAll('#kcode-find-highlight-style').length"),
+    ).toBe(0);
+    expect(await highlightStyles()).toBe(0);
+  });
+
+  it("clears a selection fallback when a later query finds nothing", async () => {
+    await page.setContent("<p>needle one needle two</p>");
+    await page.evaluate(`(() => {
+      Object.defineProperty(CSS, "highlights", { value: undefined, configurable: true });
+      Object.defineProperty(window, "Highlight", { value: undefined, configurable: true });
+    })()`);
+    expect(
+      await page.evaluate(ServerBrowserPage.findInPageInDocument, {
+        text: "needle",
+        forward: true,
+        newSession: true,
+      }),
+    ).toEqual({ activeMatchOrdinal: 1, matches: 2 });
+    expect(await page.evaluate("getSelection().toString()")).toBe("needle");
+
+    expect(
+      await page.evaluate(ServerBrowserPage.findInPageInDocument, {
+        text: "missing",
+        forward: true,
+        newSession: true,
+      }),
+    ).toEqual({ activeMatchOrdinal: 0, matches: 0 });
+    expect(await page.evaluate("getSelection().rangeCount")).toBe(0);
+  });
+
   it("starts a new session after the current selection and treats the query literally", async () => {
     await page.setContent("<p>needle one needle two needle three</p>");
     await page.evaluate(`(() => {

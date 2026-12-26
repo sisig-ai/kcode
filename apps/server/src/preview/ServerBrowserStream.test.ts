@@ -20,7 +20,6 @@ import * as Option from "effect/Option";
 import * as Queue from "effect/Queue";
 import * as Redacted from "effect/Redacted";
 import * as Schema from "effect/Schema";
-import * as Stream from "effect/Stream";
 import { HttpRouter, HttpServer } from "effect/http";
 
 import * as EnvironmentAuth from "../auth/EnvironmentAuth.ts";
@@ -39,8 +38,6 @@ const unusedPreviewTabTools = {
   captureScreenshot: () => Effect.die("unused"),
   findInPage: () => Effect.die("unused"),
   stopFindInPage: () => Effect.die("unused"),
-  findResults: Stream.empty,
-  subscribeFindResults: Effect.die("unused"),
 };
 
 const makeRealAuthLayer = () => {

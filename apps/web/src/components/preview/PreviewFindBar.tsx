@@ -1,10 +1,7 @@
-import { useAtomMount } from "@effect/atom-react";
 import type { ScopedThreadRef } from "@kcode/contracts";
-import { AsyncResult } from "effect/reactivity";
 import { useGT } from "gt-react";
-import { useEffect, useEffectEvent, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import { FindBar } from "../FindBar";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { previewEnvironment } from "~/state/preview";
 import { useAtomCommand } from "~/state/use-atom-command";
 import {
@@ -121,29 +118,24 @@ function ServerPreviewFindBar({
   const previewTabId = server.previewTabId;
   const findInPage = useAtomCommand(previewEnvironment.findInPage, "preview find");
   const stopFindInPage = useAtomCommand(previewEnvironment.stopFindInPage, "preview stop find");
-  const findResultsAtom = previewEnvironment.findResults({ environmentId, input: {} });
-  useAtomMount(findResultsAtom);
+  // Results arrive out of order; only the latest search may update the count.
+  const requestSequence = useRef(0);
   const stop = useEffectEvent(() => {
+    requestSequence.current += 1;
     void stopFindInPage({
       environmentId,
       input: { threadId, tabId: previewTabId },
     }).catch(() => undefined);
   });
-  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- subscribes to streamed find results for this tab and stops the server find session on unmount
+  // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- stops the server find session when the find bar unmounts
   useEffect(() => {
-    const unsubscribe = appAtomRegistry.subscribe(findResultsAtom, (next) => {
-      if (!AsyncResult.isSuccess(next)) return;
-      const value = next.value;
-      if (value.threadId !== threadId || value.tabId !== previewTabId) return;
-      setResult((previous) => mergePreviewFindResult(previous, value));
-    });
     return () => {
-      unsubscribe();
       stop();
     };
-  }, [findResultsAtom, threadId, previewTabId]);
+  }, []);
 
   const search = (text: string, options: { forward: boolean; newSession: boolean }) => {
+    const sequence = (requestSequence.current += 1);
     void findInPage({
       environmentId,
       input: {
@@ -155,6 +147,7 @@ function ServerPreviewFindBar({
       },
     }).then(
       (outcome) => {
+        if (sequence !== requestSequence.current) return;
         if (outcome._tag !== "Success") return;
         setResult((previous) => mergePreviewFindResult(previous, outcome.value));
       },

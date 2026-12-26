@@ -4204,7 +4204,7 @@ it.effect("rejects screenshots that are missing, frozen, or too large", () =>
   ).pipe(Effect.provide(layer)),
 );
 
-it.effect("finds in a server tab and publishes each result to subscribers", () =>
+it.effect("finds in a server tab and reports search failures", () =>
   Effect.scoped(
     Effect.gen(function* () {
       const { browser, tabId } = yield* ready;
@@ -4217,7 +4217,6 @@ it.effect("finds in a server tab and publishes each result to subscribers", () =
         }
         return { url: "about:blank", title: "", loading: false, visibleText: "" };
       });
-      const subscription = yield* browser.subscribeFindResults;
       const result = yield* browser.findInPage({
         threadId: scope.thread.threadId,
         tabId,
@@ -4232,7 +4231,6 @@ it.effect("finds in a server tab and publishes each result to subscribers", () =
         matches: 5,
         finalUpdate: true,
       });
-      expect(yield* PubSub.take(subscription)).toEqual(result);
 
       yield* browser.stopFindInPage({ threadId: scope.thread.threadId, tabId });
       expect(evaluate).toHaveBeenCalledWith(ServerBrowserPage.stopFindInPageInDocument);
@@ -4246,6 +4244,44 @@ it.effect("finds in a server tab and publishes each result to subscribers", () =
         })
         .pipe(Effect.flip);
       expect(missing).toMatchObject({ _tag: "PreviewFindInPageError", reason: "tab-not-found" });
+
+      evaluate.mockImplementationOnce(async () => {
+        throw new Error("The page crashed.");
+      });
+      const crashed = yield* browser
+        .findInPage({
+          threadId: scope.thread.threadId,
+          tabId,
+          text: "needle",
+          forward: true,
+          newSession: true,
+        })
+        .pipe(Effect.flip);
+      expect(crashed).toMatchObject({ _tag: "PreviewFindInPageError", reason: "find-failed" });
+
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      yield* Effect.addFinalizer(() => Effect.sync(() => vi.useRealTimers()));
+      evaluate.mockImplementation(() => new Promise(() => {}));
+      const searching = yield* browser
+        .findInPage({
+          threadId: scope.thread.threadId,
+          tabId,
+          text: "needle",
+          forward: true,
+          newSession: true,
+        })
+        .pipe(Effect.flip, Effect.forkScoped);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+      expect(yield* Fiber.join(searching)).toMatchObject({
+        _tag: "PreviewFindInPageError",
+        reason: "find-failed",
+      });
+
+      const stopping = yield* browser
+        .stopFindInPage({ threadId: scope.thread.threadId, tabId })
+        .pipe(Effect.forkScoped);
+      yield* Effect.promise(() => vi.advanceTimersByTimeAsync(2_000));
+      yield* Fiber.join(stopping);
     }),
   ).pipe(Effect.provide(layer)),
 );
