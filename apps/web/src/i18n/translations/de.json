@@ -18918,6 +18918,25 @@
   "be7ff035ead03fdb": [["shortcut"], " zum Senden"],
   "be81ceabbb653b72": ["Bearbeitet ", ["label"]],
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
+  "a1720ad9922969f0": ["Stopped sharing ", ["machine"]],
+  "054eb98d90e8c045": ["Could not stop sharing ", ["machine"]],
+  "0a3d932ee460c851": "Shared machines",
+  "145be19b251018ad": "Machines the KCode desktop app shares with this server from its saved connections. Anyone with access to this server can use them. Stopping sharing removes the connection from this server and ends this server's session on that machine.",
+  "a6d9b5a58d4b706b": "Could not load shared machines",
+  "b44a2a3ac9ee9898": "Loading shared machines…",
+  "b2e34d6e3dabbf06": "No shared machines",
+  "03e23ebab535d173": "No machines are shared with this server. Share saved connections with it from the KCode desktop app.",
+  "f760093708e60780": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " more address"],
+        "other": [["count"], " more addresses"]
+      }
+    ]
+  ],
+  "cf022fee5e77cd2f": "Stop sharing",
   "be82c3e203203181": "Beliebig",
   "be844013061314d2": [
     [

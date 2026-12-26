@@ -56,6 +56,7 @@ import { RenameEnvironmentDialog } from "./RenameEnvironmentDialog";
 import { FoldedSettingsSection } from "./FoldedSettingsSection";
 import { EnvironmentsMap } from "./EnvironmentsMap";
 import { LinkedEnvironmentsSettings } from "./LinkedEnvironmentsSettings";
+import { SharedMachinesSettings } from "./SharedMachinesSettings";
 import { textDirection } from "~/textDirection";
 import { type AddEnvironmentPrefill, addEnvironmentPrefillAtom } from "~/state/linkedThreadView";
 import { Toggle, ToggleGroup } from "../ui/toggle-group";
@@ -1573,6 +1574,9 @@ This forgets its pairing, credentials, and cached threads here. Switch it off in
               endpoints={visibleDesktopAdvertisedEndpoints}
               defaultEndpointKey={defaultDesktopAdvertisedEndpointKey}
             />
+          ) : null}
+          {accessEnvironmentId !== null ? (
+            <SharedMachinesSettings environmentId={accessEnvironmentId} />
           ) : null}
           {view === "access" && accessEnvironmentId !== null ? (
             <McpApiTokensSettings environmentId={accessEnvironmentId} />
