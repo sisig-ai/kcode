@@ -111,16 +111,20 @@ export function SharedMachinesSection({
   const [stopping, setStopping] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
   if (!canWrite) return null;
   const shared = sharedClientConnections(connections);
-  // Promise.finally instead of try/finally: React Compiler cannot analyze try/finally in a component.
+  // React Compiler cannot analyze try/finally in a component; catching before finally also keeps
+  // a synchronous throw or rejection from going unhandled while the row is re-enabled.
   const stopSharing = (connection: ClientConnectionSummary) => {
     setStopping((current) => new Set(current).add(connection.environmentId));
-    void Promise.resolve(onStop(connection)).finally(() => {
-      setStopping((current) => {
-        const next = new Set(current);
-        next.delete(connection.environmentId);
-        return next;
+    void Promise.resolve()
+      .then(() => onStop(connection))
+      .catch(() => undefined)
+      .finally(() => {
+        setStopping((current) => {
+          const next = new Set(current);
+          next.delete(connection.environmentId);
+          return next;
+        });
       });
-    });
   };
   return (
     <SettingsSection

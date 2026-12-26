@@ -10,6 +10,7 @@ import {
   buildRootGroups,
   buildThreadActionItems,
   canFindOnActivePreviewPage,
+  canUseBrowserFolderPicker,
   filterCommandPaletteGroups,
   reduceCommandPaletteUiState,
   resolveAddProjectEntry,
@@ -534,6 +535,47 @@ describe("suite and wiki search groups", () => {
     });
     expect(groups.map((group) => group.value)).toEqual(["actions", "recent-threads", "suites"]);
     expect(groups.at(-1)?.label).toBe("Suites");
+  });
+});
+
+describe("canUseBrowserFolderPicker", () => {
+  const base = {
+    isBrowsing: true,
+    browseEnvironmentId: EnvironmentId.make("environment-local"),
+    hasDesktopBridge: false,
+    canReadFiles: true,
+    canCreateProject: true,
+    environmentCanCreateProject: true,
+    relativePathNeedsActiveProject: false,
+    isCloneDestinationStep: false,
+    canWriteSourceControl: true,
+    canCreateClonedProject: true,
+  };
+
+  it("allows adding a project and cloning into a picked folder", () => {
+    expect(canUseBrowserFolderPicker(base)).toBe(true);
+    expect(canUseBrowserFolderPicker({ ...base, isCloneDestinationStep: true })).toBe(true);
+  });
+
+  it("hides the picker without the scopes or path its action needs", () => {
+    expect(canUseBrowserFolderPicker({ ...base, canCreateProject: false })).toBe(false);
+    expect(
+      canUseBrowserFolderPicker({
+        ...base,
+        isCloneDestinationStep: true,
+        canWriteSourceControl: false,
+      }),
+    ).toBe(false);
+    expect(
+      canUseBrowserFolderPicker({
+        ...base,
+        isCloneDestinationStep: true,
+        canCreateClonedProject: false,
+      }),
+    ).toBe(false);
+    expect(canUseBrowserFolderPicker({ ...base, relativePathNeedsActiveProject: true })).toBe(
+      false,
+    );
   });
 });
 

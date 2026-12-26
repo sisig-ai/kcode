@@ -75,12 +75,15 @@ export function settleAuthorizationPage(
 
 /**
  * Whether the flow can be completed by pasting the redirect URL from the final localhost
- * page: a browser interaction, or a legacy state that only carries `authorizationUrl`.
+ * page: a browser interaction that accepts a callback, or a legacy state that only carries
+ * `authorizationUrl`.
  */
 export function isManualCallbackInteraction(
   interaction: ProviderAuthInteraction | null | undefined,
 ): boolean {
-  return interaction == null || interaction.type === "browser";
+  return (
+    interaction == null || (interaction.type === "browser" && interaction.acceptsCallback !== false)
+  );
 }
 
 export function settleHandoffAuthorizationPage(

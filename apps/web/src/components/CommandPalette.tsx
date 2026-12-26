@@ -258,6 +258,7 @@ import {
   type AddProjectEnvironmentOption,
   buildPaletteRemoteSourceReadiness,
   canFindOnActivePreviewPage,
+  canUseBrowserFolderPicker,
   errorMessage,
   getEnvironmentBrowsePlatform,
   remoteProjectInputPlaceholder,
@@ -3378,12 +3379,21 @@ function OpenCommandPaletteDialog(props: {
     typeof window !== "undefined" &&
     window.desktopBridge !== undefined;
   const canBrowseFoldersFromServerPicker =
-    isBrowsing &&
-    browseEnvironmentId !== null &&
     typeof window !== "undefined" &&
-    window.desktopBridge === undefined &&
-    canCreateProjectInEnvironment(browseEnvironment?.connection.phase) &&
-    browseAccess.canReadFiles;
+    canUseBrowserFolderPicker({
+      isBrowsing,
+      browseEnvironmentId,
+      hasDesktopBridge: window.desktopBridge !== undefined,
+      canReadFiles: browseAccess.canReadFiles,
+      canCreateProject,
+      environmentCanCreateProject: canCreateProjectInEnvironment(
+        browseEnvironment?.connection.phase,
+      ),
+      relativePathNeedsActiveProject,
+      isCloneDestinationStep,
+      canWriteSourceControl,
+      canCreateClonedProject,
+    });
   const browseInitialPath = (() => {
     if (!isBrowsing) {
       return undefined;
@@ -4035,7 +4045,9 @@ function OpenCommandPaletteDialog(props: {
           onClose={() => setBrowserFolderPicker(null)}
           onSelect={(path) => {
             setBrowserFolderPicker(null);
+            if (!canCreateProject) return;
             if (isCloneDestinationStep) {
+              if (!canCloneProject) return;
               void submitAddProjectCloneFlow(
                 getCloneDestinationForPickedFolder({
                   pickedPath: path,

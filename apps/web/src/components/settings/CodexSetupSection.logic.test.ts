@@ -140,7 +140,7 @@ describe("isManualCallbackInteraction", () => {
         requiresConsent: false,
         acceptsCallback: false,
       }),
-    ).toBe(true);
+    ).toBe(false);
     expect(
       isManualCallbackInteraction({
         type: "browser",

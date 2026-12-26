@@ -87,6 +87,18 @@ describe("SharedMachinesSection", () => {
     await expect.element(screen.getByRole("button", { name: "Stop sharing" })).toBeEnabled();
   });
 
+  it("re-enables stopping when the stop handler throws", async () => {
+    const onStop = vi.fn(() => {
+      throw new Error("stop failed");
+    });
+    await using screen = await renderSection({ onStop });
+
+    await screen.getByRole("button", { name: "Stop sharing" }).click();
+
+    await vi.waitFor(() => expect(onStop).toHaveBeenCalledOnce());
+    await expect.element(screen.getByRole("button", { name: "Stop sharing" })).toBeEnabled();
+  });
+
   it("does not render without access:write", async () => {
     await using screen = await renderSection({ canWrite: false });
 

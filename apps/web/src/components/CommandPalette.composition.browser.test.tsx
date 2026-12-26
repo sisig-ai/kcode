@@ -2,7 +2,7 @@ import { expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
 import { DEFAULT_RESOLVED_KEYBINDINGS } from "@kcode/shared/keybindings";
 import { DEFAULT_CLIENT_SETTINGS } from "@kcode/contracts/settings";
-import { EnvironmentId, ProjectId } from "@kcode/contracts";
+import { AuthOrchestrationOperateScope, EnvironmentId, ProjectId } from "@kcode/contracts";
 import { scopeProjectRef } from "@kcode/client-runtime/environment";
 import type { EnvironmentProject } from "@kcode/client-runtime/state/shell";
 import { act, render, stubGlobal } from "../../test/render";
@@ -281,6 +281,18 @@ it("clones a repository into a folder picked with the browser folder picker", as
 it("hides the browser folder picker when the environment cannot read files", async () => {
   setup();
   scopes.canReadFiles = false;
+  using _browser = stubGlobal("desktopBridge", undefined);
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+
+  await expect
+    .element(page.getByRole("button", { name: "Browse folders…", exact: true }))
+    .not.toBeInTheDocument();
+});
+
+it("hides the browser folder picker without permission to add projects", async () => {
+  setup(AuthOrchestrationOperateScope);
   using _browser = stubGlobal("desktopBridge", undefined);
   await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
   await act(() => openCommandPalette({ open: "add-project" }));

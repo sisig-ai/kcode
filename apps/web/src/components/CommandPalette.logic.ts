@@ -1060,6 +1060,34 @@ export function canFindOnActivePreviewPage(input: {
   );
 }
 
+/**
+ * Whether the browser folder picker can offer an add-project or clone destination: the same
+ * permissions the submit button requires, without needing a typed query to open the picker.
+ */
+export function canUseBrowserFolderPicker(input: {
+  readonly isBrowsing: boolean;
+  readonly browseEnvironmentId: EnvironmentId | null;
+  readonly hasDesktopBridge: boolean;
+  readonly canReadFiles: boolean;
+  readonly canCreateProject: boolean;
+  readonly environmentCanCreateProject: boolean;
+  readonly relativePathNeedsActiveProject: boolean;
+  readonly isCloneDestinationStep: boolean;
+  readonly canWriteSourceControl: boolean;
+  readonly canCreateClonedProject: boolean;
+}): boolean {
+  return (
+    input.isBrowsing &&
+    input.browseEnvironmentId !== null &&
+    !input.hasDesktopBridge &&
+    input.canReadFiles &&
+    input.canCreateProject &&
+    input.environmentCanCreateProject &&
+    !input.relativePathNeedsActiveProject &&
+    (!input.isCloneDestinationStep || (input.canWriteSourceControl && input.canCreateClonedProject))
+  );
+}
+
 export interface AddProjectEnvironmentOption {
   readonly environmentId: EnvironmentId;
   readonly label: string;
