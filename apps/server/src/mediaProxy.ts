@@ -54,6 +54,7 @@ export interface MediaProxyDeps {
     readonly url: URL;
     readonly addresses: ReadonlyArray<ResolvedAddress>;
     readonly headers: Readonly<Record<string, string>>;
+    readonly signal: AbortSignal;
   }) => Promise<MediaProxyUpstreamResponse>;
 }
 
@@ -163,7 +164,7 @@ const defaultResolve: MediaProxyDeps["resolve"] = async (hostname) => {
   }));
 };
 
-const defaultRequest: MediaProxyDeps["request"] = ({ url, addresses, headers }) =>
+const defaultRequest: MediaProxyDeps["request"] = ({ url, addresses, headers, signal }) =>
   new Promise<MediaProxyUpstreamResponse>((resolve, reject) => {
     if (addresses.length === 0) {
       reject(new Error("The media host has no usable address."));
@@ -184,9 +185,20 @@ const defaultRequest: MediaProxyDeps["request"] = ({ url, addresses, headers }) 
     const timeoutError = () => new Error("The media host did not respond in time.");
     const abort = () => {
       clearTimers();
+      signal.removeEventListener("abort", onAbort);
       upstream?.destroy();
       response?.destroy();
     };
+    const fail = (error: Error) => {
+      if (settled) return;
+      settled = true;
+      abort();
+      reject(error);
+    };
+    const onAbort = () => {
+      fail(new Error("The media request was aborted."));
+    };
+    signal.addEventListener("abort", onAbort, { once: true });
     const lookup: NodeNet.LookupFunction = (_hostname, options, callback) => {
       if (options.all) {
         callback(
@@ -205,6 +217,7 @@ const defaultRequest: MediaProxyDeps["request"] = ({ url, addresses, headers }) 
         return;
       }
       settled = true;
+      signal.removeEventListener("abort", onAbort);
       if (headerTimer !== undefined) clearTimeout(headerTimer);
       headerTimer = undefined;
       response = incoming;
@@ -230,24 +243,15 @@ const defaultRequest: MediaProxyDeps["request"] = ({ url, addresses, headers }) 
       onResponse,
     );
     upstream.on("error", (error) => {
-      if (settled) return;
-      settled = true;
-      clearTimers();
-      reject(new Error(error.message, { cause: error }));
+      fail(new Error(error.message, { cause: error }));
     });
     headerTimer = setTimeout(() => {
-      if (settled) return;
-      settled = true;
-      clearTimers();
-      upstream?.destroy();
-      reject(timeoutError());
+      fail(timeoutError());
     }, HEADER_TIMEOUT_MS);
     totalTimer = setTimeout(() => {
       clearTimers();
       if (!settled) {
-        settled = true;
-        upstream?.destroy();
-        reject(timeoutError());
+        fail(timeoutError());
         return;
       }
       response?.destroy(timeoutError());
@@ -292,15 +296,6 @@ const resolveHostname = (
 ): Promise<ReadonlyArray<ResolvedAddress> | null> =>
   resolve(hostname).then(
     (addresses) => addresses,
-    () => null,
-  );
-
-const requestUpstream = (
-  request: MediaProxyDeps["request"],
-  input: Parameters<MediaProxyDeps["request"]>[0],
-): Promise<MediaProxyUpstreamResponse | null> =>
-  request(input).then(
-    (response) => response,
     () => null,
   );
 
@@ -355,13 +350,17 @@ export const fetchMediaProxy = Effect.fn("MediaProxy.fetch")(function* (
     const addresses = validateResolvedAddresses(resolved);
     if ("_tag" in addresses) return addresses;
 
-    const response = yield* Effect.promise(() =>
-      requestUpstream(request, {
-        url: currentUrl,
-        addresses,
-        headers: UPSTREAM_REQUEST_HEADERS,
-      }),
-    );
+    // Interrupting this fiber aborts the signal, which cancels the in-flight hop's request.
+    const response = yield* Effect.tryPromise({
+      try: (signal) =>
+        request({
+          url: currentUrl,
+          addresses,
+          headers: UPSTREAM_REQUEST_HEADERS,
+          signal,
+        }),
+      catch: () => null,
+    }).pipe(Effect.orElseSucceed(() => null));
     if (response === null) {
       return failure("upstream_failure", 502, "The media host could not be reached.");
     }

@@ -7,7 +7,9 @@ import {
 import * as NodeCrypto from "@effect/platform-node/NodeCrypto";
 import * as NodeServices from "@effect/platform-node/NodeServices";
 import * as Clock from "effect/Clock";
+import * as Deferred from "effect/Deferred";
 import * as Effect from "effect/Effect";
+import * as Fiber from "effect/Fiber";
 import * as Layer from "effect/Layer";
 import * as Redacted from "effect/Redacted";
 import { HttpRouter } from "effect/http";
@@ -252,6 +254,29 @@ it.layer(layerAuth)("media proxy", (it) => {
       });
       const ticket3 = yield* failing.ticketFor();
       expect((yield* failing.get("https://cdn.example.com/a.png", ticket3)).status).toBe(502);
+    }),
+  );
+
+  it.effect("aborts the pending upstream request when the fetch is interrupted", () =>
+    Effect.gen(function* () {
+      const started = yield* Deferred.make<void>();
+      let aborted = false;
+      const fiber = yield* MediaProxy.fetchMediaProxy("https://cdn.example.com/a.png", {
+        resolve: async () => [PUBLIC_ADDRESS],
+        request: (input) => {
+          const pending = new Promise<MediaProxy.MediaProxyUpstreamResponse>((_resolve, reject) => {
+            input.signal.addEventListener("abort", () => {
+              aborted = true;
+              reject(new Error("aborted"));
+            });
+          });
+          Deferred.doneUnsafe(started, Effect.void);
+          return pending;
+        },
+      }).pipe(Effect.forkChild);
+      yield* Deferred.await(started);
+      yield* Fiber.interrupt(fiber);
+      expect(aborted).toBe(true);
     }),
   );
 
