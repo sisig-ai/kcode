@@ -12758,7 +12758,7 @@
   "04c8d55d82baa7b1": "Déjalo vacío para usar el valor predeterminado del endpoint.",
   "58133feef9240965": "Déjalo vacío para 32.000.",
   "3c2ff80977815dbe": "Máximo de pasos por turno",
-  "db437fa156459ff0": "Llamadas al modelo que KCode permite en un turno. Déjalo vacío para 100.",
+  "273524787f33813d": "Llamadas al modelo que KCode permite en un turno. Déjalo vacío para 250.",
   "0bbfacff27c8eb40": "Ventana de contexto (tokens)",
   "73b40952bb4dc757": "KCode compacta la conversación al 80 % de este valor. Déjalo vacío para usar lo que informa el endpoint o 128.000.",
   "feeb8c6611af90ce": "API",

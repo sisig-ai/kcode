@@ -1,4 +1,5 @@
 import * as Effect from "effect/Effect";
+import * as Semaphore from "effect/Semaphore";
 
 import type {
   PreparedToolCall,
@@ -9,6 +10,7 @@ import type {
   ToolPolicyInput,
   ToolRuntime,
 } from "../types.ts";
+import { WebTransportService } from "../web/transport.ts";
 import {
   writeFileDefinition,
   editFileDefinition,
@@ -26,6 +28,8 @@ import {
 } from "./searchFiles.ts";
 import { prepareShell, shellDefinition } from "./shell.ts";
 import { availableTools, decide, type ToolName } from "./policy.ts";
+import { makeWebFetchPrepare, webFetchDefinition } from "./webFetch.ts";
+import { makeWebSearchPrepare, webSearchDefinition } from "./webSearch.ts";
 
 const DEFINITIONS: Readonly<Record<ToolName, ToolDefinition>> = {
   read_file: readFileDefinition,
@@ -34,6 +38,8 @@ const DEFINITIONS: Readonly<Record<ToolName, ToolDefinition>> = {
   edit_file: editFileDefinition,
   write_file: writeFileDefinition,
   shell: shellDefinition,
+  web_fetch: webFetchDefinition,
+  web_search: webSearchDefinition,
   propose_plan: proposePlanDefinition,
 };
 
@@ -44,6 +50,8 @@ const TOOL_ORDER = [
   "edit_file",
   "write_file",
   "shell",
+  "web_fetch",
+  "web_search",
   "propose_plan",
 ] as const;
 
@@ -54,6 +62,8 @@ const TOOL_DISPLAY_KINDS: Readonly<Record<ToolName, ToolDisplay["kind"]>> = {
   edit_file: "file_change",
   write_file: "file_change",
   shell: "command",
+  web_fetch: "web",
+  web_search: "web",
   propose_plan: "plan",
 };
 
@@ -68,6 +78,10 @@ function displayKindFor(name: string): ToolDisplay["kind"] {
 export const makeToolRuntime: Effect.Effect<ToolRuntime, never, ToolServices> = Effect.gen(
   function* () {
     const services = yield* Effect.context<ToolServices>();
+    const transport = yield* WebTransportService;
+    const searchSemaphore = yield* Semaphore.make(1);
+    const prepareWebFetch = makeWebFetchPrepare(transport);
+    const prepareWebSearch = makeWebSearchPrepare(transport, searchSemaphore);
 
     const definitions = (policy: ToolPolicyInput): ReadonlyArray<ToolDefinition> => {
       const available = availableTools(policy);
@@ -116,6 +130,10 @@ export const makeToolRuntime: Effect.Effect<ToolRuntime, never, ToolServices> = 
             return yield* prepareWriteFile(call, policy, context);
           case "shell":
             return yield* prepareShell(call, policy, context);
+          case "web_fetch":
+            return yield* prepareWebFetch(call, policy, context);
+          case "web_search":
+            return yield* prepareWebSearch(call, policy, context);
           case "propose_plan":
             return yield* prepareProposePlan(call, policy, context);
         }

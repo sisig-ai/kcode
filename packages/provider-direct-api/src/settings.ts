@@ -81,7 +81,7 @@ export const OpenAICompatibleSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Max steps per turn",
-        description: "Model calls KCode allows in one turn. Leave empty for 100.",
+        description: "Model calls KCode allows in one turn. Leave empty for 250.",
         providerSettingsForm: {
           clearWhenEmpty: "omit",
         },
@@ -173,7 +173,7 @@ export const AnthropicCompatibleSettings = makeProviderSettingsSchema(
       Schema.withDecodingDefault(Effect.succeed("")),
       Schema.annotateKey({
         title: "Max steps per turn",
-        description: "Model calls KCode allows in one turn. Leave empty for 100.",
+        description: "Model calls KCode allows in one turn. Leave empty for 250.",
         providerSettingsForm: {
           clearWhenEmpty: "omit",
         },

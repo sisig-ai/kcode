@@ -42,6 +42,13 @@ provider transcript store because the endpoint keeps no server-side sessions.
 - **Compaction is an appended summary entry.** Compaction never deletes transcript rows. A summary
   entry replaces the earlier messages when the model is called, so rollback and fork keep a
   consistent history.
+- **Web tools connect only to checked addresses.** The transport resolves with `all: true`,
+  refuses private addresses, and connects only to a validated address through a custom lookup, not
+  global fetch, so DNS rebinding cannot reach one. Every redirect is checked again, and only a
+  test transport opts into loopback.
+- **Notices are request-only.** Pacing, stuck, wrap-up, and closing notices are appended to the
+  last message when a request is built. They never enter history or persistence, so they return
+  after mid-turn compaction and do not accumulate.
 - **Cut replies are part of the history.** A reply that hit the output limit, came back empty or lost
   its connection is stored with the reason on its assistant entry. Each wire serializer turns that
   into a visible assistant message plus a notice to the model, because an assistant turn without

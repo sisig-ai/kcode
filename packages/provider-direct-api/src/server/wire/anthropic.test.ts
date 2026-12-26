@@ -336,6 +336,22 @@ describe("buildAnthropicRequest", () => {
     assert.notInclude(JSON.stringify(cut), "secret thought");
     assert.notInclude(JSON.stringify(cut), "secret sig");
   });
+
+  it("maps tool_choice none only when tools are listed", () => {
+    const tool = {
+      name: "read_file",
+      description: "Read a file",
+      parameters: { type: "object", properties: {} },
+    };
+    const withTools = buildAnthropicRequest({
+      ...baseRequest,
+      tools: [tool],
+      toolChoice: "none",
+    });
+    assert.deepEqual(withTools.tool_choice, { type: "none" });
+    const withoutTools = buildAnthropicRequest({ ...baseRequest, toolChoice: "none" });
+    assert.isUndefined(withoutTools.tool_choice);
+  });
 });
 
 describe("createAnthropicDecoder", () => {

@@ -18,7 +18,7 @@ export interface DirectApiSettingsShape extends DirectApiConnectionSettings {
   readonly customModels: ReadonlyArray<CustomModelSetting>;
 }
 
-const DEFAULT_MAX_STEPS = 100;
+const DEFAULT_MAX_STEPS = 250;
 const MAX_STEPS_PATTERN = /^[1-9]\d{0,3}$/;
 const MAX_OUTPUT_TOKENS_PATTERN = /^[1-9]\d{0,6}$/;
 const CONTEXT_WINDOW_PATTERN = /^[1-9]\d{3,6}$/;

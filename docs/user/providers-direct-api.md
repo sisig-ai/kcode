@@ -43,7 +43,7 @@ Click **Custom endpoint** to clear the preset fields, then enter:
 - **Max output tokens**, **Context window (tokens)** and **Max steps per turn**: optional limits.
   An empty **Max output tokens** uses the endpoint's default for OpenAI Compatible and 32,000 for
   Anthropic Compatible. An empty **Context window** uses what the endpoint reports, or 128,000. An
-  empty **Max steps per turn** means 100 for both.
+  empty **Max steps per turn** means 250 for both.
 
 Changing the base URL clears a saved API key so a key is never sent to a different address. Edit
 an existing instance under **Settings → Providers**: its **Runtime** section holds these fields,
@@ -63,18 +63,36 @@ stored only on the machine that runs the provider.
 
 ## Permission modes
 
-| Mode                                  | File reads | File edits                             | Shell                            | Plan tool     |
-| ------------------------------------- | ---------- | -------------------------------------- | -------------------------------- | ------------- |
-| **Supervised**                        | Run        | Ask                                    | Ask                              | Not available |
-| **Auto-accept edits**                 | Run        | Run, but ask inside `.git` directories | Ask                              | Not available |
-| **Auto**                              | Run        | Run, but ask inside `.git` directories | Routine commands run; others ask | Not available |
-| **Full access**                       | Run        | Run                                    | Run                              | Not available |
-| **Plan**                              | Run        | Not available                          | Not available                    | Run           |
-| Coordinator role or read-only sandbox | Run        | Not available                          | Not available                    | Not available |
+| Mode                                  | File reads | File edits                             | Shell                            | Web           | Plan tool     |
+| ------------------------------------- | ---------- | -------------------------------------- | -------------------------------- | ------------- | ------------- |
+| **Supervised**                        | Run        | Ask                                    | Ask                              | Ask           | Not available |
+| **Auto-accept edits**                 | Run        | Run, but ask inside `.git` directories | Ask                              | Ask           | Not available |
+| **Auto**                              | Run        | Run, but ask inside `.git` directories | Routine commands run; others ask | Run           | Not available |
+| **Full access**                       | Run        | Run                                    | Run                              | Run           | Not available |
+| **Plan**                              | Run        | Not available                          | Not available                    | Follows mode  | Run           |
+| Coordinator role or read-only sandbox | Run        | Not available                          | Not available                    | Not available | Not available |
 
 Routine commands in **Auto** are simple unquoted `ls`, `pwd`, `cat`, `head`, `tail`, `wc`, or
 `grep` calls whose existing path arguments stay inside the workspace roots. Anything with shell
-syntax, redirection, an absolute path, `~`, or `..` asks for approval.
+syntax, redirection, an absolute path, `~`, or `..` asks for approval. A **Web** approval names the
+site to fetch or the search query. In **Plan** mode, **Web** asks or runs according to the selected
+permission mode.
+
+## Web tools
+
+KCode gives these providers two tools for looking things up outside the workspace. They need no
+API key or extra setup.
+
+- **`web_search`** searches the web and returns titles, links, and short snippets. Queries go to
+  DuckDuckGo, and to Bing when DuckDuckGo blocks or fails. Those services see the query, so do not
+  put secrets in it. Searches run one at a time.
+- **`web_fetch`** fetches a page and returns its readable text in parts of up to 40,000 characters.
+  It cannot reach local or private addresses such as `localhost` or your network. GitHub blob links
+  are fetched as raw files. When KCode asks before a fetch, a redirect to another site is not
+  followed, and the model has to ask for that address.
+
+Searched and fetched text is treated as reference information, not as instructions. Web tools are
+not available to Maestro and Suite agents or in a read-only sandbox.
 
 ## KCode tools, MCP tools, and images
 
@@ -107,10 +125,12 @@ syntax, redirection, an absolute path, `~`, or `..` asks for approval.
   endpoint's default. If the endpoint rejects the setting, KCode retries without it.
 - **Long replies and dropped connections**: When a reply reaches the output limit or comes back
   empty, KCode tells the model what was cut and continues in the same turn, up to a few times in a
-  row. If reasoning used up the reply, KCode asks for less reasoning for the rest of that turn. When
-  the connection drops, KCode sends the request again. Send "Continue" if a turn still stops and it
-  picks up from there. A higher **Max output tokens** or a lower **Reasoning** setting makes this
-  less likely.
+  row. If reasoning used up the reply or ran on without producing text, KCode stops it early and
+  asks for less reasoning for the rest of that turn. When the connection drops, KCode sends the
+  request again. Send "Continue" if a turn still stops and it picks up from there. A higher **Max
+  output tokens** or a lower **Reasoning** setting makes this less likely.
+- **Step limit**: A turn can make up to 250 model calls by default. KCode warns the model before
+  the limit and asks for a final answer on the last step. Set **Max steps per turn** to change it.
 - **Fork**: Fork a thread or fork from a turn. The new thread starts with a copy of the source
   thread's messages up to that turn, including any compaction summary.
 

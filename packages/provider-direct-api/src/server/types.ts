@@ -52,6 +52,8 @@ export interface ReplyCut {
   readonly droppedTools: ReadonlyArray<string>;
   /** Reasoning took most of the reply. */
   readonly reasoningHeavy: boolean;
+  /** KCode stopped the reply because reasoning ran on. */
+  readonly stoppedEarly?: boolean;
 }
 
 export type ReasoningLimit = "low" | "off";
@@ -113,6 +115,8 @@ export interface ModelRequest {
    * back to `effort` when the endpoint rejects it.
    */
   readonly reasoningLimit?: ReasoningLimit;
+  /** Tools stay listed, but the model must answer with text. */
+  readonly toolChoice?: "none";
   readonly images?: ReadonlyMap<string, ImageData>;
 }
 
@@ -133,6 +137,8 @@ export type WireEvent =
       /** Complete calls in the order the model gave them. */
       readonly toolCalls: ReadonlyArray<ToolCall>;
       readonly usage: TokenUsage | undefined;
+      /** The output limit that was sent, when it differs from the request's. */
+      readonly outputCap?: number;
     };
 
 export class DirectApiError extends Schema.TaggedError<DirectApiError>()("DirectApiError", {
@@ -155,6 +161,7 @@ export class DirectApiError extends Schema.TaggedError<DirectApiError>()("Direct
   status: Schema.NullOr(Schema.Int),
   retryable: Schema.Boolean,
   retryAfterMs: Schema.NullOr(Schema.Number),
+  contextLimit: Schema.optional(Schema.Struct({ limit: Schema.Int, inputTokens: Schema.Int })),
 }) {
   override get message() {
     return this.detail;
@@ -176,7 +183,11 @@ export interface DirectApiClient {
     onRetry?: (retry: WireRetry) => Effect.Effect<void>,
   ) => Stream.Stream<WireEvent, DirectApiError>;
   readonly listModels: Effect.Effect<
-    ReadonlyArray<{ readonly id: string; readonly contextWindow?: number }>,
+    ReadonlyArray<{
+      readonly id: string;
+      readonly contextWindow?: number;
+      readonly maxOutputTokens?: number;
+    }>,
     DirectApiError
   >;
 }
@@ -206,7 +217,7 @@ export type ToolDecision =
   | { readonly type: "run" }
   | {
       readonly type: "ask";
-      readonly kind: "command" | "file-change" | "mcp-elicitation";
+      readonly kind: "command" | "file-change" | "mcp-elicitation" | "permission";
       readonly prompt: string;
       readonly appName?: string;
     }
@@ -218,7 +229,7 @@ export type ToolDecision =
     };
 
 export interface ToolDisplay {
-  readonly kind: "read" | "list" | "search" | "file_change" | "command" | "plan" | "mcp";
+  readonly kind: "read" | "list" | "search" | "file_change" | "command" | "plan" | "mcp" | "web";
   /** Path relative to cwd, search pattern, or command line. */
   readonly subject: string;
   readonly mcp?: {
@@ -247,6 +258,11 @@ export interface ToolResult {
   }>;
   readonly planMarkdown?: string;
   readonly images?: ReadonlyArray<ImageRef>;
+  readonly webResults?: ReadonlyArray<{
+    readonly title?: string;
+    readonly url?: string;
+    readonly snippet?: string;
+  }>;
 }
 
 export interface ToolElicitation {

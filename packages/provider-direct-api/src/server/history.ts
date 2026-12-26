@@ -41,6 +41,7 @@ const ReplyCutSchema = Schema.Struct({
   reason: Schema.Literals(["output_limit", "empty_reply", "connection"]),
   droppedTools: Schema.Array(Schema.String),
   reasoningHeavy: Schema.Boolean,
+  stoppedEarly: Schema.optional(Schema.Boolean),
 });
 
 export const TranscriptEntrySchema: Schema.Codec<TranscriptEntry> = Schema.Union([

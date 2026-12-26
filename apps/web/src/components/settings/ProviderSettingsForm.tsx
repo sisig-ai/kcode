@@ -121,8 +121,8 @@ const PACKAGE_FIELD_TEXT: ReadonlyMap<string, string | Msg> = new Map([
   ["Leave empty for 32,000.", msg("Leave empty for 32,000.")],
   ["Max steps per turn", msg("Max steps per turn")],
   [
-    "Model calls KCode allows in one turn. Leave empty for 100.",
-    msg("Model calls KCode allows in one turn. Leave empty for 100."),
+    "Model calls KCode allows in one turn. Leave empty for 250.",
+    msg("Model calls KCode allows in one turn. Leave empty for 250."),
   ],
   ["Context window (tokens)", msg("Context window (tokens)")],
   [

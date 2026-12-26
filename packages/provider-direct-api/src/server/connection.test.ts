@@ -60,8 +60,8 @@ describe("direct API connection", () => {
   });
 
   it("uses defaults for empty limits and rejects malformed ones", () => {
-    expect(parseDirectApiMaxSteps("")).toBe(100);
-    expect(parseDirectApiMaxSteps("10000")).toBe(100);
+    expect(parseDirectApiMaxSteps("")).toBe(250);
+    expect(parseDirectApiMaxSteps("10000")).toBe(250);
     expect(parseDirectApiMaxOutputTokens("")).toBeUndefined();
     expect(parseDirectApiMaxOutputTokens("0")).toBeUndefined();
   });

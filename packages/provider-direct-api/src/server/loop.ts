@@ -13,6 +13,7 @@ import {
 } from "./compaction.ts";
 import { replyCut } from "./cut.ts";
 import { INTERRUPTED_TOOL_OUTPUT, modelView, repairHistory } from "./history.ts";
+import { entriesWithNotice, makeTurnPacing } from "./pacing.ts";
 import {
   DirectApiError,
   type DirectApiClient,
@@ -53,7 +54,7 @@ export interface LoopToolInfo {
 
 export interface LoopApprovalRequest {
   readonly tool: LoopToolInfo;
-  readonly kind: "command" | "file-change" | "mcp-elicitation";
+  readonly kind: "command" | "file-change" | "mcp-elicitation" | "permission";
   readonly prompt: string;
   readonly appName?: string;
 }
@@ -208,6 +209,17 @@ const stepLimitFailure = (maxSteps: number) =>
     `This turn reached its limit of ${maxSteps} steps. Send a message to continue.`,
   );
 
+const stuckFailure = () =>
+  failure(
+    "protocol",
+    "KCode stopped the turn because the same call kept giving the same result. Send a message to continue.",
+  );
+
+const sessionGrantStorageKey = (
+  decision: Extract<ToolDecision, { readonly type: "ask" }>,
+  key: string,
+): string => `${decision.kind}\u0000${key}`;
+
 const formatTokenCount = (value: number): string =>
   String(Math.trunc(value)).replace(/\B(?=(\d{3})+(?!\d))/g, ",");
 
@@ -269,9 +281,11 @@ const MAX_RECOVERIES_PER_TURN = 8;
 
 const cutRetryError = (cut: ReplyCut): DirectApiError => {
   const base =
-    cut.reason === "output_limit"
-      ? "The reply reached the output limit"
-      : "The model returned an empty reply";
+    cut.stoppedEarly === true
+      ? "KCode stopped your previous reply because it was reasoning for too long"
+      : cut.reason === "output_limit"
+        ? "The reply reached the output limit"
+        : "The model returned an empty reply";
   const dropped =
     cut.droppedTools.length === 0
       ? ""
@@ -383,6 +397,15 @@ const redactToolResult = (result: ToolResult, redact: Redact): ToolResult => ({
       }),
   ...(result.planMarkdown === undefined ? {} : { planMarkdown: redact(result.planMarkdown) }),
   ...(result.images === undefined ? {} : { images: redactImages(result.images, redact) }),
+  ...(result.webResults === undefined
+    ? {}
+    : {
+        webResults: result.webResults.map((item) => ({
+          ...(item.title === undefined ? {} : { title: redact(item.title) }),
+          ...(item.url === undefined ? {} : { url: redact(item.url) }),
+          ...(item.snippet === undefined ? {} : { snippet: redact(item.snippet) }),
+        })),
+      }),
 });
 
 const interruptedToolResult = (): ToolResult => ({
@@ -593,6 +616,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
 ): Effect.fn.Return<TurnOutcome, never> {
   const history: Array<TranscriptEntry> = [...input.entries];
   let usedCallIds = collectUsedCallIds(history);
+  const pacing = input.maxSteps > 1 ? makeTurnPacing({ maxSteps: input.maxSteps }) : undefined;
 
   const logNative = (method: string, payload: unknown): Effect.Effect<void> =>
     input.logNative === undefined ? Effect.void : input.logNative(method, payload);
@@ -631,6 +655,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
 
   const appendSteers = Effect.fnUntraced(function* (steers: ReadonlyArray<LoopSteer>) {
     if (steers.length === 0) return;
+    pacing?.reset();
     const steerEntries: Array<TranscriptEntry> = steers.map((steer) => ({
       role: "user",
       text: input.redact(steer.text),
@@ -746,6 +771,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
         }
       }
 
+      const closing = pacing?.closing(step);
       yield* input.onEvent({ type: "step_started", step });
       let retriedOverflow = false;
       let planProduced = false;
@@ -753,23 +779,46 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
       attempts: while (true) {
         const view = modelView(history);
         const images = yield* input.resolveImages(view.entries);
+        const canRecover =
+          closing === undefined &&
+          recoveriesInARow < MAX_RECOVERIES_IN_A_ROW &&
+          recoveriesTotal < MAX_RECOVERIES_PER_TURN &&
+          step < input.maxSteps;
+        const requestReasoningLimit =
+          closing === undefined ? reasoningLimit : (reasoningLimit ?? "low");
+        const notice = pacing?.notice(step);
+        const requestEntries =
+          notice === undefined ? view.entries : entriesWithNotice(view.entries, notice);
         const request: ModelRequest = {
           model: input.model,
           system: input.system,
-          entries: view.entries,
+          entries: requestEntries,
           currentTurnStart: Math.max(0, currentTurnStart - view.start),
           tools,
           maxOutputTokens: input.maxOutputTokens,
           ...(input.effort === undefined ? {} : { effort: input.effort }),
-          ...(reasoningLimit === undefined ? {} : { reasoningLimit }),
+          ...(requestReasoningLimit === undefined ? {} : { reasoningLimit: requestReasoningLimit }),
+          ...(closing === undefined ? {} : { toolChoice: "none" as const }),
           images,
         };
         yield* logNative("direct_api.request", request);
 
+        const guardEnabled =
+          canRecover &&
+          requestReasoningLimit !== "off" &&
+          input.effort !== "none" &&
+          input.effort !== "high" &&
+          input.effort !== "xhigh" &&
+          input.effort !== "max";
+        const guardLimit = Math.max(
+          12_000,
+          Math.floor((input.maxOutputTokens ?? 32_000) * 0.5 * 3.3),
+        );
         let rawText = "";
         let rawReasoning = "";
         let receivedEvent = false;
         let doneEvent: DoneEvent | undefined;
+        let guardTripped = false;
 
         const consume = input.client
           .stream(request, (retry) =>
@@ -779,7 +828,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
             }),
           )
           .pipe(
-            Stream.runForEach((event) =>
+            Stream.tap((event) =>
               Effect.gen(function* () {
                 yield* logNative(`direct_api.event.${event.type}`, event);
                 if (event.type !== "restart") receivedEvent = true;
@@ -795,6 +844,9 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
                   case "reasoning":
                     rawReasoning += event.delta;
                     yield* input.onEvent({ type: "reasoning", text: rawReasoning });
+                    if (guardEnabled && rawText.length === 0 && rawReasoning.length > guardLimit) {
+                      guardTripped = true;
+                    }
                     break;
                   case "restart": {
                     const resetText = rawText.length > 0;
@@ -812,6 +864,8 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
                 }
               }),
             ),
+            Stream.takeUntil(() => guardTripped),
+            Stream.runDrain,
           );
 
         const raced = yield* raceInterrupt(consume, input.interrupt);
@@ -897,6 +951,17 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           return yield* finishInterrupted();
         }
 
+        if (guardTripped) {
+          doneEvent = {
+            type: "done",
+            stopReason: "length",
+            text: "",
+            reasoning: partialReasoningBlocks(rawReasoning),
+            toolCalls: [],
+            usage: undefined,
+          };
+        }
+
         if (doneEvent === undefined) {
           const text = input.redact(rawText);
           const reasoningText = input.redact(rawReasoning);
@@ -921,13 +986,26 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
         const finalReasoning = redactReasoningBlocks(done.reasoning, input.redact);
         const modelForEntry = servedModel ?? input.model;
         const dropCalls = done.stopReason === "length" || done.stopReason === "content_filter";
-        const normalizedCalls = dropCalls
-          ? []
-          : yield* normalizeToolCalls(done.toolCalls, usedCallIds, input.redact);
+        const normalizedCalls =
+          closing !== undefined || dropCalls
+            ? []
+            : yield* normalizeToolCalls(done.toolCalls, usedCallIds, input.redact);
         const emptyReply =
-          normalizedCalls.length === 0 && finalText.trim().length === 0 && !dropCalls;
-        const cut =
-          done.stopReason === "length"
+          closing === undefined &&
+          normalizedCalls.length === 0 &&
+          finalText.trim().length === 0 &&
+          !dropCalls;
+        const cut = guardTripped
+          ? replyCut({
+              reason: "output_limit",
+              text: finalText,
+              reasoning: finalReasoning,
+              toolCalls: [],
+              usage: undefined,
+              redact: input.redact,
+              stoppedEarly: true,
+            })
+          : done.stopReason === "length"
             ? replyCut({
                 reason: "output_limit",
                 text: finalText,
@@ -970,14 +1048,9 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           cut.reasoningHeavy &&
           finalText.trim().length === 0 &&
           cut.droppedTools.length === 0;
-        const recoverable =
-          cut !== undefined &&
-          recoveriesInARow < MAX_RECOVERIES_IN_A_ROW &&
-          recoveriesTotal < MAX_RECOVERIES_PER_TURN &&
-          step < input.maxSteps &&
-          !interrupted &&
-          !capExhausted;
+        const recoverable = cut !== undefined && canRecover && !interrupted && !capExhausted;
 
+        const closingHasText = closing !== undefined && finalText.trim().length > 0;
         yield* input.onEvent({
           type: "step_completed",
           step,
@@ -987,15 +1060,21 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           usage: done.usage,
           model: servedModel,
           status:
-            cut !== undefined
-              ? interrupted
-                ? "interrupted"
-                : recoverable
-                  ? "completed"
-                  : "failed"
-              : dropCalls || emptyReply
-                ? "failed"
-                : "completed",
+            done.stopReason === "content_filter"
+              ? "failed"
+              : cut !== undefined
+                ? interrupted
+                  ? "interrupted"
+                  : recoverable
+                    ? "completed"
+                    : "failed"
+                : closing !== undefined
+                  ? closingHasText
+                    ? "completed"
+                    : "failed"
+                  : dropCalls || emptyReply
+                    ? "failed"
+                    : "completed",
         });
 
         if (cut !== undefined) {
@@ -1009,7 +1088,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
             return yield* finishFailure(
               cut.reason === "output_limit"
                 ? outputLimitFailure({
-                    cap: input.maxOutputTokens,
+                    cap: done.outputCap ?? input.maxOutputTokens,
                     usage: done.usage,
                     cut,
                     hasText: finalText.trim().length > 0,
@@ -1037,7 +1116,9 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
         recoveriesInARow = 0;
 
         const persistAssistant =
-          finalText.length > 0 || finalReasoning.length > 0 || normalizedCalls.length > 0;
+          closing !== undefined
+            ? finalText.trim().length > 0
+            : finalText.length > 0 || finalReasoning.length > 0 || normalizedCalls.length > 0;
 
         if (persistAssistant) {
           yield* appendEntries([
@@ -1061,6 +1142,27 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
 
         if (done.stopReason === "content_filter")
           return yield* finishFailure(contentFilterFailure());
+
+        if (closing !== undefined) {
+          const steers = input.steering.take(true);
+          if (closing === "stuck" && steers.length > 0) {
+            yield* appendSteers(steers);
+            step += 1;
+            continue turns;
+          }
+          if (closing === "step_limit" && steers.length > 0) {
+            for (const steer of steers) {
+              yield* input.onEvent({ type: "steer_cancelled", id: steer.id });
+            }
+            return yield* finishFailure(stepLimitFailure(input.maxSteps));
+          }
+          if (finalText.trim().length === 0) {
+            return yield* finishFailure(
+              closing === "stuck" ? stuckFailure() : stepLimitFailure(input.maxSteps),
+            );
+          }
+          return { status: "completed" as const, entries: repairHistory(history) };
+        }
 
         if (normalizedCalls.length === 0) {
           const steers = input.steering.take(true);
@@ -1260,7 +1362,8 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           }
 
           if (decision.type === "ask") {
-            const granted = input.sessionGrants.has(prepared.sessionGrantKey);
+            const grantKey = sessionGrantStorageKey(decision, prepared.sessionGrantKey);
+            const granted = input.sessionGrants.has(grantKey);
             if (granted) {
               yield* input.onEvent({
                 type: "tool_started",
@@ -1352,7 +1455,7 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
                 return yield* finishInterrupted();
               }
               if (outcome.decision === "acceptForSession") {
-                input.sessionGrants.add(prepared.sessionGrantKey);
+                input.sessionGrants.add(grantKey);
               }
               yield* input.onEvent({ type: "tool_running", tool: info });
             }
@@ -1454,6 +1557,24 @@ export const runTurn = Effect.fn("DirectApiLoop.runTurn")(function* (
           if (result.planMarkdown !== undefined) planProduced = true;
         }
 
+        if (pacing !== undefined) {
+          pacing.observe({
+            step,
+            calls: normalizedCalls.map((_, callIndex) => {
+              const info = infos[callIndex]!;
+              const result = results[callIndex]!;
+              const status = toolStatuses[callIndex] ?? (result.isError ? "failed" : "completed");
+              return {
+                name: info.call.name,
+                kind: info.display.kind,
+                arguments: info.call.arguments,
+                output: result.output,
+                isError: result.isError,
+                status,
+              };
+            }),
+          });
+        }
         break attempts;
       }
 

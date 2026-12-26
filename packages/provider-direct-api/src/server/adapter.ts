@@ -1440,6 +1440,13 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
             type: "file_search",
             pattern,
           };
+        } else if (info.display.kind === "web") {
+          item = {
+            ...base,
+            title: info.call.name === "web_fetch" ? "Web fetch" : null,
+            type: "web_search",
+            patterns: [info.display.subject],
+          };
         } else if (info.display.kind === "mcp" && info.display.mcp !== undefined) {
           const mcpDisplay = info.display.mcp;
           const presentation = mcpToolPresentation({
@@ -1566,6 +1573,21 @@ export const makeDirectApiAdapter = Effect.fn("makeDirectApiAdapter")(function* 
                         ],
                   ),
                 }),
+          };
+        } else if (current.type === "web_search") {
+          const results =
+            result.webResults !== undefined
+              ? result.webResults.map((entry) => ({
+                  ...(entry.title === undefined ? {} : { title: entry.title }),
+                  ...(entry.url === undefined ? {} : { url: entry.url }),
+                  ...(entry.snippet === undefined ? {} : { snippet: entry.snippet }),
+                }))
+              : [{ snippet: result.output }];
+          item = {
+            ...base,
+            type: "web_search",
+            ...(current.patterns === undefined ? {} : { patterns: current.patterns }),
+            results,
           };
         } else if (current.type === "dynamic_tool") {
           item = {

@@ -1259,6 +1259,208 @@ describe("DirectApiAdapter", () => {
     }).pipe(Effect.scoped, Effect.provide(testLayer)),
   );
 
+  it.effect("maps web tool calls to web_search items with results and failure snippets", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-web-items-" });
+      const webTools: ToolRuntime = {
+        definitions: () => [
+          { name: "web_search", description: "search", parameters: { type: "object" } },
+          { name: "web_fetch", description: "fetch", parameters: { type: "object" } },
+        ],
+        prepare: (call, _policy, context) =>
+          Effect.sync(() => {
+            const args = JSON.parse(call.arguments) as {
+              readonly query?: string;
+              readonly url?: string;
+            };
+            const subject = context.redact(args.query ?? args.url ?? "");
+            return {
+              call,
+              display: { kind: "web" as const, subject },
+              decision: { type: "run" as const },
+              parallelSafe: true,
+              sessionGrantKey: "web",
+              run: () => {
+                if (args.url?.includes("broken") === true) {
+                  return Effect.succeed({
+                    isError: true,
+                    output: "Could not fetch the page: The request timed out.",
+                  });
+                }
+                if (call.name === "web_search") {
+                  return Effect.succeed({
+                    isError: false,
+                    output: "search output",
+                    webResults: [
+                      {
+                        title: "SPS",
+                        url: "https://wiki.example.com/sps",
+                        snippet: "Supercritical phase shifter",
+                      },
+                    ],
+                  });
+                }
+                return Effect.succeed({
+                  isError: false,
+                  output: "fetch output",
+                  webResults: [
+                    {
+                      title: "Page",
+                      url: "https://example.com/page",
+                      snippet: "Page snippet",
+                    },
+                  ],
+                });
+              },
+            };
+          }),
+      };
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [
+              toolCall("call_search", "web_search", { query: "mekanism sps" }),
+              toolCall("call_fetch", "web_fetch", { url: "https://example.com/page" }),
+              toolCall("call_broken", "web_fetch", { url: "https://example.com/broken" }),
+            ],
+            usage: usage(),
+          }),
+          reply("Done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      const adapter = yield* makeAdapter({ fake, tools: webTools });
+      const harness = yield* AdapterHarness.open(adapter, {
+        cwd,
+        model: "requested-model",
+        runtimePolicy: { runtimeMode: "full-access" },
+      });
+      const thread = yield* harness.ensureThread();
+      const { terminal } = yield* thread.turn("Search and fetch");
+      assert.equal(terminal.status, "completed");
+      const latest = new Map<string, import("@kcode/contracts").OrchestrationV2TurnItem>();
+      for (const event of harness.eventsOf("turn_item.updated")) {
+        latest.set(event.turnItem.id, event.turnItem);
+      }
+      const webItems = [...latest.values()].filter((item) => item.type === "web_search");
+      assert.equal(webItems.length, 3);
+      const search = webItems.find(
+        (item) => item.type === "web_search" && item.patterns?.[0] === "mekanism sps",
+      );
+      assert.equal(search?.type, "web_search");
+      assert.isNull(search?.title ?? null);
+      assert.deepEqual(search?.type === "web_search" ? search.results : undefined, [
+        {
+          title: "SPS",
+          url: "https://wiki.example.com/sps",
+          snippet: "Supercritical phase shifter",
+        },
+      ]);
+      const fetch = webItems.find(
+        (item) => item.type === "web_search" && item.patterns?.[0] === "https://example.com/page",
+      );
+      assert.equal(fetch?.type === "web_search" ? fetch.title : undefined, "Web fetch");
+      assert.deepEqual(fetch?.type === "web_search" ? fetch.results : undefined, [
+        {
+          title: "Page",
+          url: "https://example.com/page",
+          snippet: "Page snippet",
+        },
+      ]);
+      const broken = webItems.find(
+        (item) => item.type === "web_search" && item.patterns?.[0] === "https://example.com/broken",
+      );
+      assert.equal(broken?.status, "failed");
+      assert.deepEqual(broken?.type === "web_search" ? broken.results : undefined, [
+        { snippet: "Could not fetch the page: The request timed out." },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
+  it.effect("keeps web items denied, failed and interrupted", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-web-state-" });
+      const started = yield* Deferred.make<void>();
+      const never = yield* Deferred.make<void>();
+      const webTools: ToolRuntime = {
+        definitions: () => [
+          { name: "web_search", description: "search", parameters: { type: "object" } },
+        ],
+        prepare: (call, _policy, context) =>
+          Effect.sync(() => {
+            const args = JSON.parse(call.arguments) as { readonly query?: string };
+            const subject = context.redact(args.query ?? "");
+            if (args.query === "denied") {
+              return {
+                call,
+                display: { kind: "web" as const, subject },
+                decision: { type: "deny" as const, reason: "blocked by test" },
+                parallelSafe: true,
+                sessionGrantKey: "web",
+                run: () => Effect.succeed({ isError: true, output: "Denied: blocked by test" }),
+              };
+            }
+            return {
+              call,
+              display: { kind: "web" as const, subject },
+              decision: { type: "run" as const },
+              parallelSafe: true,
+              sessionGrantKey: "web",
+              run: () =>
+                Effect.gen(function* () {
+                  yield* Deferred.succeed(started, undefined);
+                  yield* Deferred.await(never);
+                  return { isError: false, output: "late" };
+                }),
+            };
+          }),
+      };
+      const fake = yield* makeFake({
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [
+              toolCall("call_denied", "web_search", { query: "denied" }),
+              toolCall("call_slow", "web_search", { query: "slow" }),
+            ],
+            usage: usage(),
+          }),
+        ],
+      });
+      const adapter = yield* makeAdapter({ fake, tools: webTools });
+      const harness = yield* AdapterHarness.open(adapter, { cwd, model: "requested-model" });
+      const thread = yield* harness.ensureThread();
+      const turn = yield* thread.startTurn("Deny and interrupt");
+      yield* Deferred.await(started);
+      yield* turn.interrupt();
+      const terminal = yield* turn.awaitTerminal();
+      assert.equal(terminal.status, "interrupted");
+      const latest = new Map<string, import("@kcode/contracts").OrchestrationV2TurnItem>();
+      for (const event of harness.eventsOf("turn_item.updated")) {
+        latest.set(event.turnItem.id, event.turnItem);
+      }
+      const webItems = [...latest.values()].filter((item) => item.type === "web_search");
+      const denied = webItems.find(
+        (item) => item.type === "web_search" && item.patterns?.[0] === "denied",
+      );
+      assert.equal(denied?.status, "failed");
+      assert.deepEqual(denied?.type === "web_search" ? denied.results : undefined, [
+        { snippet: "Denied: blocked by test" },
+      ]);
+      const interrupted = webItems.find(
+        (item) => item.type === "web_search" && item.patterns?.[0] === "slow",
+      );
+      assert.equal(interrupted?.status, "interrupted");
+      assert.deepEqual(interrupted?.type === "web_search" ? interrupted.results : undefined, [
+        { snippet: INTERRUPTED_TOOL_OUTPUT },
+      ]);
+    }).pipe(Effect.scoped, Effect.provide(testLayer)),
+  );
+
   it.effect("emits proposed_plan and plan.updated for propose_plan", () =>
     Effect.gen(function* () {
       const fs = yield* FileSystem.FileSystem;

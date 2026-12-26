@@ -82,6 +82,94 @@ describe("errorFromResponse", () => {
     }
   });
 
+  it("parses contextLimit from common context messages before replacing the detail", () => {
+    const cases = [
+      {
+        name: "OpenAI",
+        message:
+          "This model's maximum context length is 4,096 tokens. However, you requested 5,000 tokens (4,500 in the messages, 500 in the completion).",
+        limit: 4096,
+        inputTokens: 4500,
+        kind: "context_overflow",
+      },
+      {
+        name: "OpenRouter",
+        message:
+          "This endpoint's maximum context length is 32768 tokens. However, you requested 33000 tokens (32700 in the messages, 300 in the completion).",
+        limit: 32768,
+        inputTokens: 32700,
+        kind: "context_overflow",
+      },
+      {
+        name: "OpenRouter text input",
+        message:
+          "This model's maximum context length is 8192 tokens. However, you requested about 9000 tokens (8500 of text input, 500 in the output).",
+        limit: 8192,
+        inputTokens: 8500,
+        kind: "context_overflow",
+      },
+      {
+        name: "vLLM",
+        message:
+          "This model's maximum context length is 8192 tokens and your request has 8000 input tokens",
+        limit: 8192,
+        inputTokens: 8000,
+        kind: "context_overflow",
+      },
+      {
+        name: "parenthesized",
+        message: "The request exceeds the available context size (300 > 8192 - 8000).",
+        limit: 8192,
+        inputTokens: 8000,
+        kind: "invalid_request",
+      },
+      {
+        name: "Anthropic",
+        message: "input length and `max_tokens` exceed context limit: 100000 + 32000 > 128000",
+        limit: 128000,
+        inputTokens: 100000,
+        kind: "context_overflow",
+      },
+      {
+        name: "Anthropic prompt too long",
+        message: "prompt is too long: 210000 tokens > 200000 maximum",
+        limit: 200000,
+        inputTokens: 210000,
+        kind: "context_overflow",
+      },
+      {
+        name: "input token count",
+        message:
+          "The input token count (12345) exceeds the maximum number of tokens allowed (8192).",
+        limit: 8192,
+        inputTokens: 12345,
+        kind: "context_overflow",
+      },
+    ] as const;
+    for (const entry of cases) {
+      const error = makeError(400, { error: { message: entry.message } });
+      assert.equal(error.kind, entry.kind, entry.name);
+      assert.deepEqual(
+        error.contextLimit,
+        { limit: entry.limit, inputTokens: entry.inputTokens },
+        entry.name,
+      );
+    }
+  });
+
+  it("does not treat a rate limit message about tokens per minute as a context error", () => {
+    const limited = makeError(429, {
+      error: { message: "You sent too many tokens per minute. Slow down." },
+    });
+    assert.equal(limited.kind, "rate_limit");
+    assert.isUndefined(limited.contextLimit);
+    const streamLimited = makeError(200, {
+      type: "error",
+      error: { type: "rate_limit_error", message: "too many tokens per minute" },
+    });
+    assert.equal(streamLimited.kind, "rate_limit");
+  });
+
   it("ignores a null error and stream-like top-level messages", () => {
     assert.isFalse(isErrorBody({ error: null, choices: [{ index: 0, delta: {} }] }));
     assert.isFalse(isErrorBody({ error: null }));
@@ -141,6 +229,12 @@ describe("errorFromResponse", () => {
     const error = makeError(400, { error: { message: long } });
     assert.isFalse(error.detail.includes("x".repeat(301)));
     assert.isTrue(error.detail.endsWith("x".repeat(300)));
+  });
+
+  it("handles a very long digit run in an error message", () => {
+    const error = makeError(400, { error: { message: "1".repeat(200_000) } });
+    assert.equal(error.kind, "invalid_request");
+    assert.isUndefined(error.contextLimit);
   });
 
   it("redacts the label and server message", () => {

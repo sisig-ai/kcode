@@ -23,7 +23,8 @@
     "@kcode/contracts": "workspace:*",
     "@kcode/provider-core": "workspace:*",
     "@kcode/shared": "workspace:*",
-    "effect": "catalog:"
+    "effect": "catalog:",
+    "parse5": "8.0.1"
   },
   "devDependencies": {
     "@effect/platform-node": "catalog:",

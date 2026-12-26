@@ -12598,7 +12598,7 @@
   "04c8d55d82baa7b1": "Leave empty to use the endpoint's default.",
   "58133feef9240965": "Leave empty for 32,000.",
   "3c2ff80977815dbe": "Max steps per turn",
-  "db437fa156459ff0": "Model calls KCode allows in one turn. Leave empty for 100.",
+  "273524787f33813d": "Model calls KCode allows in one turn. Leave empty for 250.",
   "0bbfacff27c8eb40": "Context window (tokens)",
   "73b40952bb4dc757": "KCode compacts the conversation at 80% of this. Leave empty to use what the endpoint reports, or 128,000.",
   "feeb8c6611af90ce": "API",

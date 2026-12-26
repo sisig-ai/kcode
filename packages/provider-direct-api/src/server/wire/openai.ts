@@ -10,7 +10,7 @@ import type {
   WireEvent,
 } from "../types.ts";
 import { assistantWireText, cutNotice, replayArgumentsText } from "../cut.ts";
-import { imageDataUri, joinTextParts, resolveImageRefs } from "./http.ts";
+import { imageDataUri, joinBlankLine, joinTextParts, resolveImageRefs } from "./http.ts";
 import type { SseEventData, StreamDecoder } from "./http.ts";
 
 const generateCallId = (): string => `call_${NodeCrypto.randomBytes(12).toString("hex")}`;
@@ -32,18 +32,79 @@ const reasoningText = (blocks: ReadonlyArray<ReasoningBlock> | undefined): strin
         .map((block) => block.text)
         .join("");
 
-export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknown> => {
+export type MaxTokensField = "max_tokens" | "max_completion_tokens";
+
+export interface BuildOpenAIOptions {
+  readonly maxTokensField?: MaxTokensField;
+}
+
+export const buildOpenAIRequest = (
+  request: ModelRequest,
+  options?: BuildOpenAIOptions,
+): Record<string, unknown> => {
   const messages: Array<Record<string, unknown>> = [];
   const pendingToolImages: Array<ImageData> = [];
+  const lastMessage = () => messages[messages.length - 1];
+
+  const pushUserContent = (content: string | Array<Record<string, unknown>>) => {
+    const previous = lastMessage();
+    if (previous === undefined || previous.role !== "user") {
+      messages.push({ role: "user", content });
+      return;
+    }
+    const previousContent = previous.content;
+    if (typeof previousContent === "string" && typeof content === "string") {
+      previous.content = joinBlankLine(previousContent, content);
+      return;
+    }
+    const previousParts =
+      typeof previousContent === "string"
+        ? previousContent.length === 0
+          ? []
+          : [{ type: "text", text: previousContent }]
+        : Array.isArray(previousContent)
+          ? previousContent
+          : [];
+    const nextParts =
+      typeof content === "string"
+        ? content.length === 0
+          ? []
+          : [{ type: "text", text: content }]
+        : content;
+    previous.content = [...previousParts, ...nextParts];
+  };
+
+  const pushAssistantMessage = (message: Record<string, unknown>) => {
+    const previous = lastMessage();
+    if (
+      previous !== undefined &&
+      previous.role === "assistant" &&
+      previous.tool_calls === undefined
+    ) {
+      const previousText = typeof previous.content === "string" ? previous.content : "";
+      const messageText = typeof message.content === "string" ? message.content : "";
+      const mergedText = joinBlankLine(previousText, messageText);
+      previous.content =
+        mergedText.length > 0 ? mergedText : message.tool_calls === undefined ? "" : null;
+      if (message.tool_calls !== undefined) previous.tool_calls = message.tool_calls;
+      if (typeof message.reasoning_content === "string") {
+        const previousReasoning =
+          typeof previous.reasoning_content === "string" ? previous.reasoning_content : "";
+        previous.reasoning_content = joinBlankLine(previousReasoning, message.reasoning_content);
+      }
+      return;
+    }
+    messages.push(message);
+  };
+
   const flushToolImages = () => {
     if (pendingToolImages.length === 0) return;
-    messages.push({
-      role: "user",
-      content: pendingToolImages.map((image) => ({
+    pushUserContent(
+      pendingToolImages.map((image) => ({
         type: "image_url",
         image_url: { url: imageDataUri(image) },
       })),
-    });
+    );
     pendingToolImages.length = 0;
   };
   if (request.system.length > 0) {
@@ -57,20 +118,20 @@ export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknow
       const resolved = resolveImageRefs(entry.images, request.images);
       const content = joinTextParts(entry.text, resolved.missingText);
       if (resolved.images.length === 0) {
-        messages.push({ role: "user", content });
+        pushUserContent(content);
       } else {
         const parts: Array<Record<string, unknown>> = [];
         if (content.length > 0) parts.push({ type: "text", text: content });
         for (const image of resolved.images) {
           parts.push({ type: "image_url", image_url: { url: imageDataUri(image) } });
         }
-        messages.push({ role: "user", content: parts });
+        pushUserContent(parts);
       }
       continue;
     }
     if (entry.role === "summary") {
       flushToolImages();
-      messages.push({ role: "user", content: entry.text });
+      pushUserContent(entry.text);
       continue;
     }
     if (entry.role === "tool") {
@@ -101,9 +162,9 @@ export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknow
         function: { name: call.name, arguments: replayArgumentsText(call.arguments) },
       }));
     }
-    messages.push(message);
+    pushAssistantMessage(message);
     if (entry.cut !== undefined) {
-      messages.push({ role: "user", content: cutNotice(entry.cut) });
+      pushUserContent(cutNotice(entry.cut));
     }
   }
   flushToolImages();
@@ -123,8 +184,11 @@ export const buildOpenAIRequest = (request: ModelRequest): Record<string, unknow
         parameters: tool.parameters,
       },
     }));
+    if (request.toolChoice === "none") body.tool_choice = "none";
   }
-  if (request.maxOutputTokens !== undefined) body.max_tokens = request.maxOutputTokens;
+  if (request.maxOutputTokens !== undefined) {
+    body[options?.maxTokensField ?? "max_tokens"] = request.maxOutputTokens;
+  }
   if (request.effort !== undefined && request.effort.length > 0) {
     body.reasoning_effort = request.effort;
   }

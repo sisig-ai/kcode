@@ -11,7 +11,7 @@ const MAX_DROPPED_TOOLS = 10;
 const MAX_TOOL_NAME_CHARACTERS = 100;
 const UNNAMED_TOOL = "an unnamed tool";
 const INVALID_ARGUMENTS_LIMIT = 500;
-const NOTICE_PREFIX = "[KCode notice, not written by the user] ";
+export const NOTICE_PREFIX = "[KCode notice, not written by the user] ";
 
 export const replyCut = (input: {
   readonly reason: ReplyCut["reason"];
@@ -20,6 +20,7 @@ export const replyCut = (input: {
   readonly toolCalls: ReadonlyArray<ToolCall>;
   readonly usage: TokenUsage | undefined;
   readonly redact: Redact;
+  readonly stoppedEarly?: boolean;
 }): ReplyCut => {
   const droppedTools: Array<string> = [];
   const seen = new Set<string>();
@@ -34,7 +35,7 @@ export const replyCut = (input: {
     seen.add(name);
     droppedTools.push(name);
   }
-  let reasoningHeavy = false;
+  let reasoningHeavy = input.stoppedEarly === true;
   if (input.reason === "output_limit") {
     let reasoningCharacters = 0;
     for (const block of input.reasoning) {
@@ -44,26 +45,39 @@ export const replyCut = (input: {
     let toolArgumentCharacters = 0;
     for (const call of input.toolCalls) toolArgumentCharacters += call.arguments.length;
     const visibleCharacters = input.text.length + toolArgumentCharacters;
-    reasoningHeavy =
-      reasoningCharacters > visibleCharacters ||
-      (input.usage !== undefined && input.usage.reasoningTokens > input.usage.outputTokens / 2) ||
-      (input.usage !== undefined && input.usage.outputTokens > visibleCharacters * 2) ||
-      (input.text.trim().length === 0 && input.toolCalls.length === 0);
+    if (input.stoppedEarly !== true) {
+      reasoningHeavy =
+        reasoningCharacters > visibleCharacters ||
+        (input.usage !== undefined && input.usage.reasoningTokens > input.usage.outputTokens / 2) ||
+        (input.usage !== undefined && input.usage.outputTokens > visibleCharacters * 2) ||
+        (input.text.trim().length === 0 && input.toolCalls.length === 0);
+    }
   }
-  return { reason: input.reason, droppedTools, reasoningHeavy };
+  return {
+    reason: input.reason,
+    droppedTools,
+    reasoningHeavy,
+    ...(input.stoppedEarly === true ? { stoppedEarly: true } : {}),
+  };
 };
 
 export const cutNotice = (cut: ReplyCut): string => {
   const sentences: Array<string> = [];
   switch (cut.reason) {
     case "output_limit": {
-      sentences.push("Your previous reply reached the output token limit and was cut off.");
+      sentences.push(
+        cut.stoppedEarly === true
+          ? "KCode stopped your previous reply because it was reasoning for too long."
+          : "Your previous reply reached the output token limit and was cut off.",
+      );
       if (cut.droppedTools.length > 0) {
         sentences.push(
           `These tool calls were incomplete and did NOT run: ${cut.droppedTools.join(", ")}. Nothing they would have done has happened.`,
         );
       }
-      if (cut.reasoningHeavy) sentences.push("Reasoning used most of that reply.");
+      if (cut.reasoningHeavy && cut.stoppedEarly !== true) {
+        sentences.push("Reasoning used most of that reply.");
+      }
       sentences.push(
         "Do not plan again from the beginning. Keep reasoning brief and act now. If you were writing text, continue from where it stopped and do not repeat it. Write a large file in parts: create a short skeleton with write_file that has unique placeholder markers, then replace one marker per edit_file call.",
       );

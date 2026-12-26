@@ -31,7 +31,11 @@ export type FakeScript = FakeResponse | FakeStreamFactory;
 export interface FakeDirectApiOptions {
   readonly fallback?: FakeScript;
   readonly scripts?: ReadonlyArray<FakeScript>;
-  readonly models?: ReadonlyArray<{ readonly id: string; readonly contextWindow?: number }>;
+  readonly models?: ReadonlyArray<{
+    readonly id: string;
+    readonly contextWindow?: number;
+    readonly maxOutputTokens?: number;
+  }>;
 }
 
 export interface FakeDirectApi {
@@ -49,6 +53,7 @@ export const fakeError = (input: {
   readonly status?: number | null;
   readonly retryable?: boolean;
   readonly retryAfterMs?: number | null;
+  readonly contextLimit?: DirectApiError["contextLimit"];
 }): DirectApiError =>
   new DirectApiError({
     kind: input.kind ?? "server",
@@ -56,6 +61,7 @@ export const fakeError = (input: {
     status: input.status === undefined ? 500 : input.status,
     retryable: input.retryable ?? false,
     retryAfterMs: input.retryAfterMs ?? null,
+    ...(input.contextLimit === undefined ? {} : { contextLimit: input.contextLimit }),
   });
 
 export const makeFakeDirectApi = Effect.fn("FakeDirectApi.make")(function* (
@@ -127,6 +133,7 @@ export interface DoneFields {
   readonly toolCalls?: ReadonlyArray<ToolCall>;
   readonly stopReason?: StopReason;
   readonly usage?: TokenUsage | undefined;
+  readonly outputCap?: number;
 }
 
 export const doneEvent = (fields: DoneFields = {}): WireEvent => ({
@@ -136,6 +143,7 @@ export const doneEvent = (fields: DoneFields = {}): WireEvent => ({
   reasoning: fields.reasoning ?? [],
   toolCalls: fields.toolCalls ?? [],
   usage: fields.usage,
+  ...(fields.outputCap === undefined ? {} : { outputCap: fields.outputCap }),
 });
 
 const eventsResponse = (events: ReadonlyArray<WireEvent>): FakeResponse => ({
@@ -155,6 +163,7 @@ export const textTurn = (input: {
   readonly toolCalls?: ReadonlyArray<ToolCall>;
   readonly stopReason?: StopReason;
   readonly usage?: TokenUsage | undefined;
+  readonly outputCap?: number;
 }): FakeResponse => {
   const events: Array<WireEvent> = [];
   if (input.model !== undefined) events.push({ type: "model", model: input.model });
@@ -172,6 +181,7 @@ export const textTurn = (input: {
       toolCalls: input.toolCalls ?? [],
       stopReason: input.stopReason ?? ((input.toolCalls ?? []).length > 0 ? "tool_calls" : "stop"),
       usage: input.usage,
+      ...(input.outputCap === undefined ? {} : { outputCap: input.outputCap }),
     }),
   );
   return eventsResponse(events);

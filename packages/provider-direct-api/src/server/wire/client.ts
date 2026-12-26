@@ -23,7 +23,7 @@ import {
   streamWithRetries,
   timeoutError,
 } from "./http.ts";
-import { buildOpenAIRequest, createOpenAIDecoder } from "./openai.ts";
+import { buildOpenAIRequest, createOpenAIDecoder, type MaxTokensField } from "./openai.ts";
 import { buildResponsesRequest, createResponsesDecoder } from "./responses.ts";
 import { DirectApiError } from "../types.ts";
 import type {
@@ -44,6 +44,7 @@ export interface DirectApiClientOptions {
 interface ListedModel {
   readonly id: string;
   readonly contextWindow?: number;
+  readonly maxOutputTokens?: number;
 }
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -54,20 +55,47 @@ const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unkno
 const finitePositive = (value: unknown): number | undefined =>
   typeof value === "number" && Number.isFinite(value) && value > 0 ? value : undefined;
 
+const firstPositive = (
+  keys: ReadonlyArray<string>,
+  lookup: (key: string) => unknown,
+): number | undefined => {
+  for (const key of keys) {
+    const value = finitePositive(lookup(key));
+    if (value !== undefined) return value;
+  }
+  return undefined;
+};
+
+const outputCapOf = (entry: Record<string, unknown>, protocol: DirectApiProtocol) => {
+  const topProvider = isRecord(entry.top_provider) ? entry.top_provider : undefined;
+  const direct = firstPositive(["max_output_tokens", "max_completion_tokens"], (key) => entry[key]);
+  if (direct !== undefined) return direct;
+  if (topProvider !== undefined) {
+    const nested = firstPositive(
+      ["max_completion_tokens", "max_output_tokens"],
+      (key) => topProvider[key],
+    );
+    if (nested !== undefined) return nested;
+  }
+  return protocol === "anthropic" ? finitePositive(entry.max_tokens) : undefined;
+};
+
 const modelEntry = (
   entry: unknown,
   contextKeys: ReadonlyArray<string>,
+  protocol: DirectApiProtocol,
 ): ListedModel | undefined => {
   if (!isRecord(entry) || typeof entry.id !== "string") return undefined;
   if (entry.supports_chat === false || entry.supports_tools === false) return undefined;
   const id = entry.id.trim();
   if (id.length === 0) return undefined;
-  let contextWindow: number | undefined;
-  for (const key of contextKeys) {
-    contextWindow = finitePositive(entry[key]);
-    if (contextWindow !== undefined) break;
-  }
-  return contextWindow === undefined ? { id } : { id, contextWindow };
+  const contextWindow = firstPositive(contextKeys, (key) => entry[key]);
+  const maxOutputTokens = outputCapOf(entry, protocol);
+  return {
+    id,
+    ...(contextWindow === undefined ? {} : { contextWindow }),
+    ...(maxOutputTokens === undefined ? {} : { maxOutputTokens }),
+  };
 };
 
 const modelListEntries = (body: unknown): ReadonlyArray<unknown> => {
@@ -77,17 +105,27 @@ const modelListEntries = (body: unknown): ReadonlyArray<unknown> => {
 
 const parseOpenAIModels = (body: unknown): ReadonlyArray<ListedModel> =>
   modelListEntries(body).flatMap((entry) => {
-    const model = modelEntry(entry, ["context_length", "context_window"]);
+    const model = modelEntry(entry, ["context_length", "context_window"], "openai");
     return model === undefined ? [] : [model];
   });
 
 const parseAnthropicModels = (body: unknown): ReadonlyArray<ListedModel> =>
   modelListEntries(body).flatMap((entry) => {
-    const model = modelEntry(entry, ["context_window", "context_length", "max_input_tokens"]);
+    const model = modelEntry(
+      entry,
+      ["context_window", "context_length", "max_input_tokens"],
+      "anthropic",
+    );
     return model === undefined ? [] : [model];
   });
 
 type LadderStage = "full" | "budget" | "plain" | "no-images";
+
+interface ModelMemory {
+  stage?: LadderStage;
+  toolChoiceUnsupported?: boolean;
+  maxTokensField?: MaxTokensField;
+}
 
 interface LadderRung {
   readonly stage: LadderStage;
@@ -114,6 +152,16 @@ const withoutReasoningLimit = (request: ModelRequest): ModelRequest => {
   const { reasoningLimit: _reasoningLimit, ...rest } = request;
   return rest;
 };
+
+const withoutToolChoice = (request: ModelRequest): ModelRequest => {
+  const { toolChoice: _toolChoice, ...rest } = request;
+  return rest;
+};
+
+const withCap = (request: ModelRequest, cap: number | undefined): ModelRequest => ({
+  ...request,
+  maxOutputTokens: cap,
+});
 
 const stripReasoning = (request: ModelRequest): ModelRequest => {
   const entries = request.entries.map((entry, index): TranscriptEntry => {
@@ -304,7 +352,11 @@ const buildRungs = (
   return kept;
 };
 
-const buildBody = (connection: DirectApiConnection, rung: LadderRung): Record<string, unknown> => {
+const buildBody = (
+  connection: DirectApiConnection,
+  rung: LadderRung,
+  maxTokensField: MaxTokensField,
+): Record<string, unknown> => {
   switch (connection.protocol) {
     case "anthropic":
       return rung.thinkingBudgetTokens === undefined
@@ -315,14 +367,40 @@ const buildBody = (connection: DirectApiConnection, rung: LadderRung): Record<st
         ? buildResponsesRequest(rung.request)
         : buildResponsesRequest(rung.request, { includeReasoning: false });
     case "openai":
-      return buildOpenAIRequest(rung.request);
+      return buildOpenAIRequest(rung.request, { maxTokensField });
   }
 };
 
+const sentCapOf = (rung: LadderRung, protocol: DirectApiProtocol): number | undefined =>
+  protocol === "anthropic"
+    ? (rung.request.maxOutputTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS)
+    : rung.request.maxOutputTokens;
+
+const initialCap = (
+  request: ModelRequest,
+  protocol: DirectApiProtocol,
+  metadataCap: number | undefined,
+): number | undefined => {
+  if (protocol === "anthropic") {
+    const base = request.maxOutputTokens ?? ANTHROPIC_DEFAULT_MAX_TOKENS;
+    return metadataCap === undefined ? base : Math.min(base, metadataCap);
+  }
+  if (request.maxOutputTokens === undefined) return undefined;
+  return metadataCap === undefined
+    ? request.maxOutputTokens
+    : Math.min(request.maxOutputTokens, metadataCap);
+};
+
+const MAX_MATCH_DETAIL_CHARS = 4_000;
 const MAX_TOKENS_DETAIL = /max_(completion_|output_)?tokens/iu;
 const BUDGET_DETAIL = /budget/iu;
+const TOOL_CHOICE_DETAIL = /tool[_ ]choice/iu;
 const CAP_NUMBER =
   /(?<![\p{L}\p{N}_/-])(?<!\d\.)(?:\d{1,3}(?:,\d{3})+|\d+)(?![\p{L}\p{N}_/-]|\.\d)/gu;
+const MAX_TOKENS_FIELD_WORDING =
+  /not (?:a )?supported|unsupported|not available|does not support|not allowed|unknown parameter|unrecognized|invalid parameter/iu;
+const MAX_TOKENS_CAP_WORDING =
+  /too large|supports? at most|maximum allowed|at most \d|maximum of|maximum \d|exceeds?|must be (?:less|<=|<|no more)|greater than|more than|over \d|above \d|>\s*\d/iu;
 
 const numbersIn = (text: string): ReadonlyArray<number> => {
   const numbers: Array<number> = [];
@@ -334,10 +412,31 @@ const numbersIn = (text: string): ReadonlyArray<number> => {
 };
 
 const serverDetailOf = (detail: string, label: string): string => {
-  const prefix = /\(HTTP \d+\)\.[ \t]*/u.exec(detail);
-  if (prefix !== null) return detail.slice(prefix.index + prefix[0].length);
-  return detail.startsWith(`${label} `) ? detail.slice(label.length + 1) : detail;
+  const bounded =
+    detail.length <= MAX_MATCH_DETAIL_CHARS ? detail : detail.slice(0, MAX_MATCH_DETAIL_CHARS);
+  const prefix = /\(HTTP \d+\)\.[ \t]*/u.exec(bounded);
+  if (prefix !== null) return bounded.slice(prefix.index + prefix[0].length);
+  return bounded.startsWith(`${label} `) ? bounded.slice(label.length + 1) : bounded;
 };
+
+const rejectedMaxTokensField = (detail: string): MaxTokensField | undefined => {
+  if (!MAX_TOKENS_FIELD_WORDING.test(detail)) return undefined;
+  if (MAX_TOKENS_CAP_WORDING.test(detail)) return undefined;
+  const after =
+    /['"`]?(max_completion_tokens|max_tokens)['"`]?[\s:=-]+(?:is\s+|are\s+)?(?:not\s+(?:a\s+)?supported|unsupported|not\s+available|not\s+allowed|does\s+not\s+support|unknown|unrecognized|invalid)/iu.exec(
+      detail,
+    );
+  if (after !== null) return after[1]?.toLowerCase() as MaxTokensField;
+  const before =
+    /(?:unsupported|not\s+(?:a\s+)?supported|does\s+not\s+support|unknown|unrecognized|invalid)(?:\s+parameter)?[\s:=-]*['"`]?(max_completion_tokens|max_tokens)/iu.exec(
+      detail,
+    );
+  if (before !== null) return before[1]?.toLowerCase() as MaxTokensField;
+  return undefined;
+};
+
+const otherMaxTokensField = (field: MaxTokensField): MaxTokensField =>
+  field === "max_tokens" ? "max_completion_tokens" : "max_tokens";
 
 const correctedMaxOutputTokens = (
   request: ModelRequest,
@@ -357,6 +456,18 @@ const correctedMaxOutputTokens = (
   return { value: undefined };
 };
 
+const asContextOverflow = (error: DirectApiError): DirectApiError =>
+  error.kind === "context_overflow"
+    ? error
+    : new DirectApiError({
+        kind: "context_overflow",
+        detail: error.detail,
+        status: error.status,
+        retryable: false,
+        retryAfterMs: null,
+        ...(error.contextLimit === undefined ? {} : { contextLimit: error.contextLimit }),
+      });
+
 export const makeDirectApiClient = Effect.fn("DirectApiClient.make")(function* (
   connection: DirectApiConnection,
   options: DirectApiClientOptions,
@@ -365,10 +476,12 @@ export const makeDirectApiClient = Effect.fn("DirectApiClient.make")(function* (
   const { redact } = options;
   const label = redact(connection.label);
 
-  const learned = new Map<string, LadderStage>();
+  const memories = new Map<string, ModelMemory>();
+  const metadataCaps = new Map<string, number>();
 
   const streamRung = (
     rung: LadderRung,
+    body: Record<string, unknown>,
     onRetry?: (retry: WireRetry) => Effect.Effect<void>,
   ): Stream.Stream<WireEvent, DirectApiError> =>
     streamWithRetries({
@@ -376,7 +489,6 @@ export const makeDirectApiClient = Effect.fn("DirectApiClient.make")(function* (
         Stream.unwrap(
           Effect.gen(function* () {
             const url = yield* endpointUrl(connection, "generate", redact);
-            const body = buildBody(connection, rung);
             const httpRequest = HttpClientRequest.post(url).pipe(
               HttpClientRequest.setHeaders(requestHeaders(connection, "text/event-stream")),
               HttpClientRequest.bodyJsonUnsafe(body),
@@ -405,77 +517,201 @@ export const makeDirectApiClient = Effect.fn("DirectApiClient.make")(function* (
   ) =>
     Stream.suspend(() => {
       const key = `${connection.protocol}\0${request.model}`;
-      const remembered = learned.get(key);
-      let capFallbackUsed = false;
-      const runLadder = (
-        rungs: ReadonlyArray<LadderRung>,
-      ): Stream.Stream<WireEvent, DirectApiError> => {
-        let firstInvalid: DirectApiError | undefined;
-        const tryRung = (index: number): Stream.Stream<WireEvent, DirectApiError> => {
-          const rung = rungs[index];
-          if (rung === undefined) {
-            return Stream.fail(
-              firstInvalid ??
-                new DirectApiError({
-                  kind: "invalid_request",
-                  detail: `${label} rejected the request.`,
-                  status: null,
-                  retryable: false,
-                  retryAfterMs: null,
-                }),
-            );
-          }
-          let emitted = false;
-          let servedModel: string | undefined;
-          return streamRung(rung, onRetry).pipe(
-            Stream.tap((event) =>
-              Effect.sync(() => {
-                if (event.type === "model") {
-                  servedModel = event.model;
-                } else if (
-                  event.type === "done" &&
-                  rung.learnable &&
-                  servedModel !== undefined &&
-                  servedModel === request.model
-                ) {
-                  learned.set(key, rung.stage);
-                }
-              }),
-            ),
-            Stream.map((event) => {
-              emitted = true;
-              return event;
-            }),
-            Stream.catchIf(
-              (error) => error.kind === "invalid_request" && !emitted,
-              (error) => {
-                if (firstInvalid === undefined) firstInvalid = error;
-                const detail = serverDetailOf(error.detail, label);
-                if (
-                  !capFallbackUsed &&
-                  MAX_TOKENS_DETAIL.test(detail) &&
-                  !BUDGET_DETAIL.test(detail)
-                ) {
-                  const corrected = correctedMaxOutputTokens(request, connection.protocol, detail);
-                  if (corrected !== undefined) {
-                    capFallbackUsed = true;
-                    const correctedRequest: ModelRequest = {
-                      ...request,
-                      maxOutputTokens: corrected.value,
-                    };
-                    return runLadder(buildRungs(correctedRequest, connection.protocol, remembered));
-                  }
-                }
-                const next = index + 1;
-                if (next >= rungs.length) return Stream.fail(firstInvalid);
-                return tryRung(next);
-              },
-            ),
-          );
-        };
-        return tryRung(0);
+      let memory = memories.get(key);
+      if (memory === undefined) {
+        memory = {};
+        memories.set(key, memory);
+      }
+      const remembered = memory;
+      let currentCap = initialCap(request, connection.protocol, metadataCaps.get(request.model));
+      let currentField: MaxTokensField =
+        connection.protocol === "openai"
+          ? (remembered.maxTokensField ?? "max_tokens")
+          : "max_tokens";
+      let firstInvalid: DirectApiError | undefined;
+      let dropToolChoice = remembered.toolChoiceUnsupported === true;
+      let learnToolChoice = false;
+      let learnField: MaxTokensField | undefined;
+      let everyFailureWas400 = true;
+      const corrections = {
+        field: false,
+        cap: false,
+        room: false,
       };
-      return runLadder(buildRungs(request, connection.protocol, remembered));
+      const seenBodies = new Set<string>();
+
+      const effectiveRequest = (): ModelRequest => {
+        let next = withCap(request, currentCap);
+        if (dropToolChoice) next = withoutToolChoice(next);
+        return next;
+      };
+      const rungsNow = (): ReadonlyArray<LadderRung> =>
+        buildRungs(effectiveRequest(), connection.protocol, remembered.stage);
+      const defaultInvalid = () =>
+        new DirectApiError({
+          kind: "invalid_request",
+          detail: `${label} rejected the request.`,
+          status: null,
+          retryable: false,
+          retryAfterMs: null,
+        });
+
+      const run = (
+        rungs: ReadonlyArray<LadderRung>,
+        startIndex = 0,
+      ): Stream.Stream<WireEvent, DirectApiError> => {
+        const fail = (): Stream.Stream<WireEvent, DirectApiError> =>
+          Stream.fail(firstInvalid ?? defaultInvalid());
+        const tryRung = (index: number): Stream.Stream<WireEvent, DirectApiError> =>
+          Stream.suspend(() => {
+            const rung = rungs[index];
+            if (rung === undefined) {
+              if (
+                everyFailureWas400 &&
+                !dropToolChoice &&
+                request.toolChoice !== undefined &&
+                request.tools.length > 0
+              ) {
+                dropToolChoice = true;
+                learnToolChoice = true;
+                firstInvalid = undefined;
+                everyFailureWas400 = true;
+                return run(rungsNow());
+              }
+              return fail();
+            }
+            const body = buildBody(connection, rung, currentField);
+            const bodyKey = JSON.stringify(body);
+            if (seenBodies.has(bodyKey)) return tryRung(index + 1);
+            seenBodies.add(bodyKey);
+            let emitted = false;
+            let servedModel: string | undefined;
+            const sentCap = sentCapOf(rung, connection.protocol);
+            return streamRung(rung, body, onRetry).pipe(
+              Stream.tap((event) =>
+                Effect.sync(() => {
+                  if (event.type === "model") {
+                    servedModel = event.model;
+                  } else if (event.type === "done") {
+                    if (
+                      rung.learnable &&
+                      servedModel !== undefined &&
+                      servedModel === request.model
+                    ) {
+                      remembered.stage = rung.stage;
+                    }
+                    if (learnToolChoice) {
+                      remembered.toolChoiceUnsupported = true;
+                      learnToolChoice = false;
+                    }
+                    if (learnField !== undefined) {
+                      remembered.maxTokensField = learnField;
+                      learnField = undefined;
+                    }
+                  }
+                }),
+              ),
+              Stream.map((event) => {
+                emitted = true;
+                if (
+                  event.type === "done" &&
+                  sentCap !== undefined &&
+                  sentCap !== request.maxOutputTokens
+                ) {
+                  return { ...event, outputCap: sentCap };
+                }
+                return event;
+              }),
+              Stream.catchIf(
+                (error) =>
+                  !emitted &&
+                  (error.kind === "invalid_request" || error.kind === "context_overflow"),
+                (error) => {
+                  if (firstInvalid === undefined) firstInvalid = error;
+                  const detail = serverDetailOf(error.detail, label);
+
+                  if (
+                    error.kind === "context_overflow" ||
+                    (error.kind === "invalid_request" && error.contextLimit !== undefined)
+                  ) {
+                    const contextLimit = error.contextLimit;
+                    if (
+                      contextLimit !== undefined &&
+                      currentCap !== undefined &&
+                      !corrections.room
+                    ) {
+                      const room = contextLimit.limit - contextLimit.inputTokens - 256;
+                      if (room >= 4096 && room < currentCap) {
+                        corrections.room = true;
+                        currentCap = room;
+                        firstInvalid = undefined;
+                        everyFailureWas400 = true;
+                        return run(rungsNow());
+                      }
+                    }
+                    return Stream.fail(asContextOverflow(error));
+                  }
+
+                  if (error.status !== 400) everyFailureWas400 = false;
+
+                  if (connection.protocol === "openai" && currentCap !== undefined) {
+                    const rejected = rejectedMaxTokensField(detail);
+                    if (rejected === currentField) {
+                      firstInvalid = undefined;
+                      everyFailureWas400 = true;
+                      if (!corrections.field) {
+                        corrections.field = true;
+                        currentField = otherMaxTokensField(currentField);
+                        learnField = currentField;
+                        return tryRung(index);
+                      }
+                      currentCap = undefined;
+                      learnField = undefined;
+                      return run(rungsNow());
+                    }
+                  }
+
+                  if (
+                    !corrections.cap &&
+                    MAX_TOKENS_DETAIL.test(detail) &&
+                    !BUDGET_DETAIL.test(detail) &&
+                    rejectedMaxTokensField(detail) === undefined
+                  ) {
+                    const corrected = correctedMaxOutputTokens(
+                      rung.request,
+                      connection.protocol,
+                      detail,
+                    );
+                    if (corrected !== undefined) {
+                      corrections.cap = true;
+                      currentCap = corrected.value;
+                      firstInvalid = undefined;
+                      everyFailureWas400 = true;
+                      return run(rungsNow());
+                    }
+                  }
+
+                  if (
+                    TOOL_CHOICE_DETAIL.test(detail) &&
+                    rung.request.toolChoice !== undefined &&
+                    rung.request.tools.length > 0 &&
+                    !dropToolChoice
+                  ) {
+                    dropToolChoice = true;
+                    learnToolChoice = true;
+                    firstInvalid = undefined;
+                    everyFailureWas400 = true;
+                    return run(rungsNow(), index);
+                  }
+
+                  return tryRung(index + 1);
+                },
+              ),
+            );
+          });
+        return tryRung(startIndex);
+      };
+      return run(rungsNow());
     });
 
   const listModels: DirectApiClient["listModels"] = Effect.gen(function* () {
@@ -521,7 +757,14 @@ export const makeDirectApiClient = Effect.fn("DirectApiClient.make")(function* (
           connection.protocol === "anthropic"
             ? parseAnthropicModels(decoded.value)
             : parseOpenAIModels(decoded.value);
-        return listed.filter((model) => redact(model.id) === model.id);
+        const visible = listed.filter((model) => redact(model.id) === model.id);
+        metadataCaps.clear();
+        for (const model of visible) {
+          if (model.maxOutputTokens !== undefined) {
+            metadataCaps.set(model.id, model.maxOutputTokens);
+          }
+        }
+        return visible;
       }),
     );
   }).pipe(

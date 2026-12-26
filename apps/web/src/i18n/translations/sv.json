@@ -12659,7 +12659,7 @@
   "04c8d55d82baa7b1": "Lämna tomt för att använda slutpunktens standardvärde.",
   "58133feef9240965": "Lämna tomt för 32 000.",
   "3c2ff80977815dbe": "Max steg per tur",
-  "db437fa156459ff0": "Modellanrop som KCode tillåter i en tur. Lämna tomt för 100.",
+  "273524787f33813d": "Modellanrop som KCode tillåter i en tur. Lämna tomt för 250.",
   "0bbfacff27c8eb40": "Kontextfönster (tokens)",
   "73b40952bb4dc757": "KCode komprimerar konversationen vid 80 % av detta värde. Lämna tomt för att använda det slutpunkten rapporterar eller 128 000.",
   "feeb8c6611af90ce": "API",

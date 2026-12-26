@@ -8,6 +8,8 @@ export const TOOL_NAMES = [
   "edit_file",
   "write_file",
   "shell",
+  "web_fetch",
+  "web_search",
   "propose_plan",
 ] as const;
 export type ToolName = (typeof TOOL_NAMES)[number];
@@ -31,6 +33,8 @@ const UNSAFE_ROUTINE_FLAG_LETTERS = /[RfFL]/;
 export interface ToolDecisionOptions {
   readonly commandRoutine?: boolean;
   readonly insideGitDir?: boolean;
+  readonly webHost?: string;
+  readonly webQuery?: string;
 }
 
 function unknownRecord(value: unknown): Record<string, unknown> | undefined {
@@ -49,15 +53,17 @@ function restrictedPolicy(policy: ToolPolicyInput): boolean {
 
 export function availableTools(policy: ToolPolicyInput): ReadonlySet<ToolName> {
   if (restrictedPolicy(policy)) return new Set(READ_TOOLS);
-  if (policy.interactionMode === "plan") return new Set([...READ_TOOLS, "propose_plan"]);
-  return new Set([...READ_TOOLS, "edit_file", "write_file", "shell"]);
+  if (policy.interactionMode === "plan") {
+    return new Set([...READ_TOOLS, "propose_plan", "web_fetch", "web_search"]);
+  }
+  return new Set([...READ_TOOLS, "edit_file", "write_file", "shell", "web_fetch", "web_search"]);
 }
 
 function deny(reason: string): ToolDecision {
   return { type: "deny", reason };
 }
 
-function ask(kind: "command" | "file-change", prompt: string): ToolDecision {
+function ask(kind: "command" | "file-change" | "permission", prompt: string): ToolDecision {
   return { type: "ask", kind, prompt };
 }
 
@@ -112,6 +118,23 @@ export function decide(
         return { type: "run" };
       default:
         return ask("command", "Allow this shell command to run?");
+    }
+  }
+
+  if (tool === "web_fetch" || tool === "web_search") {
+    const prompt =
+      tool === "web_fetch"
+        ? `Allow web_fetch to fetch from ${options.webHost ?? "this host"}?`
+        : `Allow web_search to search for ${JSON.stringify(options.webQuery ?? "")}?`;
+    switch (policy.runtimeMode) {
+      case "full-access":
+      case "auto":
+        return { type: "run" };
+      case "approval-required":
+      case "auto-accept-edits":
+        return ask("permission", prompt);
+      default:
+        return ask("permission", prompt);
     }
   }
 

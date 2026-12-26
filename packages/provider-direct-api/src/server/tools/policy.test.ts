@@ -18,6 +18,8 @@ const TOOL_DISPLAY_KINDS: Readonly<Record<ToolName, string>> = {
   edit_file: "file_change",
   write_file: "file_change",
   shell: "command",
+  web_fetch: "web",
+  web_search: "web",
   propose_plan: "plan",
 };
 
@@ -56,6 +58,10 @@ const argsFor = (tool: ToolName): unknown => {
       return { path: "new.txt", content: "new" };
     case "shell":
       return { command: "printf changed > shell-effect.txt" };
+    case "web_fetch":
+      return { url: "https://example.com/" };
+    case "web_search":
+      return { query: "example" };
     case "propose_plan":
       return { plan: "# Plan" };
   }
@@ -72,7 +78,7 @@ const MODES: ReadonlyArray<ModeCase> = [
   {
     name: "approval-required",
     policy: basePolicy({ runtimeMode: "approval-required" }),
-    available: [...READ_TOOLS, "edit_file", "write_file", "shell"],
+    available: [...READ_TOOLS, "edit_file", "write_file", "shell", "web_fetch", "web_search"],
     decisions: {
       read_file: "run",
       list_files: "run",
@@ -80,13 +86,15 @@ const MODES: ReadonlyArray<ModeCase> = [
       edit_file: "ask",
       write_file: "ask",
       shell: "ask",
+      web_fetch: "ask",
+      web_search: "ask",
       propose_plan: "deny",
     },
   },
   {
     name: "auto-accept-edits",
     policy: basePolicy({ runtimeMode: "auto-accept-edits" }),
-    available: [...READ_TOOLS, "edit_file", "write_file", "shell"],
+    available: [...READ_TOOLS, "edit_file", "write_file", "shell", "web_fetch", "web_search"],
     decisions: {
       read_file: "run",
       list_files: "run",
@@ -94,13 +102,15 @@ const MODES: ReadonlyArray<ModeCase> = [
       edit_file: "run",
       write_file: "run",
       shell: "ask",
+      web_fetch: "ask",
+      web_search: "ask",
       propose_plan: "deny",
     },
   },
   {
     name: "auto",
     policy: basePolicy({ runtimeMode: "auto" }),
-    available: [...READ_TOOLS, "edit_file", "write_file", "shell"],
+    available: [...READ_TOOLS, "edit_file", "write_file", "shell", "web_fetch", "web_search"],
     decisions: {
       read_file: "run",
       list_files: "run",
@@ -108,13 +118,15 @@ const MODES: ReadonlyArray<ModeCase> = [
       edit_file: "run",
       write_file: "run",
       shell: "ask",
+      web_fetch: "run",
+      web_search: "run",
       propose_plan: "deny",
     },
   },
   {
     name: "full-access",
     policy: basePolicy({ runtimeMode: "full-access" }),
-    available: [...READ_TOOLS, "edit_file", "write_file", "shell"],
+    available: [...READ_TOOLS, "edit_file", "write_file", "shell", "web_fetch", "web_search"],
     decisions: {
       read_file: "run",
       list_files: "run",
@@ -122,13 +134,15 @@ const MODES: ReadonlyArray<ModeCase> = [
       edit_file: "run",
       write_file: "run",
       shell: "run",
+      web_fetch: "run",
+      web_search: "run",
       propose_plan: "deny",
     },
   },
   {
     name: "plan",
     policy: basePolicy({ runtimeMode: "full-access", interactionMode: "plan" }),
-    available: [...READ_TOOLS, "propose_plan"],
+    available: [...READ_TOOLS, "propose_plan", "web_fetch", "web_search"],
     decisions: {
       read_file: "run",
       list_files: "run",
@@ -136,6 +150,8 @@ const MODES: ReadonlyArray<ModeCase> = [
       edit_file: "deny",
       write_file: "deny",
       shell: "deny",
+      web_fetch: "run",
+      web_search: "run",
       propose_plan: "run",
     },
   },
@@ -150,6 +166,8 @@ const MODES: ReadonlyArray<ModeCase> = [
       edit_file: "deny",
       write_file: "deny",
       shell: "deny",
+      web_fetch: "deny",
+      web_search: "deny",
       propose_plan: "deny",
     },
   },
@@ -164,6 +182,8 @@ const MODES: ReadonlyArray<ModeCase> = [
       edit_file: "deny",
       write_file: "deny",
       shell: "deny",
+      web_fetch: "deny",
+      web_search: "deny",
       propose_plan: "deny",
     },
   },
@@ -178,6 +198,8 @@ const MODES: ReadonlyArray<ModeCase> = [
       edit_file: "deny",
       write_file: "deny",
       shell: "deny",
+      web_fetch: "deny",
+      web_search: "deny",
       propose_plan: "deny",
     },
   },
@@ -383,6 +405,41 @@ describe("tool permission matrix", () => {
         expect(escape.decision.type).toBe("deny");
       }),
     ),
+  );
+});
+
+describe("web tool permission prompts", () => {
+  it.effect("asks with the permission kind and names the host or query", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-web-policy-" });
+      const runtime = yield* makeToolRuntime;
+      const policy = basePolicy({ runtimeMode: "approval-required" });
+      const context = makeContext(cwd);
+      const fetchCall = yield* runtime.prepare(
+        toolCall("web_fetch", { url: "https://docs.example.com/page" }),
+        policy,
+        context,
+      );
+      expect(fetchCall.decision.type).toBe("ask");
+      if (fetchCall.decision.type === "ask") {
+        expect(fetchCall.decision.kind).toBe("permission");
+        expect(fetchCall.decision.prompt).toContain("docs.example.com");
+      }
+      expect(fetchCall.sessionGrantKey).toBe("web_fetch:docs.example.com");
+
+      const searchCall = yield* runtime.prepare(
+        toolCall("web_search", { query: "mekanism sps" }),
+        policy,
+        context,
+      );
+      expect(searchCall.decision.type).toBe("ask");
+      if (searchCall.decision.type === "ask") {
+        expect(searchCall.decision.kind).toBe("permission");
+        expect(searchCall.decision.prompt).toContain("mekanism sps");
+      }
+      expect(searchCall.sessionGrantKey).toBe("web_search");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 });
 

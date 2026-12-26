@@ -42,6 +42,7 @@ import type {
   ToolResult,
   ToolRuntime,
   TranscriptEntry,
+  WireEvent,
 } from "./types.ts";
 
 const policy: ToolPolicyInput = {
@@ -209,6 +210,20 @@ const toolEntries = (entries: ReadonlyArray<TranscriptEntry>) =>
   entries.filter(
     (entry): entry is Extract<TranscriptEntry, { role: "tool" }> => entry.role === "tool",
   );
+
+const lookupStep = (id: string, path = `${id}.ts`): FakeResponse =>
+  textTurn({
+    model: "served-model",
+    text: "",
+    toolCalls: [toolCall(id, "read_file", { path })],
+    usage: usage(),
+  });
+
+const readFileTool = () => makeTool({ name: "read_file" });
+
+const requestText = (
+  request: { readonly entries: ReadonlyArray<TranscriptEntry> } | undefined,
+): string => (request === undefined ? "" : JSON.stringify(request.entries));
 
 type CompactionStarted = Extract<LoopEvent, { readonly type: "compaction_started" }>;
 type CompactionFinished = Extract<LoopEvent, { readonly type: "compaction_finished" }>;
@@ -520,11 +535,82 @@ describe("DirectApiLoop", () => {
       assert.equal(result.outcome.status, "completed");
       assert.equal(result.approvals.length, 1);
       assert.deepEqual(ran, ["edit_file", "edit_file"]);
-      assert.isTrue(grants.has("shared"));
+      assert.isTrue(grants.has("file-change\u0000shared"));
       const results = toolEntries(result.outcome.entries);
       assert.equal(results.length, 3);
       assert.isTrue(results[2]!.isError);
       assert.include(results[2]!.output, "Denied:");
+    }),
+  );
+
+  it.effect("keeps session grants separate between shell commands and the web_search tool", () =>
+    Effect.gen(function* () {
+      const ran: Array<string> = [];
+      const grants = new Set<string>();
+      const tools: ToolRuntime = {
+        definitions: () => [
+          { name: "shell", description: "shell", parameters: { type: "object" } },
+          { name: "web_search", description: "search", parameters: { type: "object" } },
+        ],
+        prepare: (call) =>
+          Effect.succeed({
+            call,
+            display:
+              call.name === "shell"
+                ? { kind: "command" as const, subject: "web_search" }
+                : { kind: "web" as const, subject: "query" },
+            decision:
+              call.name === "shell"
+                ? {
+                    type: "ask" as const,
+                    kind: "command" as const,
+                    prompt: "Allow this shell command?",
+                  }
+                : {
+                    type: "ask" as const,
+                    kind: "permission" as const,
+                    prompt: "Allow web_search?",
+                  },
+            parallelSafe: false,
+            sessionGrantKey: "web_search",
+            run: () =>
+              Effect.sync(() => {
+                ran.push(call.name);
+                return { isError: false, output: `ran ${call.name}` };
+              }),
+          }),
+      };
+      const result = yield* runLoop({
+        tools,
+        sessionGrants: grants,
+        approvalReply: (request) =>
+          Effect.succeed({
+            decision:
+              request.tool.call.name === "shell"
+                ? ("acceptForSession" as const)
+                : ("accept" as const),
+          }),
+        scripts: [
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_shell", "shell", { command: "web_search" })],
+            usage: usage(),
+          }),
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_search", "web_search", { query: "query" })],
+            usage: usage(),
+          }),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.approvals.length, 2);
+      assert.deepEqual(ran, ["shell", "web_search"]);
+      assert.isTrue(grants.has("command\u0000web_search"));
+      assert.isFalse(grants.has("permission\u0000web_search"));
     }),
   );
 
@@ -2207,6 +2293,477 @@ describe("DirectApiLoop", () => {
       assert.equal(finished?.status, "failed");
       const secondEntry = result.fake.requests[1]!.entries.find((entry) => entry.role === "tool");
       assert.equal(secondEntry?.role === "tool" ? secondEntry.output : "", reason);
+    }),
+  );
+
+  it.effect("nudges at 15, 20 and 25 lookup steps and keeps notices out of persisted history", () =>
+    Effect.gen(function* () {
+      const scripts: Array<FakeResponse> = [];
+      for (let step = 1; step <= 26; step += 1) {
+        scripts.push(lookupStep(`call_${step}`, `file-${step}.ts`));
+      }
+      scripts.push(reply("done", { model: "served-model", usage: usage() }));
+      const result = yield* runLoop({
+        maxSteps: 100,
+        tools: readFileTool(),
+        scripts,
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 27);
+      for (let index = 0; index <= 14; index += 1) {
+        assert.notInclude(requestText(result.fake.requests[index]), "[KCode notice");
+      }
+      assert.include(
+        requestText(result.fake.requests[15]),
+        "You have used 15 steps in a row on looking things up",
+      );
+      for (let index = 16; index <= 19; index += 1) {
+        assert.notInclude(requestText(result.fake.requests[index]), "[KCode notice");
+      }
+      assert.include(
+        requestText(result.fake.requests[20]),
+        "You have now used 20 steps in a row on looking things up, and no file has been changed with the file tools.",
+      );
+      for (let index = 21; index <= 24; index += 1) {
+        assert.notInclude(requestText(result.fake.requests[index]), "[KCode notice");
+      }
+      assert.include(
+        requestText(result.fake.requests[25]),
+        "You have now used 25 steps in a row on looking things up, and no file has been changed with the file tools.",
+      );
+      assert.include(requestText(result.fake.requests[25]), "Stop looking things up.");
+      assert.notInclude(requestText(result.fake.requests[26]), "[KCode notice");
+      assert.notInclude(JSON.stringify(result.persisted), "[KCode notice");
+      assert.notInclude(JSON.stringify(result.outcome.entries), "[KCode notice");
+    }),
+  );
+
+  it.effect("a successful file change resets pacing and switches to the edited wording", () =>
+    Effect.gen(function* () {
+      const tools: ToolRuntime = {
+        definitions: () => [
+          { name: "read_file", description: "read", parameters: { type: "object" } },
+          { name: "edit_file", description: "edit", parameters: { type: "object" } },
+        ],
+        prepare: (call) =>
+          Effect.succeed({
+            call,
+            display:
+              call.name === "edit_file"
+                ? { kind: "file_change" as const, subject: "a.ts" }
+                : { kind: "read" as const, subject: "a.ts" },
+            decision: { type: "run" as const },
+            parallelSafe: false,
+            sessionGrantKey: call.name,
+            run: () => Effect.succeed({ isError: false, output: `ran ${call.name}` }),
+          }),
+      };
+      const scripts: Array<FakeResponse> = [];
+      for (let step = 1; step <= 10; step += 1) {
+        scripts.push(lookupStep(`call_${step}`, `file-${step}.ts`));
+      }
+      scripts.push(
+        textTurn({
+          model: "served-model",
+          text: "",
+          toolCalls: [toolCall("call_edit", "edit_file", { path: "a.ts" })],
+          usage: usage(),
+        }),
+      );
+      for (let step = 12; step <= 26; step += 1) {
+        scripts.push(lookupStep(`call_${step}`, `file-${step}.ts`));
+      }
+      scripts.push(reply("done", { model: "served-model", usage: usage() }));
+      const result = yield* runLoop({ maxSteps: 100, tools, scripts });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 27);
+      assert.notInclude(requestText(result.fake.requests[15]), "[KCode notice");
+      assert.include(
+        requestText(result.fake.requests[26]),
+        "You have used 15 steps since your last file change.",
+      );
+      assert.include(requestText(result.fake.requests[26]), "If not, make the next change now.");
+      assert.notInclude(JSON.stringify(result.persisted), "[KCode notice");
+      assert.notInclude(JSON.stringify(result.outcome.entries), "[KCode notice");
+    }),
+  );
+
+  it.effect("keeps a notice in request entries after an overflow compaction in the same step", () =>
+    Effect.gen(function* () {
+      const scripts: Array<FakeResponse> = [];
+      for (let step = 1; step <= 15; step += 1) {
+        scripts.push(lookupStep(`call_${step}`, `file-${step}.ts`));
+      }
+      scripts.push(
+        errorResponse(fakeError({ kind: "context_overflow", detail: "too big", status: 400 })),
+      );
+      scripts.push(reply("HANDOFF", { usage: usage(30, 10) }));
+      scripts.push(reply("done", { model: "served-model", usage: usage() }));
+      const result = yield* runLoop({
+        maxSteps: 100,
+        contextWindow: () => 100_000,
+        tools: readFileTool(),
+        scripts,
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 18);
+      const initial = result.fake.requests[15]!;
+      assert.include(requestText(initial), "You have used 15 steps in a row on looking things up");
+      const retried = result.fake.requests[17]!;
+      assert.deepEqual(
+        retried.entries.map((entry) => entry.role),
+        ["summary"],
+      );
+      assert.include(requestText(retried), "You have used 15 steps in a row on looking things up");
+      assert.notInclude(requestText(retried), "No tools can run now");
+      assert.notInclude(JSON.stringify(result.persisted), "[KCode notice");
+      assert.notInclude(JSON.stringify(result.outcome.entries), "[KCode notice");
+      assert.equal(compactionFinished(result.events)[0]!.status, "completed");
+    }),
+  );
+
+  it.effect("finds an A/B/A/B repeated-call loop", () =>
+    Effect.gen(function* () {
+      const a = (id: string) =>
+        textTurn({
+          model: "served-model",
+          text: "",
+          toolCalls: [toolCall(id, "read_file", { path: "a.ts" })],
+          usage: usage(),
+        });
+      const b = (id: string) =>
+        textTurn({
+          model: "served-model",
+          text: "",
+          toolCalls: [toolCall(id, "read_file", { path: "b.ts" })],
+          usage: usage(),
+        });
+      const result = yield* runLoop({
+        maxSteps: 100,
+        tools: readFileTool(),
+        scripts: [
+          a("call_1"),
+          b("call_2"),
+          a("call_3"),
+          b("call_4"),
+          a("call_5"),
+          reply("done", { model: "served-model", usage: usage() }),
+        ],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 6);
+      for (let index = 0; index <= 4; index += 1) {
+        assert.notInclude(requestText(result.fake.requests[index]), "[KCode notice");
+      }
+      const notice = requestText(result.fake.requests[5]);
+      assert.include(notice, "has given the same result 3 times");
+      assert.include(notice, "change the approach");
+      assert.include(notice, "wait inside one command");
+    }),
+  );
+
+  it.effect("ends a stuck closing step as completed with text and drops leftover tool calls", () =>
+    Effect.gen(function* () {
+      const scripts: Array<FakeResponse> = [];
+      for (let step = 1; step <= 10; step += 1) scripts.push(lookupStep(`call_${step}`, "same.ts"));
+      scripts.push(
+        textTurn({
+          model: "served-model",
+          text: "final answer",
+          toolCalls: [toolCall("call_dropped", "read_file", { path: "dropped.ts" })],
+          usage: usage(),
+        }),
+      );
+      const result = yield* runLoop({ maxSteps: 100, tools: readFileTool(), scripts });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 11);
+      const closing = result.fake.requests[10]!;
+      assert.equal(closing.toolChoice, "none");
+      assert.deepEqual(
+        closing.tools.map((tool) => tool.name),
+        ["read_file"],
+      );
+      assert.equal(closing.reasoningLimit, "low");
+      assert.include(requestText(closing), "No tools can run now");
+      assert.include(requestText(closing), "same call kept giving the same result");
+      const lastAssistant = result.outcome.entries
+        .filter(
+          (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+            entry.role === "assistant",
+        )
+        .at(-1)!;
+      assert.equal(lastAssistant.text, "final answer");
+      assert.deepEqual(lastAssistant.toolCalls, []);
+      assert.notInclude(JSON.stringify(result.outcome.entries), "call_dropped");
+      assert.notInclude(JSON.stringify(result.persisted), "call_dropped");
+      assert.isFalse(
+        result.events.some(
+          (event) => event.type === "tool_started" && event.tool.call.id === "call_dropped",
+        ),
+      );
+    }),
+  );
+
+  it.effect("shows wrap-up notices before the closing step when the limit is 12", () =>
+    Effect.gen(function* () {
+      const scripts: Array<FakeResponse> = [];
+      for (let step = 1; step <= 11; step += 1) {
+        scripts.push(lookupStep(`call_${step}`, `file-${step}.ts`));
+      }
+      scripts.push(reply("final answer", { model: "served-model", usage: usage() }));
+      const result = yield* runLoop({ maxSteps: 12, tools: readFileTool(), scripts });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 12);
+      for (let index = 0; index <= 8; index += 1) {
+        assert.notInclude(requestText(result.fake.requests[index]), "[KCode notice");
+      }
+      const threeLeft = requestText(result.fake.requests[9]);
+      assert.include(threeLeft, "3 steps left in this turn");
+      assert.include(threeLeft, "Finish the most important remaining work now");
+      assert.include(threeLeft, "The last step is only for the final answer");
+      const twoLeft = requestText(result.fake.requests[10]);
+      assert.include(twoLeft, "2 steps left in this turn");
+      const closing = result.fake.requests[11]!;
+      assert.equal(closing.toolChoice, "none");
+      assert.deepEqual(
+        closing.tools.map((tool) => tool.name),
+        ["read_file"],
+      );
+      assert.equal(closing.reasoningLimit, "low");
+      assert.include(requestText(closing), "reached its limit of 12 steps");
+      assert.include(requestText(closing), "No tools can run now");
+      assert.notInclude(JSON.stringify(result.persisted), "[KCode notice");
+      assert.notInclude(JSON.stringify(result.outcome.entries), "[KCode notice");
+    }),
+  );
+
+  it.effect("fails a closing step without text clearly for the step limit and for stuck", () =>
+    Effect.gen(function* () {
+      const limitTools = readFileTool();
+      const limited = yield* runLoop({
+        maxSteps: 2,
+        tools: limitTools,
+        scripts: [
+          lookupStep("call_1", "a.ts"),
+          textTurn({
+            model: "served-model",
+            text: "",
+            toolCalls: [toolCall("call_dropped", "read_file", { path: "dropped.ts" })],
+            usage: usage(),
+          }),
+        ],
+      });
+      assert.equal(limited.outcome.status, "failed");
+      assert.equal(
+        limited.outcome.error?.detail,
+        "This turn reached its limit of 2 steps. Send a message to continue.",
+      );
+      assert.equal(limited.fake.requests.length, 2);
+      assert.equal(limited.fake.requests[1]!.toolChoice, "none");
+      assert.notInclude(JSON.stringify(limited.persisted), "call_dropped");
+      assert.notInclude(JSON.stringify(limited.outcome.entries), "call_dropped");
+
+      const stuckScripts: Array<FakeResponse> = [];
+      for (let step = 1; step <= 10; step += 1) {
+        stuckScripts.push(lookupStep(`call_${step}`, "same.ts"));
+      }
+      stuckScripts.push(textTurn({ model: "served-model", text: "", usage: usage() }));
+      const stuck = yield* runLoop({
+        maxSteps: 100,
+        tools: readFileTool(),
+        scripts: stuckScripts,
+      });
+      assert.equal(stuck.outcome.status, "failed");
+      assert.equal(
+        stuck.outcome.error?.detail,
+        "KCode stopped the turn because the same call kept giving the same result. Send a message to continue.",
+      );
+      assert.equal(stuck.fake.requests.length, 11);
+      assert.equal(stuck.fake.requests[10]!.toolChoice, "none");
+      assert.notInclude(stuck.outcome.error?.detail ?? "", "empty reply");
+    }),
+  );
+
+  it.effect("marks a content-filtered closing step as failed", () =>
+    Effect.gen(function* () {
+      const result = yield* runLoop({
+        maxSteps: 2,
+        tools: readFileTool(),
+        scripts: [
+          lookupStep("call_1", "a.ts"),
+          textTurn({
+            model: "served-model",
+            text: "partial answer",
+            stopReason: "content_filter",
+            usage: usage(),
+          }),
+        ],
+      });
+      assert.equal(result.outcome.status, "failed");
+      assert.include(result.outcome.error?.detail ?? "", "content filter");
+      const completed = result.events.find(
+        (event): event is Extract<LoopEvent, { type: "step_completed" }> =>
+          event.type === "step_completed" && event.step === 2,
+      );
+      assert.equal(completed?.status, "failed");
+    }),
+  );
+
+  it.effect("a waiting steer in a stuck closing resets pacing and continues the turn", () =>
+    Effect.gen(function* () {
+      const steering = makeTurnSteering();
+      const scripts: Array<FakeScript> = [];
+      for (let step = 1; step <= 10; step += 1) scripts.push(lookupStep(`call_${step}`, "same.ts"));
+      scripts.push(() => {
+        steering.accept({ id: "steer-1", text: "change direction" });
+        return Stream.fromIterable<WireEvent>([
+          { type: "model", model: "served-model" },
+          doneEvent({ text: "", usage: usage() }),
+        ]);
+      });
+      scripts.push(reply("done", { model: "served-model", usage: usage() }));
+      const result = yield* runLoop({ maxSteps: 100, tools: readFileTool(), steering, scripts });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 12);
+      const closing = result.fake.requests[10]!;
+      assert.equal(closing.toolChoice, "none");
+      const continued = result.fake.requests[11]!;
+      assert.isUndefined(continued.toolChoice);
+      assert.include(requestText(continued), "change direction");
+      assert.notInclude(requestText(continued), "No tools can run now");
+      assert.include(JSON.stringify(result.persisted), "change direction");
+      assert.isTrue(
+        result.events.some((event) => event.type === "steer_consumed" && event.id === "steer-1"),
+      );
+    }),
+  );
+
+  it.effect("aborts a stream whose reasoning runs on and recovers with low reasoning", () =>
+    Effect.gen(function* () {
+      const aborted = yield* Deferred.make<void>();
+      const runaway: FakeScript = () =>
+        Stream.concat(
+          Stream.fromIterable<WireEvent>([
+            { type: "model", model: "served-model" },
+            { type: "reasoning", delta: "r".repeat(60_000) },
+          ]),
+          Stream.never,
+        ).pipe(Stream.ensuring(Deferred.succeed(aborted, undefined).pipe(Effect.asVoid)));
+      const result = yield* runLoop({
+        scripts: [runaway, reply("done", { model: "served-model", usage: usage() })],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 2);
+      assert.isUndefined(result.fake.requests[0]!.reasoningLimit);
+      assert.equal(result.fake.requests[1]!.reasoningLimit, "low");
+      assert.isTrue(yield* Deferred.isDone(aborted));
+      const cutEntry = result.outcome.entries.find(
+        (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+          entry.role === "assistant" && entry.cut !== undefined,
+      );
+      assert.equal(cutEntry?.cut?.reason, "output_limit");
+      assert.equal(cutEntry?.cut?.stoppedEarly, true);
+      assert.isTrue(cutEntry?.cut?.reasoningHeavy);
+      const retry = result.events.find(
+        (event): event is Extract<LoopEvent, { type: "retry" }> => event.type === "retry",
+      );
+      assert.include(retry?.retry.error.detail ?? "", "reasoning for too long");
+      const answer = result.outcome.entries
+        .filter(
+          (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+            entry.role === "assistant" && entry.cut === undefined,
+        )
+        .at(-1);
+      assert.equal(answer?.text, "done");
+    }),
+  );
+
+  it.effect.each([{ effort: "none" }, { effort: "high" }, { effort: "xhigh" }, { effort: "max" }])(
+    "keeps the reasoning guard off when effort is $effort",
+    ({ effort }) =>
+      Effect.gen(function* () {
+        const runawayThenAnswer: FakeScript = () =>
+          Stream.fromIterable<WireEvent>([
+            { type: "model", model: "served-model" },
+            { type: "reasoning", delta: "r".repeat(60_000) },
+            { type: "text", delta: "answer" },
+            doneEvent({ text: "answer", usage: usage() }),
+          ]);
+        const result = yield* runLoop({ effort, scripts: [runawayThenAnswer] });
+        assert.equal(result.outcome.status, "completed");
+        assert.equal(result.fake.requests.length, 1);
+        const assistant = result.outcome.entries.find(
+          (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+            entry.role === "assistant",
+        );
+        assert.equal(assistant?.text, "answer");
+        assert.isUndefined(assistant?.cut);
+      }),
+  );
+
+  it.effect("keeps the reasoning guard off on the closing step", () =>
+    Effect.gen(function* () {
+      const runawayThenAnswer: FakeScript = () =>
+        Stream.fromIterable<WireEvent>([
+          { type: "model", model: "served-model" },
+          { type: "reasoning", delta: "r".repeat(60_000) },
+          { type: "text", delta: "final answer" },
+          doneEvent({ text: "final answer", usage: usage() }),
+        ]);
+      const result = yield* runLoop({
+        maxSteps: 2,
+        tools: readFileTool(),
+        scripts: [lookupStep("call_1", "a.ts"), runawayThenAnswer],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 2);
+      assert.equal(result.fake.requests[1]!.toolChoice, "none");
+      const answer = result.outcome.entries
+        .filter(
+          (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+            entry.role === "assistant",
+        )
+        .at(-1);
+      assert.equal(answer?.text, "final answer");
+      assert.isUndefined(answer?.cut);
+    }),
+  );
+
+  it.effect("keeps the reasoning guard off when reasoningLimit is off", () =>
+    Effect.gen(function* () {
+      const heavyCut = (): FakeScript => () =>
+        Stream.fromIterable<WireEvent>([
+          { type: "model", model: "served-model" },
+          doneEvent({
+            text: "partial",
+            reasoning: heavyReasoning,
+            stopReason: "length",
+            usage: usage(100, 20, 0, 15),
+          }),
+        ]);
+      const runawayThenAnswer: FakeScript = () =>
+        Stream.fromIterable<WireEvent>([
+          { type: "model", model: "served-model" },
+          { type: "reasoning", delta: "r".repeat(60_000) },
+          { type: "text", delta: "answer" },
+          doneEvent({ text: "answer", usage: usage() }),
+        ]);
+      const result = yield* runLoop({
+        scripts: [heavyCut(), heavyCut(), runawayThenAnswer],
+      });
+      assert.equal(result.outcome.status, "completed");
+      assert.equal(result.fake.requests.length, 3);
+      assert.isUndefined(result.fake.requests[0]!.reasoningLimit);
+      assert.equal(result.fake.requests[1]!.reasoningLimit, "low");
+      assert.equal(result.fake.requests[2]!.reasoningLimit, "off");
+      const assistant = result.outcome.entries
+        .filter(
+          (entry): entry is Extract<TranscriptEntry, { role: "assistant" }> =>
+            entry.role === "assistant",
+        )
+        .at(-1);
+      assert.equal(assistant?.text, "answer");
+      assert.isUndefined(assistant?.cut);
     }),
   );
 });

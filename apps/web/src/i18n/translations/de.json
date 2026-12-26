@@ -12755,7 +12755,7 @@
   "04c8d55d82baa7b1": "Leer lassen, um den Standard des Endpunkts zu verwenden.",
   "58133feef9240965": "Leer lassen für 32.000.",
   "3c2ff80977815dbe": "Maximale Schritte pro Runde",
-  "db437fa156459ff0": "Modellaufrufe, die KCode in einer Runde erlaubt. Leer lassen für 100.",
+  "273524787f33813d": "Modellaufrufe, die KCode in einer Runde erlaubt. Leer lassen für 250.",
   "0bbfacff27c8eb40": "Kontextfenster (Tokens)",
   "73b40952bb4dc757": "KCode komprimiert das Gespräch bei 80 % dieses Werts. Leer lassen, um den vom Endpunkt gemeldeten Wert oder 128.000 zu verwenden.",
   "feeb8c6611af90ce": "API",

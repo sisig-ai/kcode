@@ -8,7 +8,7 @@ import type {
   WireEvent,
 } from "../types.ts";
 import { assistantWireText, cutNotice, replayArgumentsText } from "../cut.ts";
-import { imageDataUri, joinTextParts, resolveImageRefs } from "./http.ts";
+import { imageDataUri, joinBlankLine, joinTextParts, resolveImageRefs } from "./http.ts";
 import type { SseEventData, StreamDecoder } from "./http.ts";
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
@@ -31,26 +31,74 @@ export const buildResponsesRequest = (
   const includeReasoning = options?.includeReasoning ?? true;
   const input: Array<Record<string, unknown>> = [];
   const pendingToolImages: Array<ImageData> = [];
-  const flushToolImages = () => {
-    if (pendingToolImages.length === 0) return;
-    input.push({
-      type: "message",
-      role: "user",
-      content: pendingToolImages.map((image) => ({
-        type: "input_image",
-        image_url: imageDataUri(image),
-      })),
-    });
-    pendingToolImages.length = 0;
+  const textPartsOf = (content: ReadonlyArray<Record<string, unknown>>, type: string): string =>
+    content
+      .filter((part) => part.type === type && typeof part.text === "string")
+      .map((part) => String(part.text))
+      .join("");
+  const contentParts = (text: string, images: ReadonlyArray<ImageData>) => {
+    const parts: Array<Record<string, unknown>> = [];
+    if (text.length > 0) parts.push({ type: "input_text", text });
+    for (const image of images) {
+      parts.push({ type: "input_image", image_url: imageDataUri(image) });
+    }
+    return parts;
   };
   const userItem = (text: string, images: ReadonlyArray<ImageData>) => {
-    const content: Array<Record<string, unknown>> = [];
-    if (text.length > 0) content.push({ type: "input_text", text });
-    for (const image of images) {
-      content.push({ type: "input_image", image_url: imageDataUri(image) });
-    }
+    const content = contentParts(text, images);
     if (content.length === 0) content.push({ type: "input_text", text: "" });
     return { type: "message", role: "user", content };
+  };
+  const pushUserItem = (text: string, images: ReadonlyArray<ImageData>) => {
+    const previous = input[input.length - 1];
+    if (
+      previous !== undefined &&
+      previous.type === "message" &&
+      previous.role === "user" &&
+      Array.isArray(previous.content)
+    ) {
+      const previousContent = previous.content as Array<Record<string, unknown>>;
+      const previousHasImage = previousContent.some((part) => part.type === "input_image");
+      const nextHasImage = images.length > 0;
+      if (!previousHasImage && !nextHasImage) {
+        previous.content = [
+          {
+            type: "input_text",
+            text: joinBlankLine(textPartsOf(previousContent, "input_text"), text),
+          },
+        ];
+      } else {
+        previous.content = [...previousContent, ...contentParts(text, images)];
+      }
+      return;
+    }
+    input.push(userItem(text, images));
+  };
+  const flushToolImages = () => {
+    if (pendingToolImages.length === 0) return;
+    pushUserItem("", pendingToolImages);
+    pendingToolImages.length = 0;
+  };
+  const pushAssistantMessage = (text: string) => {
+    if (text.length === 0) return;
+    const previous = input[input.length - 1];
+    if (previous !== undefined && previous.type === "message" && previous.role === "assistant") {
+      const previousContent = Array.isArray(previous.content)
+        ? (previous.content as Array<Record<string, unknown>>)
+        : [];
+      previous.content = [
+        {
+          type: "output_text",
+          text: joinBlankLine(textPartsOf(previousContent, "output_text"), text),
+        },
+      ];
+      return;
+    }
+    input.push({
+      type: "message",
+      role: "assistant",
+      content: [{ type: "output_text", text }],
+    });
   };
 
   for (let index = 0; index < request.entries.length; index += 1) {
@@ -59,12 +107,12 @@ export const buildResponsesRequest = (
     if (entry.role === "user") {
       flushToolImages();
       const resolved = resolveImageRefs(entry.images, request.images);
-      input.push(userItem(joinTextParts(entry.text, resolved.missingText), resolved.images));
+      pushUserItem(joinTextParts(entry.text, resolved.missingText), resolved.images);
       continue;
     }
     if (entry.role === "summary") {
       flushToolImages();
-      input.push(userItem(entry.text, []));
+      pushUserItem(entry.text, []);
       continue;
     }
     if (entry.role === "tool") {
@@ -94,14 +142,7 @@ export const buildResponsesRequest = (
         });
       }
     }
-    const text = assistantWireText(entry);
-    if (text.length > 0) {
-      input.push({
-        type: "message",
-        role: "assistant",
-        content: [{ type: "output_text", text }],
-      });
-    }
+    pushAssistantMessage(assistantWireText(entry));
     for (const call of entry.toolCalls) {
       input.push({
         type: "function_call",
@@ -111,7 +152,7 @@ export const buildResponsesRequest = (
       });
     }
     if (entry.cut !== undefined) {
-      input.push(userItem(cutNotice(entry.cut), []));
+      pushUserItem(cutNotice(entry.cut), []);
     }
   }
   flushToolImages();
@@ -131,6 +172,7 @@ export const buildResponsesRequest = (
       description: tool.description,
       parameters: tool.parameters,
     }));
+    if (request.toolChoice === "none") body.tool_choice = "none";
   }
   if (request.maxOutputTokens !== undefined) body.max_output_tokens = request.maxOutputTokens;
   if (request.effort !== undefined && request.effort.length > 0) {

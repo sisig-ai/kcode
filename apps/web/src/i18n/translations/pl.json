@@ -13567,7 +13567,7 @@
   "04c8d55d82baa7b1": "Pozostaw puste, aby użyć wartości domyślnej punktu końcowego.",
   "58133feef9240965": "Pozostaw puste dla 32 000.",
   "3c2ff80977815dbe": "Maks. kroków na turę",
-  "db437fa156459ff0": "Wywołania modelu dozwolone przez KCode w jednej turze. Pozostaw puste dla 100.",
+  "273524787f33813d": "Wywołania modelu dozwolone przez KCode w jednej turze. Pozostaw puste dla 250.",
   "0bbfacff27c8eb40": "Okno kontekstu (tokeny)",
   "73b40952bb4dc757": "KCode kompaktuje rozmowę przy 80% tej wartości. Pozostaw puste, aby użyć wartości zgłaszanej przez punkt końcowy lub 128 000.",
   "feeb8c6611af90ce": "API",

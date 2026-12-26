@@ -1,6 +1,6 @@
 import { assert, describe, it } from "@effect/vitest";
 import { buildResponsesRequest, createResponsesDecoder } from "./responses.ts";
-import type { ModelRequest, WireEvent } from "../types.ts";
+import type { ModelRequest, TranscriptEntry, WireEvent } from "../types.ts";
 
 const baseRequest: ModelRequest = {
   model: "auto",
@@ -92,11 +92,11 @@ describe("buildResponsesRequest", () => {
       model: "auto",
       instructions: "You are helpful.",
       input: [
-        { type: "message", role: "user", content: [{ type: "input_text", text: "Earlier work." }] },
         {
           type: "message",
           role: "user",
           content: [
+            { type: "input_text", text: "Earlier work." },
             { type: "input_text", text: "look\n[Image b.png is not available to this model.]" },
             { type: "input_image", image_url: "data:image/png;base64,aGk=" },
           ],
@@ -235,6 +235,170 @@ describe("buildResponsesRequest", () => {
     assert.equal(malformedInput[0]?.type, "function_call");
     const parsed: unknown = JSON.parse(String(malformedInput[0]?.arguments));
     assert.deepEqual(parsed, { _invalid_arguments: "{bad" });
+  });
+
+  it("merges consecutive plain user and assistant messages", () => {
+    const body = buildResponsesRequest({
+      ...baseRequest,
+      entries: [
+        { role: "user", text: "one" },
+        { role: "summary", text: "two" },
+        { role: "assistant", text: "a", toolCalls: [] },
+        { role: "assistant", text: "b", toolCalls: [] },
+        {
+          role: "assistant",
+          text: "c",
+          toolCalls: [{ id: "c1", name: "read_file", arguments: "{}" }],
+        },
+      ],
+    });
+    assert.deepEqual(body.input, [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "one\n\ntwo" }] },
+      {
+        type: "message",
+        role: "assistant",
+        content: [{ type: "output_text", text: "a\n\nb\n\nc" }],
+      },
+      { type: "function_call", call_id: "c1", name: "read_file", arguments: "{}" },
+    ]);
+  });
+
+  const imageRef = {
+    key: "attachment:a",
+    name: "a.png",
+    mimeType: "image/png",
+    sizeBytes: 8,
+  };
+  const histories: ReadonlyArray<{
+    readonly name: string;
+    readonly entries: ReadonlyArray<TranscriptEntry>;
+  }> = [
+    {
+      name: "cut + user",
+      entries: [
+        { role: "user", text: "ask" },
+        {
+          role: "assistant",
+          text: "partial",
+          toolCalls: [],
+          cut: { reason: "output_limit", droppedTools: [], reasoningHeavy: false },
+        },
+        { role: "user", text: "next" },
+      ],
+    },
+    {
+      name: "cut + cut",
+      entries: [
+        { role: "user", text: "ask" },
+        {
+          role: "assistant",
+          text: "",
+          toolCalls: [],
+          cut: { reason: "output_limit", droppedTools: [], reasoningHeavy: false },
+        },
+        {
+          role: "assistant",
+          text: "partial",
+          toolCalls: [],
+          cut: { reason: "connection", droppedTools: [], reasoningHeavy: false },
+        },
+      ],
+    },
+    {
+      name: "summary + user",
+      entries: [
+        { role: "summary", text: "Earlier work." },
+        { role: "user", text: "now" },
+      ],
+    },
+    {
+      name: "tool images + steer",
+      entries: [
+        { role: "user", text: "start" },
+        {
+          role: "assistant",
+          text: "",
+          toolCalls: [{ id: "c1", name: "read_file", arguments: "{}" }],
+        },
+        {
+          role: "tool",
+          toolCallId: "c1",
+          toolName: "read_file",
+          output: "ok",
+          isError: false,
+          images: [imageRef],
+        },
+        { role: "user", text: "steer" },
+      ],
+    },
+    {
+      name: "interrupted partial + user",
+      entries: [
+        { role: "user", text: "ask" },
+        {
+          role: "assistant",
+          text: "partial",
+          toolCalls: [],
+          cut: { reason: "connection", droppedTools: [], reasoningHeavy: false },
+        },
+        { role: "user", text: "continue" },
+      ],
+    },
+    {
+      name: "text-only assistant + assistant with text and calls",
+      entries: [
+        { role: "user", text: "ask" },
+        { role: "assistant", text: "first", toolCalls: [] },
+        {
+          role: "assistant",
+          text: "second",
+          toolCalls: [{ id: "c1", name: "read_file", arguments: "{}" }],
+        },
+      ],
+    },
+  ];
+
+  it.each(histories)("keeps user and assistant roles alternated for $name", ({ entries }) => {
+    const body = buildResponsesRequest({
+      ...baseRequest,
+      images: new Map([["attachment:a", { mimeType: "image/png", base64: "aGk=" }]]),
+      entries,
+    });
+    const items = body.input as Array<Record<string, unknown>>;
+    for (let index = 1; index < items.length; index += 1) {
+      const previous = items[index - 1];
+      const current = items[index];
+      assert.isFalse(
+        previous?.type === "message" &&
+          previous.role === "user" &&
+          current?.type === "message" &&
+          current.role === "user",
+        `two adjacent user messages: ${JSON.stringify(items)}`,
+      );
+      assert.isFalse(
+        previous?.type === "message" &&
+          previous.role === "assistant" &&
+          current?.type === "message" &&
+          current.role === "assistant",
+        `two adjacent assistant messages: ${JSON.stringify(items)}`,
+      );
+    }
+  });
+
+  it("sends tool_choice only when tools are listed", () => {
+    const tool = {
+      name: "read_file",
+      description: "Read a file",
+      parameters: { type: "object", properties: {} },
+    };
+    const withTools = buildResponsesRequest({
+      ...baseRequest,
+      tools: [tool],
+      toolChoice: "none",
+    });
+    assert.equal(withTools.tool_choice, "none");
+    const withoutTools = buildResponsesRequest({ ...baseRequest, toolChoice: "none" });
+    assert.isUndefined(withoutTools.tool_choice);
   });
 });
 

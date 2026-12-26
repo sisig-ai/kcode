@@ -151,6 +151,59 @@ describe("direct API instructions", () => {
     }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
   );
 
+  it.effect("adds work guidance before tools and only names the tools that are offered", () =>
+    Effect.gen(function* () {
+      const fs = yield* FileSystem.FileSystem;
+      const cwd = yield* fs.makeTempDirectoryScoped({ prefix: "kcode-direct-instr-" });
+      const build = (tools: ReadonlyArray<string>) =>
+        buildDirectApiInstructions({
+          cwd,
+          runtimePolicy: makePolicy(cwd),
+          providerLabel: "OpenAI Compatible",
+          tools,
+        });
+      const all = yield* build([
+        "read_file",
+        "list_files",
+        "search_files",
+        "edit_file",
+        "write_file",
+        "shell",
+        "web_search",
+        "web_fetch",
+      ]);
+      assert.isBelow(all.indexOf("## How to work"), all.indexOf("## Tools"));
+      assert.include(all, "Put independent calls (reads, searches, fetches) in one reply");
+      assert.include(all, "Chain related shell commands in one call.");
+      assert.include(all, "Use `web_search` and `web_fetch` for facts");
+      assert.include(all, "Start writing early and improve in place.");
+      assert.notInclude(all, "Be concise and answer what the user asked.");
+
+      const readOnly = yield* build(["read_file", "list_files", "search_files"]);
+      assert.include(readOnly, "Put independent calls (reads, searches) in one reply");
+      assert.include(
+        readOnly,
+        "Time-box research: about 10 steps of looking things up are enough before the first version of most results.",
+      );
+      assert.include(
+        readOnly,
+        "- Check the result once, fix what is wrong, then stop with a short final answer. Do not build test scripts for small visual details.",
+      );
+      assert.notInclude(readOnly, "web_search");
+      assert.notInclude(readOnly, "web_fetch");
+      assert.notInclude(readOnly, "edit_file");
+      assert.notInclude(readOnly, "write_file");
+      assert.notInclude(readOnly, "Chain related shell commands");
+
+      const editNoWeb = yield* build(["read_file", "edit_file", "write_file", "shell"]);
+      assert.include(editNoWeb, "Start writing early and improve in place.");
+      assert.include(editNoWeb, "Chain related shell commands in one call.");
+      assert.notInclude(editNoWeb, "web_search");
+      assert.notInclude(editNoWeb, "web_fetch");
+      assert.notInclude(editNoWeb, "fetches");
+    }).pipe(Effect.scoped, Effect.provide(NodeServices.layer)),
+  );
+
   it.effect(
     "adds large-file write guidance only when both write_file and edit_file are offered",
     () =>

@@ -10,6 +10,14 @@ import * as Redacted from "effect/Redacted";
 
 import { makeDirectApiClient } from "./wire/client.ts";
 import { makeRedactor } from "./wire/redact.ts";
+import {
+  errorResponse,
+  fakeError,
+  makeFakeDirectApi,
+  reply,
+  textTurn,
+  type FakeScript,
+} from "./fakeDirectApi.testkit.ts";
 import type { DirectApiConnection } from "./types.ts";
 import { makeDirectApiTextGeneration } from "./textGeneration.ts";
 
@@ -135,6 +143,165 @@ describe("direct API text generation", () => {
       expect(error.detail).toContain("rejected the API key (HTTP 401)");
       expect(error.detail).not.toContain(KEY);
       expect(error.cause).toBeUndefined();
+    }),
+  );
+
+  it.effect("retries a blank, cut, unreadable or unfinished reply with less reasoning", () =>
+    Effect.gen(function* () {
+      const failures: ReadonlyArray<FakeScript> = [
+        textTurn({ text: "" }),
+        textTurn({ text: '{"title":"Cut', stopReason: "length" }),
+        textTurn({ text: "not json" }),
+        { type: "events", events: [{ type: "text", delta: "partial" }] },
+      ];
+      for (const failure of failures) {
+        const fake = yield* makeFakeDirectApi({
+          scripts: [failure, reply('{"title":"Fix login form"}')],
+        });
+        const service = makeDirectApiTextGeneration({
+          client: fake.client,
+          providerLabel: PROVIDER_LABEL,
+        });
+        const result = yield* service.generateThreadTitle({
+          cwd: "/repo",
+          message: "Fix the login form",
+          modelSelection,
+        });
+        expect(result).toEqual({ title: "Fix login form" });
+        expect(fake.requests).toHaveLength(2);
+        expect(fake.requests[0]!.system).toBe("Reply only with what is asked.");
+        expect(fake.requests[0]!.reasoningLimit).toBeUndefined();
+        expect(fake.requests[1]!.system).toContain("Your last reply was empty or cut off.");
+        expect(fake.requests[1]!.reasoningLimit).toBe("low");
+      }
+    }),
+  );
+
+  it.effect("accepts a complete reply even when the output limit stopped it", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeDirectApi({
+        scripts: [textTurn({ text: '{"title":"Fix login form"}', stopReason: "length" })],
+      });
+      const result = yield* makeDirectApiTextGeneration({
+        client: fake.client,
+        providerLabel: PROVIDER_LABEL,
+      }).generateThreadTitle({
+        cwd: "/repo",
+        message: "Fix the login form",
+        modelSelection,
+      });
+      expect(result).toEqual({ title: "Fix login form" });
+      expect(fake.requests).toHaveLength(1);
+    }),
+  );
+
+  it.effect("keeps the output limit detail when a cut-off reply cannot be decoded", () =>
+    Effect.gen(function* () {
+      const fake = yield* makeFakeDirectApi({
+        scripts: [
+          textTurn({ text: '{"title":', stopReason: "length" }),
+          textTurn({ text: '{"title":', stopReason: "length" }),
+          textTurn({ text: '{"title":', stopReason: "length" }),
+        ],
+      });
+      const error = yield* Effect.flip(
+        makeDirectApiTextGeneration({
+          client: fake.client,
+          providerLabel: PROVIDER_LABEL,
+        }).generateThreadTitle({
+          cwd: "/repo",
+          message: "Fix the login form",
+          modelSelection,
+        }),
+      );
+      expect(fake.requests).toHaveLength(3);
+      expect(error.detail).toBe("OpenAI Compatible cut off the reply at the output limit.");
+    }),
+  );
+
+  it.effect("turns reasoning off on the third attempt and fails after three tries", () =>
+    Effect.gen(function* () {
+      const retries = yield* makeFakeDirectApi({
+        scripts: [
+          textTurn({ text: "" }),
+          textTurn({ text: '{"title":"Cut', stopReason: "length" }),
+          reply('{"title":"Fix login form"}'),
+        ],
+      });
+      const service = makeDirectApiTextGeneration({
+        client: retries.client,
+        providerLabel: PROVIDER_LABEL,
+      });
+      yield* service.generateThreadTitle({
+        cwd: "/repo",
+        message: "Fix the login form",
+        modelSelection,
+      });
+      expect(retries.requests.map((request) => request.reasoningLimit)).toEqual([
+        undefined,
+        "low",
+        "off",
+      ]);
+
+      const failing = yield* makeFakeDirectApi({
+        scripts: [
+          textTurn({ text: "not json" }),
+          textTurn({ text: "" }),
+          textTurn({ text: "   " }),
+        ],
+      });
+      const error = yield* Effect.flip(
+        makeDirectApiTextGeneration({
+          client: failing.client,
+          providerLabel: PROVIDER_LABEL,
+        }).generateThreadTitle({
+          cwd: "/repo",
+          message: "Fix the login form",
+          modelSelection,
+        }),
+      );
+      expect(failing.requests).toHaveLength(3);
+      expect(error.detail).toBe("OpenAI Compatible returned no reply.");
+    }),
+  );
+
+  it.effect("does not retry wire errors or a content filter", () =>
+    Effect.gen(function* () {
+      const wire = yield* makeFakeDirectApi({
+        scripts: [
+          errorResponse(
+            fakeError({ detail: "Endpoint failed (HTTP 500).", status: 500, retryable: false }),
+          ),
+        ],
+      });
+      const wireError = yield* Effect.flip(
+        makeDirectApiTextGeneration({
+          client: wire.client,
+          providerLabel: PROVIDER_LABEL,
+        }).generateThreadTitle({
+          cwd: "/repo",
+          message: "Fix the login form",
+          modelSelection,
+        }),
+      );
+      expect(wire.requests).toHaveLength(1);
+      expect(wireError.detail).toBe("Endpoint failed (HTTP 500).");
+
+      const filtered = yield* makeFakeDirectApi({
+        scripts: [textTurn({ text: '{"title":"Fix"}', stopReason: "content_filter" })],
+      });
+      const filterError = yield* Effect.flip(
+        makeDirectApiTextGeneration({
+          client: filtered.client,
+          providerLabel: PROVIDER_LABEL,
+        }).generateThreadTitle({
+          cwd: "/repo",
+          message: "Fix the login form",
+          modelSelection,
+        }),
+      );
+      expect(filtered.requests).toHaveLength(1);
+      expect(filterError.detail).toContain("content filter");
     }),
   );
 });

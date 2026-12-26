@@ -160,6 +160,7 @@ export const buildAnthropicRequest = (
       description: tool.description,
       input_schema: tool.parameters,
     }));
+    if (request.toolChoice === "none") body.tool_choice = { type: "none" };
   }
   if (options?.thinkingBudgetTokens !== undefined) {
     body.thinking = { type: "enabled", budget_tokens: options.thinkingBudgetTokens };

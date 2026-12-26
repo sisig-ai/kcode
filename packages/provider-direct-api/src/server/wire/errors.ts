@@ -5,20 +5,140 @@ import * as Schema from "effect/Schema";
 import { DirectApiError, type Redact } from "../types.ts";
 
 const MAX_SERVER_MESSAGE_LENGTH = 300;
+const MAX_CONTEXT_LIMIT_TEXT_LENGTH = 4_000;
 const decodeJson = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown));
 const MAX_RETRY_AFTER_MS = 60_000;
 const CONTEXT_LIMIT_PATTERN =
-  /context_length_exceeded|prompt is too long|maximum context length|too many tokens|context window/iu;
+  /context_length_exceeded|prompt is too long|maximum context length|too many tokens(?!\s+per\b)|context window|exceed context limit|input token count/iu;
 const QUOTA_CODE_PATTERN = /insufficient_quota|billing|quota/iu;
+const NUMBER = String.raw`(?<!\d)(\d{1,3}(?:,\d{3})+|\d+)`;
+const CONTEXT_LIMIT_PATTERNS: ReadonlyArray<{
+  readonly pattern: RegExp;
+  readonly limit: number;
+  readonly inputTokens: number;
+}> = [
+  {
+    pattern: new RegExp(
+      String.raw`input length and\s+['"\u0060]?max_tokens['"\u0060]?\s+exceed context limit:\s*${NUMBER}\s*\+\s*${NUMBER}\s*>\s*${NUMBER}`,
+      "iu",
+    ),
+    limit: 3,
+    inputTokens: 1,
+  },
+  {
+    pattern: new RegExp(
+      String.raw`prompt is too long:\s*${NUMBER}\s+tokens?\s*>\s*${NUMBER}\s+maximum`,
+      "iu",
+    ),
+    limit: 2,
+    inputTokens: 1,
+  },
+  {
+    pattern: new RegExp(
+      String.raw`maximum context length (?:is|of) ${NUMBER} tokens and (?:your )?request has ${NUMBER} input tokens`,
+      "iu",
+    ),
+    limit: 1,
+    inputTokens: 2,
+  },
+  {
+    pattern: new RegExp(String.raw`\(\s*${NUMBER}\s*>\s*${NUMBER}\s*-\s*${NUMBER}\s*\)`, "iu"),
+    limit: 2,
+    inputTokens: 3,
+  },
+  {
+    pattern: new RegExp(
+      String.raw`maximum context length (?:is|of) ${NUMBER} tokens[\s\S]{0,200}?you requested (?:about\s+)?${NUMBER} tokens\s*\(${NUMBER}\s+(?:in the messages|in messages|of text input|input tokens|in the prompt)`,
+      "iu",
+    ),
+    limit: 1,
+    inputTokens: 3,
+  },
+  {
+    pattern: new RegExp(
+      String.raw`maximum context length (?:is|of) ${NUMBER} tokens[\s\S]{0,200}?\(${NUMBER}\s+(?:in the messages|in messages|of text input|input tokens|in the prompt)`,
+      "iu",
+    ),
+    limit: 1,
+    inputTokens: 2,
+  },
+  {
+    pattern: new RegExp(
+      String.raw`${NUMBER}\s+(?:input|prompt)\s+tokens?\s*\+\s*${NUMBER}\s+(?:output|max_tokens|completion)\s+tokens?\s*>\s*${NUMBER}`,
+      "iu",
+    ),
+    limit: 3,
+    inputTokens: 1,
+  },
+  {
+    pattern: new RegExp(
+      String.raw`input length (?:is |=|:)?\s*${NUMBER}[\s\S]{0,80}?max_tokens[\s\S]{0,80}?(?:exceed|>|exceeds)[^\d]{0,40}${NUMBER}`,
+      "iu",
+    ),
+    limit: 2,
+    inputTokens: 1,
+  },
+  {
+    pattern: new RegExp(
+      String.raw`input token count\s*\(?${NUMBER}\)?[\s\S]{0,100}?(?:maximum|limit)[^\d]{0,40}?\(?${NUMBER}\)?`,
+      "iu",
+    ),
+    limit: 2,
+    inputTokens: 1,
+  },
+  {
+    pattern: new RegExp(
+      String.raw`input tokens?\s*\(?${NUMBER}\)?[\s\S]{0,80}?max_tokens\s*\(?${NUMBER}\)?[\s\S]{0,100}?(?:context (?:size|length|window)|limit)[^\d]{0,30}${NUMBER}`,
+      "iu",
+    ),
+    limit: 3,
+    inputTokens: 1,
+  },
+];
+
+const parseCount = (value: string | undefined, allowZero: boolean): number | undefined => {
+  if (value === undefined) return undefined;
+  const parsed = Number(value.replaceAll(",", ""));
+  if (!Number.isSafeInteger(parsed) || parsed < 0 || (!allowZero && parsed === 0)) return undefined;
+  return parsed;
+};
+
+const parseContextLimit = (
+  text: string,
+): { readonly limit: number; readonly inputTokens: number } | undefined => {
+  const candidate =
+    text.length <= MAX_CONTEXT_LIMIT_TEXT_LENGTH
+      ? text
+      : text.slice(0, MAX_CONTEXT_LIMIT_TEXT_LENGTH);
+  for (const entry of CONTEXT_LIMIT_PATTERNS) {
+    const match = entry.pattern.exec(candidate);
+    if (match === null) continue;
+    const limit = parseCount(match[entry.limit], false);
+    const inputTokens = parseCount(match[entry.inputTokens], true);
+    if (limit !== undefined && inputTokens !== undefined) return { limit, inputTokens };
+  }
+  return undefined;
+};
 
 const isRecord = (value: unknown): value is Record<string, unknown> =>
   typeof value === "object" && value !== null && !Array.isArray(value);
 
 const bounded = (text: string): string => {
-  const characters = Array.from(text);
-  return characters.length <= MAX_SERVER_MESSAGE_LENGTH
-    ? text
-    : characters.slice(0, MAX_SERVER_MESSAGE_LENGTH).join("");
+  if (text.length <= MAX_SERVER_MESSAGE_LENGTH) return text;
+  let end = 0;
+  let count = 0;
+  while (end < text.length && count < MAX_SERVER_MESSAGE_LENGTH) {
+    const code = text.charCodeAt(end);
+    const paired =
+      code >= 0xd800 &&
+      code <= 0xdbff &&
+      end + 1 < text.length &&
+      text.charCodeAt(end + 1) >= 0xdc00 &&
+      text.charCodeAt(end + 1) <= 0xdfff;
+    end += paired ? 2 : 1;
+    count += 1;
+  }
+  return text.slice(0, end);
 };
 
 interface ParsedErrorBody {
@@ -98,7 +218,7 @@ const parseErrorBody = (body: unknown): ParsedErrorBody => {
     typeof value.message === "string" && !STREAM_KEYS.some((key) => Object.hasOwn(value, key));
   return {
     message,
-    code: codeParts.length === 0 ? undefined : codeParts.join(" "),
+    code: codeParts.length === 0 ? undefined : bounded(codeParts.join(" ")),
     status,
     hasError:
       hasNonEmptyError(error) ||
@@ -115,11 +235,11 @@ export const isErrorBody = (body: unknown): boolean => parseErrorBody(body).hasE
 const detailWithMessage = (base: string, message: string | undefined): string =>
   message === undefined || message.length === 0 ? base : `${base} ${message}`;
 
-const serverMessageOf = (body: unknown, redact: Redact): string | undefined => {
+const rawServerMessageOf = (body: unknown, redact: Redact): string | undefined => {
   const parsed = parseErrorBody(body);
   if (parsed.message === undefined) return undefined;
   const redacted = redact(parsed.message).trim();
-  return redacted.length === 0 ? undefined : bounded(redacted);
+  return redacted.length === 0 ? undefined : redacted;
 };
 
 const parseRetryAfter = (value: string | null | undefined): number | null => {
@@ -153,7 +273,6 @@ const errorBodyKind = (
   | "server" => {
   const code = parsed.code ?? "";
   const combined = `${code} ${message ?? ""}`;
-  if (CONTEXT_LIMIT_PATTERN.test(combined)) return "context_overflow";
   if (QUOTA_CODE_PATTERN.test(code)) return "quota";
   if (/unauthorized|authentication|invalid[_ -]?api[_ -]?key|invalid[_ -]?token/iu.test(code)) {
     return "auth";
@@ -161,6 +280,7 @@ const errorBodyKind = (
   if (/permission|forbidden/iu.test(code)) return "permission";
   if (/rate[_ -]?limit/iu.test(code)) return "rate_limit";
   if (/not[_ -]?found/iu.test(code)) return "not_found";
+  if (CONTEXT_LIMIT_PATTERN.test(combined)) return "context_overflow";
   if (
     /overloaded|internal|server[_ -]?error|service[_ -]?unavailable|api[_ -]?error|timeout[_ -]?error/iu.test(
       code,
@@ -188,7 +308,9 @@ export const errorFromResponse = (input: ErrorFromResponseInput): DirectApiError
     input.status >= 200 && input.status < 300 && parsed.status !== undefined
       ? parsed.status
       : input.status;
-  const message = serverMessageOf(input.body, redact);
+  const rawMessage = rawServerMessageOf(input.body, redact);
+  const message = rawMessage === undefined ? undefined : bounded(rawMessage);
+  const contextLimit = parseContextLimit(rawMessage ?? "");
   const retryAfterMs = parseRetryAfter(input.retryAfter);
   const make = (kind: DirectApiError["kind"], detail: string, retryable: boolean): DirectApiError =>
     new DirectApiError({
@@ -197,6 +319,7 @@ export const errorFromResponse = (input: ErrorFromResponseInput): DirectApiError
       status,
       retryable,
       retryAfterMs: retryable ? retryAfterMs : null,
+      ...(contextLimit === undefined ? {} : { contextLimit }),
     });
 
   if (status === 401) {

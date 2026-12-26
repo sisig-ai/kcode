@@ -130,8 +130,43 @@ const toolsSection = (offered: ReadonlyArray<string>): string => {
   if (shell && editTools.length > 0) {
     lines.push("- Run tests after you change code.");
   }
-  lines.push("- Be concise and answer what the user asked.");
   return ["## Tools", ...lines].join("\n");
+};
+
+const howToWorkSection = (offered: ReadonlyArray<string>): string | undefined => {
+  if (offered.length === 0) return undefined;
+  const available = new Set(offered);
+  const has = (name: string) => available.has(name);
+  const editTools = ["edit_file", "write_file"].filter(has);
+  const webTools = ["web_search", "web_fetch"].filter(has);
+  const callKinds: Array<string> = [];
+  if (["read_file", "list_files", "search_files", "edit_file", "write_file"].some(has)) {
+    callKinds.push("reads");
+  }
+  if (has("search_files") || has("web_search")) callKinds.push("searches");
+  if (webTools.length > 0) callKinds.push("fetches");
+  const kinds = callKinds.length === 0 ? "" : ` (${callKinds.join(", ")})`;
+  const shellClause = has("shell") ? " Chain related shell commands in one call." : "";
+  const lines: Array<string> = [
+    `- Put independent calls${kinds} in one reply; they run together. Do not make them one at a time.${shellClause}`,
+  ];
+  if (webTools.length > 0) {
+    lines.push(
+      `- Use ${formatToolNames(webTools.map((name) => `\`${name}\``))} for facts, docs and references outside the workspace. Do not clone or download an external repository to look something up. One or two searches, then fetch the best pages together.`,
+    );
+  }
+  lines.push(
+    `- Time-box research: about 10 steps of looking things up are enough before the first version of most results. Write it then, and correct doubtful details afterwards.${webTools.length > 0 ? " Do not read a project's source code to confirm what its documentation already says." : ""} Name what you could not confirm.`,
+  );
+  if (editTools.length > 0) {
+    lines.push(
+      "- Start writing early and improve in place. Do not read a file again that you just wrote or read.",
+    );
+  }
+  lines.push(
+    "- Check the result once, fix what is wrong, then stop with a short final answer. Do not build test scripts for small visual details.",
+  );
+  return ["## How to work", ...lines].join("\n");
 };
 
 export const buildDirectApiInstructions = Effect.fn("DirectApiInstructions.build")(function* (
@@ -157,6 +192,8 @@ export const buildDirectApiInstructions = Effect.fn("DirectApiInstructions.build
       ...(input.model === undefined ? [] : [`- Model: ${input.model}`]),
     ].join("\n"),
   );
+  const howToWork = howToWorkSection(input.tools);
+  if (howToWork !== undefined) sections.push(howToWork);
   sections.push(toolsSection(input.tools));
   if (planning) {
     sections.push(

@@ -161,6 +161,35 @@ const anthropicSuccess = (model: string): string =>
     sseEvent({ type: "message_stop" }),
   ].join("");
 
+const responsesSuccess = (model = "auto"): string =>
+  [
+    sseEvent({ type: "response.created", response: { id: "resp_1", model } }),
+    sseEvent({
+      type: "response.completed",
+      response: { model, status: "completed", output: [] },
+    }),
+    sseEvent("[DONE]"),
+  ].join("");
+
+const successFixture = (protocol: DirectApiConnection["protocol"], model = "auto"): string =>
+  protocol === "anthropic"
+    ? anthropicSuccess(model)
+    : protocol === "openai-responses"
+      ? responsesSuccess(model)
+      : openaiSuccess(model);
+
+const READ_TOOL = {
+  name: "read_file",
+  description: "Read a file",
+  parameters: { type: "object", properties: {} },
+};
+
+const PROTOCOL_CONNECTIONS = [
+  { protocol: "openai" as const, baseUrl: "https://api.test/v1" },
+  { protocol: "openai-responses" as const, baseUrl: "https://api.test/v1" },
+  { protocol: "anthropic" as const, baseUrl: "https://api.test/inference" },
+];
+
 const OPENAI_FIXTURE = [
   sseEvent({
     id: "c1",
@@ -1869,7 +1898,7 @@ describe("direct API models and transport limits", () => {
     }),
   );
 
-  it.effect("ignores max_tokens as an Anthropic context window", () =>
+  it.effect("reads max_tokens as an Anthropic output cap, not a context window", () =>
     Effect.gen(function* () {
       const layer = fakeLayer((request) =>
         Effect.sync(() =>
@@ -1886,7 +1915,10 @@ describe("direct API models and transport limits", () => {
         { redact: makeRedactor([KEY]) },
       ).pipe(Effect.provide(layer));
       const models = yield* client.listModels;
-      assert.deepEqual(models, [{ id: "model-a" }, { id: "model-b", contextWindow: 100_000 }]);
+      assert.deepEqual(models, [
+        { id: "model-a", maxOutputTokens: 8192 },
+        { id: "model-b", contextWindow: 100_000, maxOutputTokens: 8192 },
+      ]);
     }),
   );
 
@@ -2040,6 +2072,960 @@ describe("direct API models and transport limits", () => {
       const firstEvent = yield* Stream.runHead(client.stream(requestOf()));
       assert.isTrue(Option.isSome(firstEvent));
       assert.isTrue(signals[0]?.aborted);
+    }),
+  );
+});
+
+describe("direct API tool choice, token fields and model metadata", () => {
+  it.effect.each(PROTOCOL_CONNECTIONS)(
+    "sends tool_choice none for $protocol only when tools are listed",
+    ({ protocol, baseUrl }) =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            bodies.push(captureBody(request));
+            return sseResponse(request, byteChunks(successFixture(protocol)));
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+        yield* Stream.runCollect(
+          client.stream({ ...requestOf(), tools: [READ_TOOL], toolChoice: "none" }),
+        );
+        yield* Stream.runCollect(client.stream({ ...requestOf(), toolChoice: "none" }));
+        assert.deepEqual(
+          bodies[0]?.tool_choice,
+          protocol === "anthropic" ? { type: "none" } : "none",
+        );
+        assert.isUndefined(bodies[1]?.tool_choice);
+      }),
+  );
+
+  it.effect.each([
+    {
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      expectedReasoning: { reasoning_effort: "low" },
+    },
+    {
+      protocol: "openai-responses" as const,
+      baseUrl: "https://api.test/v1",
+      expectedReasoning: { reasoning: { effort: "low", summary: "auto" } },
+    },
+    {
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      expectedReasoning: { thinking: { type: "adaptive" }, output_config: { effort: "low" } },
+    },
+  ])(
+    "retries a 400 without tool_choice on the same rung for $protocol and remembers it",
+    ({ protocol, baseUrl, expectedReasoning }) =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            bodies.push(captureBody(request));
+            if (bodies.length === 1) {
+              return jsonResponse(request, 400, {
+                error: { message: "tool_choice is not supported" },
+              });
+            }
+            return sseResponse(request, byteChunks(successFixture(protocol)));
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+        const request: ModelRequest = {
+          ...requestOf(),
+          tools: [READ_TOOL],
+          toolChoice: "none",
+          effort: "low",
+        };
+        yield* Stream.runCollect(client.stream(request));
+        assert.lengthOf(bodies, 2);
+        assert.deepEqual(
+          bodies[0]?.tool_choice,
+          protocol === "anthropic" ? { type: "none" } : "none",
+        );
+        assert.isUndefined(bodies[1]?.tool_choice);
+        assert.deepEqual(reasoningBody(bodies[1]!), expectedReasoning);
+        yield* Stream.runCollect(client.stream(request));
+        assert.lengthOf(bodies, 3);
+        assert.isUndefined(bodies[2]?.tool_choice);
+        assert.deepEqual(reasoningBody(bodies[2]!), expectedReasoning);
+      }),
+  );
+
+  it.effect.each(PROTOCOL_CONNECTIONS)(
+    "drops tool_choice in a last resort after unspecific 400s for $protocol and remembers it",
+    ({ protocol, baseUrl }) =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            const body = captureBody(request);
+            bodies.push(body);
+            if (body.tool_choice !== undefined) {
+              return jsonResponse(request, 400, { error: { message: "invalid request body" } });
+            }
+            return sseResponse(request, byteChunks(successFixture(protocol)));
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+        const request: ModelRequest = {
+          ...requestOf(),
+          tools: [READ_TOOL],
+          toolChoice: "none",
+        };
+        yield* Stream.runCollect(client.stream(request));
+        const firstRun = bodies.length;
+        assert.isAtLeast(firstRun, 2);
+        assert.deepEqual(
+          bodies[0]?.tool_choice,
+          protocol === "anthropic" ? { type: "none" } : "none",
+        );
+        assert.isUndefined(bodies[firstRun - 1]?.tool_choice);
+        yield* Stream.runCollect(client.stream(request));
+        assert.lengthOf(bodies, firstRun + 1);
+        assert.isUndefined(bodies[firstRun]?.tool_choice);
+      }),
+  );
+
+  it.effect(
+    "keeps tool_choice through the ladder when an endpoint rejects only reasoning_effort",
+    () =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            const body = captureBody(request);
+            bodies.push(body);
+            if (body.reasoning_effort !== undefined) {
+              return jsonResponse(request, 400, { error: { message: "bad reasoning field" } });
+            }
+            return sseResponse(request, byteChunks(openaiSuccess("auto")));
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf(), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+        const request: ModelRequest = {
+          ...requestOf(),
+          tools: [READ_TOOL],
+          toolChoice: "none",
+          effort: "low",
+        };
+        yield* Stream.runCollect(client.stream(request));
+        assert.lengthOf(bodies, 2);
+        assert.equal(bodies[0]?.reasoning_effort, "low");
+        assert.equal(bodies[0]?.tool_choice, "none");
+        assert.isUndefined(bodies[1]?.reasoning_effort);
+        assert.equal(bodies[1]?.tool_choice, "none");
+        yield* Stream.runCollect(
+          client.stream({ ...requestOf(), tools: [READ_TOOL], toolChoice: "none" }),
+        );
+        assert.lengthOf(bodies, 3);
+        assert.equal(bodies[2]?.tool_choice, "none");
+      }),
+  );
+
+  it.effect("switches max_tokens to max_completion_tokens, remembers it and self-corrects", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      let rejectMaxTokens = true;
+      let rejectMaxCompletionTokens = false;
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          if (rejectMaxTokens && body.max_tokens !== undefined) {
+            return jsonResponse(request, 400, {
+              error: { message: "Unsupported parameter: max_tokens" },
+            });
+          }
+          if (rejectMaxCompletionTokens && body.max_completion_tokens !== undefined) {
+            return jsonResponse(request, 400, {
+              error: {
+                message:
+                  "Unsupported parameter: 'max_completion_tokens' is not supported with this model. Use 'max_tokens' instead.",
+              },
+            });
+          }
+          return sseResponse(request, byteChunks(openaiSuccess("auto")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const request = { ...requestOf(), maxOutputTokens: 4096 };
+      yield* Stream.runCollect(client.stream(request));
+      assert.lengthOf(bodies, 2);
+      assert.equal(bodies[0]?.max_tokens, 4096);
+      assert.isUndefined(bodies[0]?.max_completion_tokens);
+      assert.equal(bodies[1]?.max_completion_tokens, 4096);
+      assert.isUndefined(bodies[1]?.max_tokens);
+
+      rejectMaxTokens = false;
+      rejectMaxCompletionTokens = true;
+      yield* Stream.runCollect(client.stream(request));
+      assert.lengthOf(bodies, 4);
+      assert.equal(bodies[2]?.max_completion_tokens, 4096);
+      assert.equal(bodies[3]?.max_tokens, 4096);
+      assert.isUndefined(bodies[3]?.max_completion_tokens);
+
+      rejectMaxCompletionTokens = false;
+      yield* Stream.runCollect(client.stream(request));
+      assert.lengthOf(bodies, 5);
+      assert.equal(bodies[4]?.max_tokens, 4096);
+    }),
+  );
+
+  it.effect("sends no cap when both max tokens fields are rejected", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          if (body.max_tokens !== undefined) {
+            return jsonResponse(request, 400, {
+              error: { message: "Unsupported parameter: max_tokens" },
+            });
+          }
+          if (body.max_completion_tokens !== undefined) {
+            return jsonResponse(request, 400, {
+              error: { message: "Unsupported parameter: max_completion_tokens" },
+            });
+          }
+          return sseResponse(request, byteChunks(openaiSuccess("auto")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const done = doneOf(
+        yield* Stream.runCollect(client.stream({ ...requestOf(), maxOutputTokens: 4096 })),
+      );
+      assert.lengthOf(bodies, 3);
+      assert.equal(bodies[0]?.max_tokens, 4096);
+      assert.equal(bodies[1]?.max_completion_tokens, 4096);
+      assert.isUndefined(bodies[2]?.max_tokens);
+      assert.isUndefined(bodies[2]?.max_completion_tokens);
+      assert.isUndefined(done.outputCap);
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "corrects the cap after a field change",
+      errors: [
+        "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+        "max_tokens and max_completion_tokens are too large: 32000. This model supports at most 16384 completion tokens.",
+      ],
+      expected: [
+        { max_tokens: 32000 },
+        { max_completion_tokens: 32000 },
+        { max_completion_tokens: 16384 },
+      ],
+    },
+    {
+      name: "treats a too-large message naming both fields as a cap error",
+      errors: [
+        "max_tokens and max_completion_tokens are too large: 32000. This model supports at most 16384 completion tokens.",
+      ],
+      expected: [{ max_tokens: 32000 }, { max_tokens: 16384 }],
+    },
+  ] as const)("max tokens field and cap: $name", ({ errors, expected }) =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          const error = errors[bodies.length - 1];
+          if (error !== undefined) {
+            return jsonResponse(request, 400, { error: { message: error } });
+          }
+          return sseResponse(request, byteChunks(openaiSuccess("auto")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      yield* Stream.runCollect(client.stream({ ...requestOf(), maxOutputTokens: 32_000 }));
+      assert.lengthOf(bodies, expected.length);
+      for (let index = 0; index < expected.length; index += 1) {
+        const body = bodies[index]!;
+        const picked = {
+          ...(body.max_tokens !== undefined ? { max_tokens: body.max_tokens } : {}),
+          ...(body.max_completion_tokens !== undefined
+            ? { max_completion_tokens: body.max_completion_tokens }
+            : {}),
+        };
+        assert.deepEqual(picked, expected[index], `body ${index}`);
+      }
+    }),
+  );
+
+  it.effect("surfaces an unrelated persistent 400 after correcting max_tokens", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          if (body.max_tokens !== undefined) {
+            return jsonResponse(request, 400, {
+              error: {
+                message:
+                  "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+              },
+            });
+          }
+          return jsonResponse(request, 400, { error: { message: "unrelated persistent failure" } });
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const error = yield* Effect.flip(
+        Stream.runCollect(client.stream({ ...requestOf(), maxOutputTokens: 4096 })),
+      );
+      assert.lengthOf(bodies, 2);
+      assert.equal(error.kind, "invalid_request");
+      assert.include(error.detail, "unrelated persistent failure");
+      assert.notInclude(error.detail, "max_tokens");
+    }),
+  );
+
+  it.effect("reads output caps from OpenAI model metadata", () =>
+    Effect.gen(function* () {
+      const layer = fakeLayer((request) =>
+        Effect.sync(() =>
+          jsonResponse(request, 200, {
+            data: [
+              { id: "out", max_output_tokens: 8192 },
+              { id: "comp", max_completion_tokens: 4096 },
+              { id: "top-comp", top_provider: { max_completion_tokens: 2048 } },
+              { id: "top-out", top_provider: { max_output_tokens: 1024 } },
+              { id: "bare" },
+            ],
+          }),
+        ),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const models = yield* client.listModels;
+      assert.deepEqual(models, [
+        { id: "out", maxOutputTokens: 8192 },
+        { id: "comp", maxOutputTokens: 4096 },
+        { id: "top-comp", maxOutputTokens: 2048 },
+        { id: "top-out", maxOutputTokens: 1024 },
+        { id: "bare" },
+      ]);
+    }),
+  );
+
+  it.effect.each([
+    {
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      metadataKey: "max_output_tokens",
+      capField: "max_tokens",
+      defaultLowered: false,
+    },
+    {
+      protocol: "openai-responses" as const,
+      baseUrl: "https://api.test/v1",
+      metadataKey: "max_output_tokens",
+      capField: "max_output_tokens",
+      defaultLowered: false,
+    },
+    {
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      metadataKey: "max_tokens",
+      capField: "max_tokens",
+      defaultLowered: true,
+    },
+  ])(
+    "lowers the sent cap with model metadata for $protocol and sets outputCap",
+    ({ protocol, baseUrl, metadataKey, capField, defaultLowered }) =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            if (request.url.endsWith("/models")) {
+              return jsonResponse(request, 200, {
+                data: [{ id: "meta-model", [metadataKey]: 8192 }],
+              });
+            }
+            bodies.push(captureBody(request));
+            return sseResponse(request, byteChunks(successFixture(protocol, "meta-model")));
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+        yield* client.listModels;
+
+        const first = doneOf(
+          yield* Stream.runCollect(
+            client.stream({ ...requestOf(), model: "meta-model", maxOutputTokens: 16_000 }),
+          ),
+        );
+        assert.equal(bodies[0]?.[capField], 8192);
+        assert.equal(first.outputCap, 8192);
+
+        const second = doneOf(
+          yield* Stream.runCollect(client.stream({ ...requestOf(), model: "meta-model" })),
+        );
+        if (defaultLowered) {
+          assert.equal(bodies[1]?.[capField], 8192);
+          assert.equal(second.outputCap, 8192);
+        } else {
+          assert.isUndefined(bodies[1]?.[capField]);
+          assert.isUndefined(second.outputCap);
+        }
+
+        const third = doneOf(
+          yield* Stream.runCollect(
+            client.stream({ ...requestOf(), model: "meta-model", maxOutputTokens: 4096 }),
+          ),
+        );
+        assert.equal(bodies[2]?.[capField], 4096);
+        assert.isUndefined(third.outputCap);
+      }),
+  );
+
+  it.effect("lowers the Anthropic thinking budget with model metadata", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          if (request.url.endsWith("/models")) {
+            return jsonResponse(request, 200, { data: [{ id: "claude", max_tokens: 8192 }] });
+          }
+          const body = captureBody(request);
+          bodies.push(body);
+          const thinking = isRecord(body.thinking) ? body.thinking : undefined;
+          if (thinking?.type === "adaptive") {
+            return jsonResponse(request, 400, { error: { message: "adaptive rejected" } });
+          }
+          return sseResponse(request, byteChunks(anthropicSuccess("claude")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(
+        connectionOf({ protocol: "anthropic", baseUrl: "https://api.test/inference" }),
+        { redact: makeRedactor([KEY]) },
+      ).pipe(Effect.provide(layer));
+      yield* client.listModels;
+      const done = doneOf(
+        yield* Stream.runCollect(
+          client.stream({
+            ...requestOf(),
+            model: "claude",
+            effort: "high",
+            maxOutputTokens: 32_000,
+          }),
+        ),
+      );
+      assert.lengthOf(bodies, 2);
+      assert.equal(bodies[0]?.max_tokens, 8192);
+      assert.deepEqual(bodies[0]?.thinking, { type: "adaptive" });
+      assert.deepEqual(bodies[0]?.output_config, { effort: "high" });
+      assert.equal(bodies[1]?.max_tokens, 8192);
+      assert.deepEqual(bodies[1]?.thinking, { type: "enabled", budget_tokens: 4096 });
+      assert.equal(done.outputCap, 8192);
+    }),
+  );
+
+  it.effect.each([
+    {
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      error: "max_tokens is too large: 32000. This model supports at most 16384 completion tokens.",
+      capField: "max_tokens",
+      expected: 16_384,
+    },
+    {
+      protocol: "openai-responses" as const,
+      baseUrl: "https://api.test/v1",
+      error:
+        "max_output_tokens is too large: 32000. This model supports at most 16384 completion tokens.",
+      capField: "max_output_tokens",
+      expected: 16_384,
+    },
+    {
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      error: "max_tokens: 32000 > 8192, which is the maximum allowed number of output tokens",
+      capField: "max_tokens",
+      expected: 8192,
+    },
+  ])(
+    "sets done.outputCap when a cap correction lowers the cap for $protocol",
+    ({ protocol, baseUrl, error, capField, expected }) =>
+      Effect.gen(function* () {
+        const bodies: Array<Record<string, unknown>> = [];
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            const body = captureBody(request);
+            bodies.push(body);
+            if (bodies.length === 1) {
+              return jsonResponse(request, 400, { error: { message: error } });
+            }
+            return sseResponse(request, byteChunks(successFixture(protocol)));
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+        const done = doneOf(
+          yield* Stream.runCollect(client.stream({ ...requestOf(), maxOutputTokens: 32_000 })),
+        );
+        assert.equal(bodies[1]?.[capField], expected);
+        assert.equal(done.outputCap, expected);
+      }),
+  );
+});
+
+describe("direct API context limit correction", () => {
+  it.effect.each([
+    {
+      name: "OpenAI context_overflow",
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      message:
+        "This model's maximum context length is 16000 tokens. However, you requested 33000 tokens (10000 in the messages, 23000 in the completion).",
+      capField: "max_tokens",
+    },
+    {
+      name: "OpenAI invalid_request with contextLimit",
+      protocol: "openai" as const,
+      baseUrl: "https://api.test/v1",
+      message: "The request has 10000 input tokens and 23000 output tokens (23000 > 16000 - 10000)",
+      capField: "max_tokens",
+    },
+    {
+      name: "Responses context_overflow",
+      protocol: "openai-responses" as const,
+      baseUrl: "https://api.test/v1",
+      message:
+        "maximum context length is 16000 tokens. However, you requested 33000 tokens (10000 in the messages, 23000 in the completion).",
+      capField: "max_output_tokens",
+    },
+    {
+      name: "Anthropic context_overflow",
+      protocol: "anthropic" as const,
+      baseUrl: "https://api.test/inference",
+      message: "input length and `max_tokens` exceed context limit: 10000 + 23000 > 16000",
+      capField: "max_tokens",
+    },
+  ])("lowers the cap to the available room for $name", ({ protocol, baseUrl, message, capField }) =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          if (bodies.length === 1) {
+            return jsonResponse(request, 400, { error: { message } });
+          }
+          return sseResponse(request, byteChunks(successFixture(protocol)));
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const done = doneOf(
+        yield* Stream.runCollect(client.stream({ ...requestOf(), maxOutputTokens: 32_000 })),
+      );
+      assert.lengthOf(bodies, 2);
+      assert.equal(bodies[0]?.[capField], 32_000);
+      assert.equal(bodies[1]?.[capField], 5744);
+      assert.equal(done.outputCap, 5744);
+    }),
+  );
+
+  it.effect("does not remember a context cap correction", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          if (bodies.length === 1) {
+            return jsonResponse(request, 400, {
+              error: {
+                message:
+                  "This model's maximum context length is 16000 tokens. However, you requested 33000 tokens (10000 in the messages, 23000 in the completion).",
+              },
+            });
+          }
+          return sseResponse(request, byteChunks(openaiSuccess("auto")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const request = { ...requestOf(), maxOutputTokens: 32_000 };
+      yield* Stream.runCollect(client.stream(request));
+      assert.equal(bodies[1]?.max_tokens, 5744);
+      yield* Stream.runCollect(client.stream(request));
+      assert.equal(bodies[2]?.max_tokens, 32_000);
+    }),
+  );
+
+  it.effect("applies the context room correction at most once per request", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          bodies.push(captureBody(request));
+          return jsonResponse(request, 400, {
+            error: {
+              message:
+                "This model's maximum context length is 16000 tokens. However, you requested 33000 tokens (10000 in the messages, 23000 in the completion).",
+            },
+          });
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const error = yield* Effect.flip(
+        Stream.runCollect(client.stream({ ...requestOf(), maxOutputTokens: 32_000 })),
+      );
+      assert.lengthOf(bodies, 2);
+      assert.equal(bodies[1]?.max_tokens, 5744);
+      assert.equal(error.kind, "context_overflow");
+    }),
+  );
+
+  it.effect.each([
+    {
+      name: "the input alone is over the limit",
+      message:
+        "This model's maximum context length is 16000 tokens. However, you requested 50000 tokens (17000 in the messages, 33000 in the completion).",
+      maxOutputTokens: 32_000,
+    },
+    {
+      name: "the room is below 4096",
+      message:
+        "This model's maximum context length is 16000 tokens. However, you requested 40000 tokens (12200 in the messages, 27800 in the completion).",
+      maxOutputTokens: 32_000,
+    },
+    {
+      name: "the room is not smaller than the sent cap",
+      message:
+        "maximum context length is 100000 tokens. However, you requested 130000 tokens (10000 in the messages, 120000 in the completion).",
+      maxOutputTokens: 32_000,
+    },
+    {
+      name: "no cap was sent",
+      message:
+        "This model's maximum context length is 16000 tokens. However, you requested 33000 tokens (10000 in the messages, 23000 in the completion).",
+      maxOutputTokens: undefined,
+    },
+    {
+      name: "an invalid_request with too little room becomes context_overflow",
+      message: "The request exceeds the limit (23000 > 16000 - 12000)",
+      maxOutputTokens: 32_000,
+    },
+  ])("does not correct the cap when $name", ({ message, maxOutputTokens }) =>
+    Effect.gen(function* () {
+      let attempts = 0;
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          attempts += 1;
+          return jsonResponse(request, 400, { error: { message } });
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const error = yield* Effect.flip(
+        Stream.runCollect(client.stream({ ...requestOf(), maxOutputTokens, effort: "low" })),
+      );
+      assert.equal(attempts, 1);
+      assert.equal(error.kind, "context_overflow");
+    }),
+  );
+
+  it.effect("combines tool_choice, field, cap and context corrections in one request", () =>
+    Effect.gen(function* () {
+      const bodies: Array<Record<string, unknown>> = [];
+      const layer = fakeLayer((request) =>
+        Effect.sync(() => {
+          const body = captureBody(request);
+          bodies.push(body);
+          if (body.tool_choice !== undefined) {
+            return jsonResponse(request, 400, {
+              error: { message: "tool_choice is not supported" },
+            });
+          }
+          if (body.max_tokens !== undefined) {
+            return jsonResponse(request, 400, {
+              error: {
+                message:
+                  "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+              },
+            });
+          }
+          const cap =
+            typeof body.max_completion_tokens === "number" ? body.max_completion_tokens : undefined;
+          if (cap !== undefined && cap > 16_384) {
+            return jsonResponse(request, 400, {
+              error: {
+                message:
+                  "max_completion_tokens is too large: 32000. This model supports at most 16384 completion tokens.",
+              },
+            });
+          }
+          if (cap !== undefined && cap > 5744) {
+            return jsonResponse(request, 400, {
+              error: {
+                message:
+                  "This model's maximum context length is 16000 tokens. However, you requested 33000 tokens (10000 in the messages, 23000 in the completion).",
+              },
+            });
+          }
+          return sseResponse(request, byteChunks(openaiSuccess("auto")));
+        }),
+      );
+      const client = yield* makeDirectApiClient(connectionOf(), {
+        redact: makeRedactor([KEY]),
+      }).pipe(Effect.provide(layer));
+      const done = doneOf(
+        yield* Stream.runCollect(
+          client.stream({
+            ...requestOf(),
+            tools: [READ_TOOL],
+            toolChoice: "none",
+            effort: "high",
+            maxOutputTokens: 32_000,
+          }),
+        ),
+      );
+      assert.lengthOf(bodies, 5);
+      const last = bodies[4]!;
+      assert.isUndefined(last.tool_choice);
+      assert.isUndefined(last.max_tokens);
+      assert.equal(last.max_completion_tokens, 5744);
+      assert.equal(last.reasoning_effort, "high");
+      assert.equal(done.outputCap, 5744);
+      const keys = bodies.map((body) => JSON.stringify(body));
+      assert.equal(new Set(keys).size, keys.length);
+    }),
+  );
+});
+
+describe("direct API request ladder bounds", () => {
+  const hasReasoningFeatures = (
+    protocol: DirectApiConnection["protocol"],
+    body: Record<string, unknown>,
+  ): boolean => {
+    if (protocol === "anthropic") {
+      if (body.thinking !== undefined || body.output_config !== undefined) return true;
+      const messages = JSON.stringify(body.messages);
+      return (
+        messages.includes('"type":"thinking"') || messages.includes('"type":"redacted_thinking"')
+      );
+    }
+    if (protocol === "openai") {
+      if (body.reasoning_effort !== undefined) return true;
+      return JSON.stringify(body.messages).includes('"reasoning_content"');
+    }
+    if (body.include !== undefined || body.reasoning !== undefined) return true;
+    const input = Array.isArray(body.input) ? body.input : [];
+    return input.some((item) => isRecord(item) && item.type === "reasoning");
+  };
+
+  const hasImage = (body: Record<string, unknown>): boolean => {
+    const text = JSON.stringify(body);
+    return (
+      text.includes('"image_url"') ||
+      text.includes('"type":"image"') ||
+      text.includes('"type":"input_image"')
+    );
+  };
+
+  const isPlainBody = (
+    protocol: DirectApiConnection["protocol"],
+    body: Record<string, unknown>,
+  ): boolean => body.tool_choice === undefined && !hasReasoningFeatures(protocol, body);
+
+  const capOfBody = (
+    protocol: DirectApiConnection["protocol"],
+    body: Record<string, unknown>,
+  ): number | undefined => {
+    if (protocol === "anthropic") {
+      return typeof body.max_tokens === "number" ? body.max_tokens : undefined;
+    }
+    if (protocol === "openai-responses") {
+      return typeof body.max_output_tokens === "number" ? body.max_output_tokens : undefined;
+    }
+    if (typeof body.max_completion_tokens === "number") return body.max_completion_tokens;
+    return typeof body.max_tokens === "number" ? body.max_tokens : undefined;
+  };
+
+  const capLimit = (protocol: DirectApiConnection["protocol"]): number =>
+    protocol === "anthropic" ? 8192 : 16_384;
+
+  const stagesFor = (protocol: DirectApiConnection["protocol"]): ReadonlyArray<string> =>
+    protocol === "anthropic"
+      ? ["full", "budget", "plain", "no-images"]
+      : ["full", "plain", "no-images"];
+
+  const efforts: ReadonlyArray<string | undefined> = [undefined, "high", "none"];
+  const reasoningLimits: ReadonlyArray<"low" | "off" | undefined> = [undefined, "low", "off"];
+  const toolChoices: ReadonlyArray<"none" | undefined> = [undefined, "none"];
+  const cases = PROTOCOL_CONNECTIONS.flatMap(({ protocol, baseUrl }) =>
+    stagesFor(protocol).flatMap((stage) =>
+      efforts.flatMap((effort) =>
+        reasoningLimits.flatMap((reasoningLimit) =>
+          toolChoices.flatMap((toolChoice) =>
+            (["none", "field-cap"] as const).map((failureMode) => ({
+              protocol,
+              baseUrl,
+              stage,
+              effort,
+              reasoningLimit,
+              toolChoice,
+              failureMode,
+            })),
+          ),
+        ),
+      ),
+    ),
+  );
+
+  it.effect("never repeats a body, stays bounded and reaches the plain fallback", () =>
+    Effect.gen(function* () {
+      for (const entry of cases) {
+        const { protocol, baseUrl, stage, effort, reasoningLimit, toolChoice, failureMode } = entry;
+        const label = `${protocol} effort=${String(effort)} limit=${String(reasoningLimit)} stage=${stage} tool=${String(toolChoice)} errors=${failureMode}`;
+        const bodies: Array<Record<string, unknown>> = [];
+        let phase: "prime" | "measured" = "prime";
+        const layer = fakeLayer((request) =>
+          Effect.sync(() => {
+            const body = captureBody(request);
+            if (phase === "prime") {
+              if (
+                (stage === "budget" &&
+                  protocol === "anthropic" &&
+                  isRecord(body.thinking) &&
+                  body.thinking.type === "adaptive") ||
+                (stage === "plain" && hasReasoningFeatures(protocol, body)) ||
+                (stage === "no-images" && (hasReasoningFeatures(protocol, body) || hasImage(body)))
+              ) {
+                return jsonResponse(request, 400, { error: { message: "prime reject" } });
+              }
+              return sseResponse(request, byteChunks(successFixture(protocol, "m")));
+            }
+            bodies.push(body);
+            if (toolChoice === "none" && body.tool_choice !== undefined) {
+              return jsonResponse(request, 400, {
+                error: { message: "tool_choice is not supported" },
+              });
+            }
+            if (failureMode === "field-cap") {
+              if (protocol === "openai" && body.max_tokens !== undefined) {
+                return jsonResponse(request, 400, {
+                  error: {
+                    message:
+                      "Unsupported parameter: 'max_tokens' is not supported with this model. Use 'max_completion_tokens' instead.",
+                  },
+                });
+              }
+              const cap = capOfBody(protocol, body);
+              const limit = capLimit(protocol);
+              if (cap !== undefined && cap > limit) {
+                const message =
+                  protocol === "anthropic"
+                    ? `max_tokens: ${cap} > ${limit}, which is the maximum allowed number of output tokens for the model`
+                    : protocol === "openai"
+                      ? `max_completion_tokens is too large: ${cap}. This model supports at most ${limit} completion tokens.`
+                      : `max_output_tokens is too large: ${cap}. This model supports at most ${limit} completion tokens.`;
+                return jsonResponse(request, 400, { error: { message } });
+              }
+            }
+            if (hasReasoningFeatures(protocol, body)) {
+              return jsonResponse(request, 400, { error: { message: "feature rejected" } });
+            }
+            return sseResponse(request, byteChunks(successFixture(protocol, "m")));
+          }),
+        );
+        const client = yield* makeDirectApiClient(connectionOf({ protocol, baseUrl }), {
+          redact: makeRedactor([KEY]),
+        }).pipe(Effect.provide(layer));
+
+        phase = "prime";
+        const withImage = stage === "no-images";
+        const primeRequest: ModelRequest = {
+          ...requestOf(),
+          model: "m",
+          effort: "high",
+          ...(withImage
+            ? { images: new Map([["attachment:a", { mimeType: "image/png", base64: "aGk=" }]]) }
+            : {}),
+          entries: withImage
+            ? [
+                {
+                  role: "user",
+                  text: "look",
+                  images: [
+                    { key: "attachment:a", name: "a.png", mimeType: "image/png", sizeBytes: 8 },
+                  ],
+                },
+              ]
+            : [{ role: "user", text: "hi" }],
+        };
+        yield* Stream.runCollect(client.stream(primeRequest));
+
+        phase = "measured";
+        bodies.length = 0;
+        const events = yield* Stream.runCollect(
+          client.stream({
+            ...requestOf(),
+            model: "m",
+            entries: [{ role: "user", text: "hi" }],
+            tools: toolChoice === "none" ? [READ_TOOL] : [],
+            ...(toolChoice === undefined ? {} : { toolChoice }),
+            ...(effort === undefined ? {} : { effort }),
+            ...(reasoningLimit === undefined ? {} : { reasoningLimit }),
+            maxOutputTokens: 32_000,
+          }),
+        );
+        const done = doneOf(events);
+        const keys = bodies.map((body) => JSON.stringify(body));
+        assert.equal(
+          new Set(keys).size,
+          keys.length,
+          `duplicate body for ${label}: ${keys.join(" | ")}`,
+        );
+        assert.isAtMost(bodies.length, 20, `too many requests for ${label}: ${bodies.length}`);
+        const last = bodies[bodies.length - 1]!;
+        assert.isTrue(
+          isPlainBody(protocol, last),
+          `plain fallback not reached for ${label}: ${keys.join(" | ")}`,
+        );
+        if (failureMode === "field-cap") {
+          assert.equal(capOfBody(protocol, last), capLimit(protocol), label);
+          if (protocol === "openai") assert.isUndefined(last.max_tokens, label);
+          assert.equal(done.outputCap, capLimit(protocol), label);
+        } else {
+          assert.equal(capOfBody(protocol, last), 32_000, label);
+          assert.isUndefined(done.outputCap, label);
+        }
+      }
     }),
   );
 });

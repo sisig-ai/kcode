@@ -166,6 +166,18 @@ describe("cutNotice", () => {
     });
     assert.notInclude(plain, "These tool calls");
     assert.notInclude(plain, "Reasoning used most");
+
+    const stoppedEarly = cutNotice({
+      reason: "output_limit",
+      droppedTools: [],
+      reasoningHeavy: true,
+      stoppedEarly: true,
+    });
+    assert.include(
+      stoppedEarly,
+      "KCode stopped your previous reply because it was reasoning for too long.",
+    );
+    assert.notInclude(stoppedEarly, "reached the output token limit");
   });
 
   it("writes the empty-reply and connection notices", () => {

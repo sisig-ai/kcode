@@ -49,6 +49,9 @@ export const resolveImageRefs = (
 export const joinTextParts = (text: string, extra: string): string =>
   extra.length === 0 ? text : text.length === 0 ? extra : `${text}\n${extra}`;
 
+export const joinBlankLine = (left: string, right: string): string =>
+  left.length === 0 ? right : right.length === 0 ? left : `${left}\n\n${right}`;
+
 export const imageDataUri = (image: ImageData): string =>
   `data:${image.mimeType};base64,${image.base64}`;
 
