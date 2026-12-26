@@ -70,14 +70,7 @@ export function useOpenInSystemBrowser(
         ),
       );
     if (!isElectron) {
-      // No forward on the web: use the environment's own private address, or refuse.
-      let reachable: string;
-      try {
-        reachable = resolveReachableExternalServerUrl(environmentId, url);
-      } catch {
-        throw unreachable();
-      }
-      await api.shell.openExternal(reachable);
+      await api.shell.openExternal(resolveReachableExternalServerUrl(environmentId, url));
       return;
     }
     if (locality === "local" || !tunnelsLoopback) {

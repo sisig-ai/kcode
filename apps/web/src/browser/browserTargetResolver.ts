@@ -8,9 +8,11 @@ import {
   isLocalLoopbackHost,
   isPrivateNetworkHost,
   isWildcardHost,
+  normalizeHostname,
 } from "@kcode/shared/hostClassification";
 
 import { isPeerLinkProxyUrl, type ConnectionTarget } from "@kcode/client-runtime/connection";
+import { resolveEnvironmentUrl } from "@kcode/client-runtime/environment";
 
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
@@ -18,10 +20,30 @@ import { readPreparedConnection } from "~/state/session";
 
 export { normalizeHostname, isLocalLoopbackHost } from "@kcode/shared/hostClassification";
 
+const PREVIEW_GATEWAY_ROUTE_PREFIX = "/api/preview/forward";
+
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);
   if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
   return new URL(connection.httpBaseUrl);
+};
+
+const isWebLoopbackHost = (host: string): boolean => {
+  const normalized = normalizeHostname(host);
+  return (
+    isLocalLoopbackHost(normalized) ||
+    isWildcardHost(normalized) ||
+    normalized.endsWith(".localhost")
+  );
+};
+
+const resolvePreviewGatewayUrl = (environmentId: EnvironmentId, parsed: URL): string => {
+  const environmentUrl = readEnvironmentUrl(environmentId);
+  const port = Number(parsed.port || (parsed.protocol === "https:" ? 443 : 80));
+  const gatewayPath = `${PREVIEW_GATEWAY_ROUTE_PREFIX}/${port}${
+    parsed.pathname.startsWith("/") ? parsed.pathname : `/${parsed.pathname}`
+  }${parsed.search}${parsed.hash}`;
+  return resolveEnvironmentUrl(environmentUrl.toString(), gatewayPath);
 };
 
 const resolveEnvironmentPortTarget = (
@@ -77,11 +99,18 @@ const resolveLoopbackUrlOrThrow = (
   environmentId: EnvironmentId,
   rawUrl: string,
   tunnelled: boolean,
+  webGateway: boolean,
 ): string => {
   const normalizedUrl = normalizePreviewUrl(rawUrl);
   const parsed = new URL(normalizedUrl);
   const host = parsed.hostname;
-  if (tunnelled || (!isLoopbackHost(host) && !isWildcardHost(host))) return normalizedUrl;
+  if (tunnelled) return normalizedUrl;
+  const loopback =
+    webGateway && !isElectron
+      ? isWebLoopbackHost(host)
+      : isLoopbackHost(host) || isWildcardHost(host);
+  if (!loopback) return normalizedUrl;
+  if (webGateway && !isElectron) return resolvePreviewGatewayUrl(environmentId, parsed);
   const target = readPreparedConnection(environmentId)?.target;
   if (target && reachesEnvironmentLoopback(target)) return normalizedUrl;
   return resolveEnvironmentPortTarget(
@@ -102,9 +131,10 @@ const resolveLoopbackUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
   tunnelled: boolean,
+  webGateway: boolean,
 ): string => {
   try {
-    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, tunnelled);
+    return resolveLoopbackUrlOrThrow(environmentId, rawUrl, tunnelled, webGateway);
   } catch {
     return rawUrl;
   }
@@ -112,14 +142,14 @@ const resolveLoopbackUrl = (
 
 /** The URL an in-app tab loads. A desktop webview keeps localhost; its partition reaches the environment. */
 export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
-  resolveLoopbackUrl(environmentId, rawUrl, isElectron);
+  resolveLoopbackUrl(environmentId, rawUrl, isElectron, false);
 
-/** The URL for the system browser, which has no tunnel and needs an address it can reach itself. */
+/** The URL for the system browser. On the web, loopback URLs go through the environment's preview gateway. */
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
-  resolveLoopbackUrl(environmentId, rawUrl, false);
+  resolveLoopbackUrl(environmentId, rawUrl, false, true);
 
 /** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
 export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,
-): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false);
+): string => resolveLoopbackUrlOrThrow(environmentId, rawUrl, false, true);
