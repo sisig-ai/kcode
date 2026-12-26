@@ -28,15 +28,18 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import type { ReactElement } from "react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveBackgroundThreadRequest } from "../components/backgroundThreadAnnouncement";
+import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import {
   createLocalKeepAliveEnvironmentIdsAtom,
   createRunningThreadKeepAliveAtom,
   localKeepAliveEnvironmentIds,
+  runningThreadKeepAliveAtom,
 } from "./threads";
 
 const LOCAL = EnvironmentId.make("local");
@@ -218,7 +221,10 @@ function sshEntry(environmentId: EnvironmentId): readonly [EnvironmentId, Connec
   ];
 }
 
-function makeHarness(environmentIdsAtom?: Atom.Atom<ReadonlyArray<EnvironmentId>>) {
+function makeHarness(
+  environmentIdsAtom?: Atom.Atom<ReadonlyArray<EnvironmentId>>,
+  maxKeptThreads = 8,
+) {
   const tasks: Array<() => void> = [];
   const registry = AtomRegistry.make({
     scheduleTask: (task) => {
@@ -252,6 +258,7 @@ function makeHarness(environmentIdsAtom?: Atom.Atom<ReadonlyArray<EnvironmentId>
     environmentIdsAtom: environmentIdsAtom ?? environmentIds,
     threadsAtom: threads,
     stateAtom,
+    maxKeptThreads,
   });
   registry.mount(keepAlive);
   return {
@@ -260,6 +267,7 @@ function makeHarness(environmentIdsAtom?: Atom.Atom<ReadonlyArray<EnvironmentId>
     threads,
     stateAtom,
     keepAlive,
+    requestedStreams: () => [...keys].toSorted(),
     openStreams: () => {
       flush();
       return [...keys].filter((key) => registry.getNodes().has(states(key))).toSorted();
@@ -374,6 +382,42 @@ describe("createRunningThreadKeepAliveAtom", () => {
     expect(h.openStreams()).toEqual([]);
   });
 
+  it("keeps only the most recently running threads within the per-environment bound", () => {
+    const h = makeHarness(undefined, 2);
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "running"),
+      shell("b", "running"),
+      shell("c", "running"),
+    ]);
+    expect(h.requestedStreams()).toEqual(["local:b", "local:c"]);
+    expect(h.openStreams()).toEqual(["local:b", "local:c"]);
+    expect(h.registry.get(h.keepAlive).get(LOCAL)).toEqual(new Set(["b", "c"]));
+
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "running"),
+      shell("b", "running"),
+      shell("c", "running"),
+      shell("d", "running"),
+    ]);
+    expect(h.openStreams()).toEqual(["local:c", "local:d"]);
+    expect(h.registry.get(h.keepAlive).get(LOCAL)).toEqual(new Set(["c", "d"]));
+
+    // Re-entering the running set makes a previously evicted thread the most recent again.
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "idle"),
+      shell("b", "running"),
+      shell("c", "running"),
+      shell("d", "running"),
+    ]);
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "running"),
+      shell("b", "running"),
+      shell("c", "running"),
+      shell("d", "running"),
+    ]);
+    expect(h.openStreams()).toEqual(["local:a", "local:d"]);
+  });
+
   it("keeps local running threads warm while skipping remote detail streams and preserving shell approval/input alerts", () => {
     const catalogAtom = Atom.make(
       catalogState([
@@ -422,5 +466,12 @@ describe("createRunningThreadKeepAliveAtom", () => {
       request: "input",
       requestId: "req-input",
     });
+  });
+});
+
+describe("RunningThreadKeepAlive", () => {
+  it("mounts the running-thread keep-alive atom for the web app as well as desktop", () => {
+    const element = RunningThreadKeepAlive() as ReactElement<{ readonly atom: unknown }>;
+    expect(element.props.atom).toBe(runningThreadKeepAliveAtom);
   });
 });

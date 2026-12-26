@@ -143,9 +143,8 @@ function isDetailDone<E>(result: AsyncResult.AsyncResult<EnvironmentThreadState,
 }
 
 /**
- * Keep-alive only targets desktop-managed local backends (primary and local WSL):
- * local loopback streams preserve instant thread switches without burning wire
- * bandwidth on remote, relay, or SSH-tunnel environments.
+ * Keep-alive targets the primary environment (including the server hosting the browser app)
+ * and desktop-managed local backends, never saved remote, relay, or SSH environments.
  */
 export function localKeepAliveEnvironmentIds(
   catalog: EnvironmentCatalogState,
@@ -176,7 +175,7 @@ export function createLocalKeepAliveEnvironmentIdsAtom(
   }).pipe(Atom.withLabel("web-local-keep-alive-environment-ids"));
 }
 
-/** Keeps stopped threads mounted until their independent detail stream is live and also reports stopped. */
+/** Keeps running threads mounted, bounded per environment; stopped threads stay until their detail stream is live and reports stopped. */
 export function createRunningThreadKeepAliveAtom<E>(input: {
   readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
   readonly threadsAtom: (
@@ -186,16 +185,29 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>;
+  readonly maxKeptThreads: number;
 }) {
+  const limit = Math.max(0, Math.trunc(input.maxKeptThreads));
   const runningThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<ThreadId> = [];
+    let enteredOrder: ReadonlyArray<ThreadId> = [];
     return Atom.make((get) => {
-      const running = get(input.threadsAtom(environmentId)).flatMap((thread) =>
-        isRunning(thread.status) ? [thread.id] : [],
-      );
-      if (arrayElementsEqual(previous, running)) return previous;
-      previous = running;
-      return running;
+      const shells = get(input.threadsAtom(environmentId));
+      const running = new Set<ThreadId>();
+      for (const thread of shells) {
+        if (isRunning(thread.status)) running.add(thread.id);
+      }
+      const next: ThreadId[] = [];
+      for (const threadId of enteredOrder) {
+        if (running.delete(threadId)) next.push(threadId);
+      }
+      for (const thread of shells) {
+        if (running.delete(thread.id)) next.push(thread.id);
+      }
+      enteredOrder = next;
+      if (arrayElementsEqual(previous, next)) return previous;
+      previous = next;
+      return next;
     }).pipe(Atom.withLabel(`web-running-thread-ids:${environmentId}`));
   });
 
@@ -203,9 +215,15 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
     const previous = Option.getOrUndefined(get.self<KeptThreads>());
     const kept = new Map<EnvironmentId, ReadonlySet<ThreadId>>();
     for (const environmentId of get(input.environmentIdsAtom)) {
-      const threadIds = new Set(get(runningThreadIdsAtom(environmentId)));
+      const running = get(runningThreadIdsAtom(environmentId));
+      const runningSet = new Set(running);
+      const selectedRunning = new Set(limit === 0 ? [] : running.slice(-limit));
+      const threadIds = new Set<ThreadId>(selectedRunning);
       for (const threadId of previous?.get(environmentId) ?? []) {
-        if (threadIds.has(threadId)) continue;
+        if (selectedRunning.has(threadId)) continue;
+        // A running thread outside the selected set was evicted by the bound, not stopped.
+        if (runningSet.has(threadId)) continue;
+        if (threadIds.size >= limit) continue;
         const stateAtom = input.stateAtom(environmentId, threadId);
         // A get dependency would hold stopped streams open until another change rebuilds this atom.
         if (isDetailDone(get.once(stateAtom))) continue;
@@ -221,8 +239,13 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
   }).pipe(Atom.withLabel("web-running-thread-keep-alive"));
 }
 
+// Each kept thread holds a detail stream open; browser clients can reach a remote primary
+// server, so keep at most 8 threads per environment and keep the most recent running ones.
+const MAX_KEPT_RUNNING_THREADS = 8;
+
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
+  maxKeptThreads: MAX_KEPT_RUNNING_THREADS,
 });
