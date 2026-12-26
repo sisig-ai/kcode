@@ -13,16 +13,18 @@ import type {
   ChatGptHandoffInput,
   ChatGptTransferredProfile,
   EnvironmentId,
+  ProviderAuthInteraction,
   ProviderInstanceId,
   ServerProvider,
 } from "@kcode/contracts";
 import { codexAuthHandoffUrl } from "@kcode/shared/codexAuthHandoff";
 import { providerAuthReturnUrl } from "@kcode/shared/providerAuthReturnUrl";
-import { ChevronRightIcon, ExternalLinkIcon } from "lucide-react";
+import { CheckIcon, ChevronRightIcon, CopyIcon, ExternalLinkIcon } from "lucide-react";
 import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
-import { T, useGT, useMessages } from "gt-react";
+import { T, msg, useGT, useMessages } from "gt-react";
 
 import { ensureLocalApi } from "../../localApi";
+import { useCopyToClipboard } from "../../hooks/useCopyToClipboard";
 import { useEnvironmentQuery } from "../../state/query";
 import { serverEnvironment } from "../../state/server";
 import { useAtomCommand } from "../../state/use-atom-command";
@@ -42,7 +44,8 @@ import {
   readChatGptSignInRouting,
 } from "./providerSignInRouting";
 import {
-  settleAuthorizationPage,
+  isManualCallbackInteraction,
+  settleAuthorizationStep,
   settleHandoffAuthorizationPage,
   settleProviderInstall,
 } from "./CodexSetupSection.logic";
@@ -134,6 +137,14 @@ function ManagedCodexSetup({
 }) {
   const resolveMessage = useMessages();
   const gt = useGT();
+  const copySignInLink = useCopyToClipboard({
+    timeout: 1500,
+    target: {
+      target: "sign-in link",
+      unavailableMessage: msg("Clipboard API is unavailable while copying the sign-in link."),
+      failureMessage: msg("Failed to copy the sign-in link to the clipboard."),
+    },
+  });
   const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
     minimumFractionDigits: 1,
     maximumFractionDigits: 1,
@@ -160,7 +171,13 @@ function ManagedCodexSetup({
     (method) => method.id === requestedMethodId,
   )?.accountEmail;
   const hasSavedAccount = auth?.methods?.some((method) => method.id.startsWith("chatgpt-profile:"));
-  const url = auth?.interaction?.type === "browser" ? auth.interaction.url : auth?.authorizationUrl;
+  const interaction = auth?.interaction;
+  const deviceCode = interaction?.type === "deviceCode" ? interaction : null;
+  const browserCallback = isManualCallbackInteraction(interaction);
+  const url =
+    interaction?.type === "browser" || interaction?.type === "deviceCode"
+      ? interaction.url
+      : auth?.authorizationUrl;
   const installation = installQuery.data;
   const local = isLocalConnection(Option.getOrNull(usePreparedConnection(environmentId)));
   const options = { reportFailure: false, reportDefect: false };
@@ -412,18 +429,24 @@ function ManagedCodexSetup({
         const startedFlowId = started.flowId;
         // A remote browser cannot receive the callback, so the user opens the page from the card.
         if (remoteWeb || startedFlowId === null) return;
-        const startedPage = settleAuthorizationPage(started, startedFlowId);
+        const startedStep = settleAuthorizationStep(started, startedFlowId);
         void (
-          startedPage !== undefined
-            ? Promise.resolve(startedPage)
+          startedStep !== undefined
+            ? Promise.resolve(startedStep)
             : waitForQuerySettled({
                 registry: appAtomRegistry,
                 atom: serverEnvironment.providerAuthState(target),
-                settle: (state) => settleAuthorizationPage(state, startedFlowId),
+                settle: (state) => settleAuthorizationStep(state, startedFlowId),
                 signal,
               })
-        ).then((page) => {
-          if (page && !signal.aborted) void openPage(page, startedFlowId, clientCallback);
+        ).then((step) => {
+          if (!step || signal.aborted) return;
+          // Only a browser OAuth page hands its callback back to the desktop shell.
+          void openPage(
+            step.url,
+            step.interaction?.type === "browser" ? startedFlowId : null,
+            clientCallback,
+          );
         });
       },
     );
@@ -473,12 +496,12 @@ function ManagedCodexSetup({
 
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- cancels the desktop bridge provider auth callback when the URL changes or the card unmounts
   useEffect(() => {
-    if (!clientCallback || !url || !window.desktopBridge) return;
+    if (!clientCallback || !browserCallback || !url || !window.desktopBridge) return;
     return () => {
       if (receivingCallback.current === url) receivingCallback.current = null;
       void window.desktopBridge?.cancelProviderAuthCallback(url).catch(() => undefined);
     };
-  }, [clientCallback, url]);
+  }, [browserCallback, clientCallback, url]);
 
   const runtimeDescription =
     installation?.phase === "downloading"
@@ -505,6 +528,8 @@ function ManagedCodexSetup({
   ) : authActive || auth?.phase === "failed" || auth?.phase === "cancelled" ? (
     auth?.phase === "waiting" && requestedAccountEmail ? (
       gt`Continue as ${{ email: requestedAccountEmail }} on OpenAI.`
+    ) : auth?.phase === "waiting" && deviceCode ? (
+      gt`Enter the code on the ChatGPT sign-in page to finish.`
     ) : (
       (auth?.message ?? gt`Finish signing in in your browser.`)
     )
@@ -530,7 +555,11 @@ function ManagedCodexSetup({
   );
 
   const handoffUrl =
-    needsManualCallback && url && auth?.flowId && providerAuthReturnUrl(returnUrl.toString())
+    needsManualCallback &&
+    browserCallback &&
+    url &&
+    auth?.flowId &&
+    providerAuthReturnUrl(returnUrl.toString())
       ? codexAuthHandoffUrl(
           {
             authorizationUrl: url,
@@ -554,7 +583,12 @@ function ManagedCodexSetup({
       onClick={() => {
         if (handoffQuery.data?.phase === "finished")
           void transferProfile(handoffQuery.data.profile);
-        else if (url) void openPage(url, auth?.flowId ?? null, clientCallback);
+        else if (url)
+          void openPage(
+            url,
+            interaction?.type === "browser" ? (auth?.flowId ?? null) : null,
+            clientCallback,
+          );
       }}
     >
       {finishingSignIn
@@ -564,17 +598,25 @@ function ManagedCodexSetup({
             ? gt`Retry connection`
             : gt`Finishing sign-in...`
           : auth?.phase === "waiting"
-            ? remoteWeb
+            ? remoteWeb && !deviceCode
               ? gt`Open ChatGPT sign-in`
               : gt`Open sign-in page`
             : gt`Signing in...`}
     </Button>
   );
   const callbackCompletion =
-    !handoff && auth?.phase === "waiting" && url ? (
+    !handoff && auth?.phase === "waiting" && url && browserCallback ? (
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
         <p>
-          <T>If sign-in doesn't return to KCode, paste the URL from the final localhost page.</T>
+          {remoteWeb ? (
+            <T>
+              ChatGPT sends you back to a local address on this device, where KCode isn't listening,
+              so the page won't load. Copy the full URL from that page's address bar and paste it
+              here.
+            </T>
+          ) : (
+            <T>If sign-in doesn't return to KCode, paste the URL from the final localhost page.</T>
+          )}
         </p>
         <form
           className="flex flex-col gap-2 sm:flex-row sm:items-center"
@@ -615,8 +657,21 @@ function ManagedCodexSetup({
             <T>Connect</T>
           </Button>
         </form>
-        {!remoteWeb ? (
-          <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <Button
+            size="xs"
+            variant="ghost-muted"
+            type="button"
+            onClick={() => copySignInLink.copyToClipboard(url, undefined)}
+          >
+            {copySignInLink.isCopied ? (
+              <CheckIcon aria-hidden className="size-3.5" />
+            ) : (
+              <CopyIcon aria-hidden className="size-3.5" />
+            )}
+            {copySignInLink.isCopied ? <T>Copied</T> : <T>Copy sign-in link</T>}
+          </Button>
+          {!remoteWeb ? (
             <Button
               size="xs"
               variant="ghost-muted"
@@ -625,17 +680,17 @@ function ManagedCodexSetup({
               <T>Try sign-in in your browser</T>
               <ExternalLinkIcon className="size-3.5" />
             </Button>
-          </div>
-        ) : null}
+          ) : null}
+        </div>
         {handoffUrl ? (
-          <details>
-            <summary className="cursor-pointer">
+          <div className="flex flex-wrap items-center gap-2">
+            <span>
               <T>Other ways to connect</T>
-            </summary>
-            <Button className="mt-2" size="sm" variant="outline" render={<a href={handoffUrl} />}>
+            </span>
+            <Button size="sm" variant="outline" render={<a href={handoffUrl} />}>
               <T>Use KCode desktop for automatic return</T>
             </Button>
-          </details>
+          </div>
         ) : null}
       </div>
     ) : null;
@@ -681,6 +736,7 @@ function ManagedCodexSetup({
     />
   );
 
+  const deviceCodeWaiting = deviceCode && auth?.phase === "waiting" ? deviceCode : null;
   const logoutWarning =
     auth?.phase === "idle" && auth.message?.startsWith("Signed out locally.") ? auth.message : null;
 
@@ -816,6 +872,15 @@ function ManagedCodexSetup({
         </p>
       ) : null}
       {callbackFallback ? <div className="px-3 py-3 sm:px-4">{callbackFallback}</div> : null}
+      {deviceCodeWaiting ? (
+        <div className="px-3 py-3 sm:px-4">
+          <CodexDeviceCodeSignIn
+            key={`${auth?.flowId ?? ""}:${deviceCodeWaiting.id}`}
+            interaction={deviceCodeWaiting}
+            disabled={pending}
+          />
+        </div>
+      ) : null}
       {error || authQuery.error || installQuery.error || installation?.phase === "failed" ? (
         <p role="alert" className="px-3 py-2 text-xs text-destructive sm:px-4">
           {error ??
@@ -902,6 +967,76 @@ export function CodexManagedRuntimeFields({
         }
       />
     </>
+  );
+}
+
+export function CodexDeviceCodeSignIn({
+  interaction,
+  disabled,
+}: {
+  readonly interaction: Extract<ProviderAuthInteraction, { type: "deviceCode" }>;
+  readonly disabled: boolean;
+}) {
+  const gt = useGT();
+  const codeCopy = useCopyToClipboard({
+    timeout: 1500,
+    target: {
+      target: "sign-in code",
+      unavailableMessage: msg("Clipboard API is unavailable while copying the sign-in code."),
+      failureMessage: msg("Failed to copy the sign-in code to the clipboard."),
+    },
+  });
+  const linkCopy = useCopyToClipboard({
+    timeout: 1500,
+    target: {
+      target: "sign-in link",
+      unavailableMessage: msg("Clipboard API is unavailable while copying the sign-in link."),
+      failureMessage: msg("Failed to copy the sign-in link to the clipboard."),
+    },
+  });
+  return (
+    <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
+      <p>
+        <T>Enter this code on the ChatGPT sign-in page. This page finishes when you do.</T>
+      </p>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="rounded-md border border-border bg-muted/40 px-3 py-1.5 font-mono text-2xl tracking-widest text-foreground select-all">
+          {interaction.userCode}
+        </code>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={disabled}
+          onClick={() => codeCopy.copyToClipboard(interaction.userCode, undefined)}
+        >
+          {codeCopy.isCopied ? (
+            <CheckIcon aria-hidden className="size-3.5" />
+          ) : (
+            <CopyIcon aria-hidden className="size-3.5" />
+          )}
+          {codeCopy.isCopied ? <T>Copied</T> : <T>Copy code</T>}
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <code className="min-w-0 flex-1 basis-48 break-all rounded-md border border-border bg-muted/40 px-2 py-1 font-mono text-2xs text-foreground select-all">
+          {interaction.url}
+        </code>
+        <Button
+          size="xs"
+          variant="outline"
+          disabled={disabled}
+          aria-label={gt`Copy sign-in link`}
+          onClick={() => linkCopy.copyToClipboard(interaction.url, undefined)}
+        >
+          {linkCopy.isCopied ? (
+            <CheckIcon aria-hidden className="size-3.5" />
+          ) : (
+            <CopyIcon aria-hidden className="size-3.5" />
+          )}
+          {linkCopy.isCopied ? <T>Copied</T> : <T>Copy link</T>}
+        </Button>
+      </div>
+    </div>
   );
 }
 

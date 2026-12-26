@@ -1,7 +1,12 @@
 import type { ProviderAuthState, ProviderInstallState } from "@kcode/contracts";
 import { describe, expect, it } from "vite-plus/test";
 
-import { settleAuthorizationPage, settleProviderInstall } from "./CodexSetupSection.logic";
+import {
+  isManualCallbackInteraction,
+  settleAuthorizationPage,
+  settleAuthorizationStep,
+  settleProviderInstall,
+} from "./CodexSetupSection.logic";
 
 const install = (overrides: Partial<ProviderInstallState>) =>
   ({
@@ -80,5 +85,68 @@ describe("settleAuthorizationPage", () => {
         "flow-1",
       ),
     ).toBe("https://b");
+  });
+
+  it("returns the device-code step without treating it as a browser callback", () => {
+    const step = settleAuthorizationStep(
+      auth({
+        phase: "waiting",
+        interaction: {
+          type: "deviceCode",
+          id: "deviceCode",
+          url: "https://auth.openai.com/codex/device",
+          userCode: "ABCD-1234",
+        },
+      }),
+      "flow-1",
+    );
+    expect(step?.url).toBe("https://auth.openai.com/codex/device");
+    expect(step?.interaction?.type).toBe("deviceCode");
+    expect(
+      settleAuthorizationPage(
+        auth({
+          phase: "waiting",
+          interaction: {
+            type: "deviceCode",
+            id: "deviceCode",
+            url: "https://auth.openai.com/codex/device",
+            userCode: "ABCD-1234",
+          },
+        }),
+        "flow-1",
+      ),
+    ).toBe("https://auth.openai.com/codex/device");
+  });
+});
+
+describe("isManualCallbackInteraction", () => {
+  it("only accepts browser interactions that return a callback URL", () => {
+    expect(
+      isManualCallbackInteraction({
+        type: "browser",
+        id: "browser",
+        url: "https://auth.openai.com/api/accounts/authorize",
+        requiresConsent: false,
+        acceptsCallback: true,
+      }),
+    ).toBe(true);
+    expect(
+      isManualCallbackInteraction({
+        type: "browser",
+        id: "browser",
+        url: "https://auth.openai.com/oauth/authorize",
+        requiresConsent: false,
+        acceptsCallback: false,
+      }),
+    ).toBe(false);
+    expect(
+      isManualCallbackInteraction({
+        type: "deviceCode",
+        id: "deviceCode",
+        url: "https://auth.openai.com/codex/device",
+        userCode: "ABCD-1234",
+      }),
+    ).toBe(false);
+    expect(isManualCallbackInteraction(null)).toBe(false);
   });
 });

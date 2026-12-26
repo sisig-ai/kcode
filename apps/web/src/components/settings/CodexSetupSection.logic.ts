@@ -1,5 +1,6 @@
 import type {
   ChatGptHandoffState,
+  ProviderAuthInteraction,
   ProviderAuthState,
   ProviderInstallState,
 } from "@kcode/contracts";
@@ -34,23 +35,49 @@ export function settleProviderInstall(
 }
 
 /**
- * The authorization page for a sign-in flow: a URL once the flow waits on the
- * browser, `null` once it ends without one, `undefined` while it is still
- * starting. A `flowId` limits this to one flow, because auth state is shared
- * per instance and another client can start a flow of its own.
+ * The step a sign-in flow is waiting on: its URL and interaction. A URL only once the flow
+ * waits on the browser or a device code, `null` once it ends without one, `undefined` while
+ * it is still starting. A `flowId` limits this to one flow, because auth state is shared per
+ * instance and another client can start a flow of its own.
  */
-export function settleAuthorizationPage(
+export function settleAuthorizationStep(
   state: ProviderAuthState | null,
   flowId: string | null,
-): string | null | undefined {
+):
+  | { readonly url: string; readonly interaction: ProviderAuthInteraction | null }
+  | null
+  | undefined {
   if (state === null || state.flowId === null) return undefined;
   if (flowId !== null && state.flowId !== flowId) return undefined;
   if (state.phase === "succeeded" || state.phase === "failed" || state.phase === "cancelled")
     return null;
   if (state.phase !== "waiting") return undefined;
+  const interaction = state.interaction ?? null;
   const url =
-    state.interaction?.type === "browser" ? state.interaction.url : state.authorizationUrl;
-  return url ?? undefined;
+    interaction?.type === "browser" || interaction?.type === "deviceCode"
+      ? interaction.url
+      : state.authorizationUrl;
+  return url ? { url, interaction } : undefined;
+}
+
+/**
+ * The authorization page for a sign-in flow: a URL once the flow waits on the browser
+ * or a device code, `null` once it ends without one, `undefined` while it is still
+ * starting.
+ */
+export function settleAuthorizationPage(
+  state: ProviderAuthState | null,
+  flowId: string | null,
+): string | null | undefined {
+  const step = settleAuthorizationStep(state, flowId);
+  return step === null || step === undefined ? step : step.url;
+}
+
+/** Whether the interaction accepts a pasted redirect URL from the final localhost page. */
+export function isManualCallbackInteraction(
+  interaction: ProviderAuthInteraction | null | undefined,
+): boolean {
+  return interaction?.type === "browser" && interaction.acceptsCallback === true;
 }
 
 export function settleHandoffAuthorizationPage(

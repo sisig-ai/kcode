@@ -2927,6 +2927,7 @@
   "2209c5cc5fccb393": ["動画の添付ファイル、", ["label"], "、", ["size"]],
   "2221248c726b52db": "モデルを少なくとも 1 つ選択してください。",
   "222f13f4adfb81ed": ["OpenAI で ", ["email"], " として続行してください。"],
+  "1443652302c1a70c": "Enter the code on the ChatGPT sign-in page to finish.",
   "2239185717223c28": "現在の CPU",
   "224e9839195b63b2": "取り消す",
   "2251f0d3881496b8": "スナップショットのショートカットを変更",
@@ -3859,6 +3860,7 @@
     },
     " としてサインインしています。"
   ],
+  "ff35d5fc0e8e9e3a": "ChatGPT sends you back to a local address on this device, where KCode isn't listening, so the page won't load. Copy the full URL from that page's address bar and paste it here.",
   "2c283e575bd29741": "メディア",
   "2c2a108aee32383b": [["name"], " をダウンロード中"],
   "2c2b437431e4cd1d": "利用できるプロバイダーはありません",
@@ -11690,6 +11692,8 @@
     },
     " を使用"
   ],
+  "8e310564ae24e5f4": "Clipboard API is unavailable while copying the sign-in link.",
+  "fc1d6aabaeed1b3f": "Failed to copy the sign-in link to the clipboard.",
   "7aeb4495850c05f1": [
     [
       "kind",
@@ -16439,6 +16443,7 @@
   "ad59c78cdbad66bb": "Managed by KCode.",
   "ad5fe64463eec48b": "KCode では ChatGPT 接続の上限を表示できません。使用量は ChatGPT で確認するか、Codex CLI のサブスクリプションログインを使用するとここに上限が表示されます。",
   "ad6392ce4488c5dc": "既存の CLI を使用",
+  "fec09a689ec122d0": "Enter this code on the ChatGPT sign-in page. This page finishes when you do.",
   "ad68fc61081a248e": "クラウド VM",
   "ad695bcabf50c396": "自分が作成",
   "ad6fe1d968fa5d25": [

@@ -2938,6 +2938,7 @@
   "2209c5cc5fccb393": ["동영상 첨부 파일, ", ["label"], ", ", ["size"]],
   "2221248c726b52db": "모델을 하나 이상 선택하세요.",
   "222f13f4adfb81ed": ["OpenAI에서 ", ["email"], "(으)로 계속하세요."],
+  "1443652302c1a70c": "Enter the code on the ChatGPT sign-in page to finish.",
   "2239185717223c28": "현재 CPU",
   "224e9839195b63b2": "취소",
   "2251f0d3881496b8": "스냅샷 단축키 변경",
@@ -3868,6 +3869,7 @@
     },
     "(으)로 로그인했습니다."
   ],
+  "ff35d5fc0e8e9e3a": "ChatGPT sends you back to a local address on this device, where KCode isn't listening, so the page won't load. Copy the full URL from that page's address bar and paste it here.",
   "2c283e575bd29741": "미디어",
   "2c2a108aee32383b": [["name"], " 다운로드 중"],
   "2c2b437431e4cd1d": "사용 가능한 제공자가 없습니다",
@@ -11677,6 +11679,8 @@
     },
     " 사용"
   ],
+  "8e310564ae24e5f4": "Clipboard API is unavailable while copying the sign-in link.",
+  "fc1d6aabaeed1b3f": "Failed to copy the sign-in link to the clipboard.",
   "7aeb4495850c05f1": [
     [
       "kind",
@@ -16399,6 +16403,7 @@
   "ad59c78cdbad66bb": "Managed by KCode.",
   "ad5fe64463eec48b": "KCode에서는 ChatGPT 연결의 한도를 표시할 수 없습니다. ChatGPT에서 사용량을 확인하거나, Codex CLI 구독 로그인을 사용하면 여기에서 한도를 볼 수 있습니다.",
   "ad6392ce4488c5dc": "기존 CLI 사용",
+  "fec09a689ec122d0": "Enter this code on the ChatGPT sign-in page. This page finishes when you do.",
   "ad68fc61081a248e": "클라우드 VM",
   "ad695bcabf50c396": "내가 작성",
   "ad6fe1d968fa5d25": [

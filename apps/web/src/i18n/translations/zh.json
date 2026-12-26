@@ -2880,6 +2880,7 @@
   "2209c5cc5fccb393": ["视频附件，", ["label"], "，", ["size"]],
   "2221248c726b52db": "请至少选择一个模型。",
   "222f13f4adfb81ed": ["在 OpenAI 页面以 ", ["email"], " 继续。"],
+  "1443652302c1a70c": "Enter the code on the ChatGPT sign-in page to finish.",
   "2239185717223c28": "当前 CPU",
   "224e9839195b63b2": "撤销授权",
   "2251f0d3881496b8": "更改快照快捷键",
@@ -3803,6 +3804,7 @@
     },
     "。"
   ],
+  "ff35d5fc0e8e9e3a": "ChatGPT sends you back to a local address on this device, where KCode isn't listening, so the page won't load. Copy the full URL from that page's address bar and paste it here.",
   "2c283e575bd29741": "媒体",
   "2c2a108aee32383b": ["正在下载 ", ["name"]],
   "2c2b437431e4cd1d": "没有可用的提供方",
@@ -11489,6 +11491,8 @@
       "v": "v"
     }
   ],
+  "8e310564ae24e5f4": "Clipboard API is unavailable while copying the sign-in link.",
+  "fc1d6aabaeed1b3f": "Failed to copy the sign-in link to the clipboard.",
   "7aeb4495850c05f1": [
     [
       "kind",
@@ -16144,6 +16148,7 @@
   "ad59c78cdbad66bb": "Managed by KCode.",
   "ad5fe64463eec48b": "KCode 无法显示 ChatGPT 连接的限制。请在 ChatGPT 中查看用量，或改用 Codex CLI 订阅登录以在这里查看限制。",
   "ad6392ce4488c5dc": "使用现有 CLI",
+  "fec09a689ec122d0": "Enter this code on the ChatGPT sign-in page. This page finishes when you do.",
   "ad68fc61081a248e": "云虚拟机",
   "ad695bcabf50c396": "由我创建",
   "ad6fe1d968fa5d25": [

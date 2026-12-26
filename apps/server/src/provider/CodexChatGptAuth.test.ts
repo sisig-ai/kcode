@@ -911,9 +911,13 @@ it.effect(
     Effect.gen(function* () {
       const harness = yield* makeHarnessFor(instanceId);
       const first = yield* harness.startRemote();
-      assert.isTrue(
-        first.waiting.interaction?.type === "browser" && first.waiting.interaction.acceptsCallback,
+      const interaction = first.waiting.interaction;
+      assert.isTrue(interaction?.type === "browser" && interaction.acceptsCallback);
+      const redirect = new URL(
+        new URL(first.waiting.authorizationUrl!).searchParams.get("redirect_uri")!,
       );
+      assert.strictEqual(redirect.hostname, "127.0.0.1");
+      assert.strictEqual(redirect.pathname, "/auth/callback");
       yield* harness.auth.controller.complete("owner", {
         flowId: first.waiting.flowId!,
         callbackUrl: first.callbackUrl,

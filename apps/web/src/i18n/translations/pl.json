@@ -3196,6 +3196,7 @@
   "2209c5cc5fccb393": ["Załącznik wideo, ", ["label"], ", ", ["size"]],
   "2221248c726b52db": "Wybierz co najmniej jeden model.",
   "222f13f4adfb81ed": ["Kontynuuj jako ", ["email"], " na OpenAI."],
+  "1443652302c1a70c": "Enter the code on the ChatGPT sign-in page to finish.",
   "2239185717223c28": "Bieżące CPU",
   "224e9839195b63b2": "Cofnij",
   "2251f0d3881496b8": "Zmień skrót snapshotu",
@@ -4244,6 +4245,7 @@
     },
     "."
   ],
+  "ff35d5fc0e8e9e3a": "ChatGPT sends you back to a local address on this device, where KCode isn't listening, so the page won't load. Copy the full URL from that page's address bar and paste it here.",
   "2c283e575bd29741": "Multimedia",
   "2c2a108aee32383b": ["Pobieranie: ", ["name"]],
   "2c2b437431e4cd1d": "Brak dostępnych dostawców",
@@ -13053,6 +13055,8 @@
       "v": "v"
     }
   ],
+  "8e310564ae24e5f4": "Clipboard API is unavailable while copying the sign-in link.",
+  "fc1d6aabaeed1b3f": "Failed to copy the sign-in link to the clipboard.",
   "7aeb4495850c05f1": [
     [
       "kind",
@@ -18304,6 +18308,7 @@
   "ad59c78cdbad66bb": "Managed by KCode.",
   "ad5fe64463eec48b": "KCode nie może pokazać limitów dla połączeń ChatGPT. Sprawdź użycie w ChatGPT albo użyj logowania subskrypcją Codex CLI, aby zobaczyć limity tutaj.",
   "ad6392ce4488c5dc": "Użyj istniejącego CLI",
+  "fec09a689ec122d0": "Enter this code on the ChatGPT sign-in page. This page finishes when you do.",
   "ad68fc61081a248e": "VM w chmurze",
   "ad695bcabf50c396": "Otwarte przeze mnie",
   "ad6fe1d968fa5d25": [
