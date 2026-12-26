@@ -120,7 +120,9 @@ describe("settleAuthorizationPage", () => {
 });
 
 describe("isManualCallbackInteraction", () => {
-  it("only accepts browser interactions that return a callback URL", () => {
+  it("allows a pasted callback for browser interactions and legacy URL-only states", () => {
+    expect(isManualCallbackInteraction(null)).toBe(true);
+    expect(isManualCallbackInteraction(undefined)).toBe(true);
     expect(
       isManualCallbackInteraction({
         type: "browser",
@@ -138,7 +140,15 @@ describe("isManualCallbackInteraction", () => {
         requiresConsent: false,
         acceptsCallback: false,
       }),
-    ).toBe(false);
+    ).toBe(true);
+    expect(
+      isManualCallbackInteraction({
+        type: "browser",
+        id: "browser",
+        url: "https://auth.openai.com/oauth/authorize",
+        requiresConsent: false,
+      }),
+    ).toBe(true);
     expect(
       isManualCallbackInteraction({
         type: "deviceCode",
@@ -147,6 +157,11 @@ describe("isManualCallbackInteraction", () => {
         userCode: "ABCD-1234",
       }),
     ).toBe(false);
-    expect(isManualCallbackInteraction(null)).toBe(false);
+    expect(isManualCallbackInteraction({ type: "terminal", id: "terminal", output: "" })).toBe(
+      false,
+    );
+    expect(
+      isManualCallbackInteraction({ type: "credentials", id: "credentials", fields: [] }),
+    ).toBe(false);
   });
 });

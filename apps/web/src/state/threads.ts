@@ -25,6 +25,7 @@ import * as Stream from "effect/Stream";
 
 import { environmentCatalog } from "../connection/catalog";
 import { isDesktopLocalConnectionTarget } from "../connection/desktopLocal";
+import { isElectron } from "../env";
 import { connectionAtomRuntime } from "../connection/runtime";
 import { serverEnvironment } from "./server";
 import { environmentShell } from "./shell";
@@ -175,7 +176,7 @@ export function createLocalKeepAliveEnvironmentIdsAtom(
   }).pipe(Atom.withLabel("web-local-keep-alive-environment-ids"));
 }
 
-/** Keeps running threads mounted, bounded per environment; stopped threads stay until their detail stream is live and reports stopped. */
+/** Keeps running threads mounted, bounded per environment when `maxKeptThreads` is set; stopped threads stay until their detail stream is live and reports stopped. */
 export function createRunningThreadKeepAliveAtom<E>(input: {
   readonly environmentIdsAtom: Atom.Atom<ReadonlyArray<EnvironmentId>>;
   readonly threadsAtom: (
@@ -185,9 +186,10 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
     environmentId: EnvironmentId,
     threadId: ThreadId,
   ) => Atom.Atom<AsyncResult.AsyncResult<EnvironmentThreadState, E>>;
-  readonly maxKeptThreads: number;
+  /** `null` or `undefined` keeps every running thread, as desktop does. */
+  readonly maxKeptThreads: number | null | undefined;
 }) {
-  const limit = Math.max(0, Math.trunc(input.maxKeptThreads));
+  const limit = input.maxKeptThreads == null ? null : Math.max(0, Math.trunc(input.maxKeptThreads));
   const runningThreadIdsAtom = Atom.family((environmentId: EnvironmentId) => {
     let previous: ReadonlyArray<ThreadId> = [];
     let enteredOrder: ReadonlyArray<ThreadId> = [];
@@ -217,13 +219,14 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
     for (const environmentId of get(input.environmentIdsAtom)) {
       const running = get(runningThreadIdsAtom(environmentId));
       const runningSet = new Set(running);
-      const selectedRunning = new Set(limit === 0 ? [] : running.slice(-limit));
+      const selectedRunning = new Set(
+        limit === null ? running : limit === 0 ? [] : running.slice(-limit),
+      );
       const threadIds = new Set<ThreadId>(selectedRunning);
       for (const threadId of previous?.get(environmentId) ?? []) {
         if (selectedRunning.has(threadId)) continue;
         // A running thread outside the selected set was evicted by the bound, not stopped.
         if (runningSet.has(threadId)) continue;
-        if (threadIds.size >= limit) continue;
         const stateAtom = input.stateAtom(environmentId, threadId);
         // A get dependency would hold stopped streams open until another change rebuilds this atom.
         if (isDetailDone(get.once(stateAtom))) continue;
@@ -241,11 +244,12 @@ export function createRunningThreadKeepAliveAtom<E>(input: {
 
 // Each kept thread holds a detail stream open; browser clients can reach a remote primary
 // server, so keep at most 8 threads per environment and keep the most recent running ones.
+// Desktop keeps every running thread, as before.
 const MAX_KEPT_RUNNING_THREADS = 8;
 
 export const runningThreadKeepAliveAtom = createRunningThreadKeepAliveAtom({
   environmentIdsAtom: createLocalKeepAliveEnvironmentIdsAtom(environmentCatalog.catalogValueAtom),
   threadsAtom: environmentThreadShells.environmentThreadsAtom,
   stateAtom: environmentThreads.stateAtom,
-  maxKeptThreads: MAX_KEPT_RUNNING_THREADS,
+  maxKeptThreads: isElectron ? null : MAX_KEPT_RUNNING_THREADS,
 });

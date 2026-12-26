@@ -28,18 +28,15 @@ import {
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
 import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
-import type { ReactElement } from "react";
 import { describe, expect, it } from "vite-plus/test";
 
 import { resolveBackgroundThreadRequest } from "../components/backgroundThreadAnnouncement";
-import { RunningThreadKeepAlive } from "../components/desktop/RunningThreadKeepAlive";
 import { desktopLocalConnectionId } from "../connection/desktopLocal";
 import { makeThreadProjectionFixture } from "../test-fixtures";
 import {
   createLocalKeepAliveEnvironmentIdsAtom,
   createRunningThreadKeepAliveAtom,
   localKeepAliveEnvironmentIds,
-  runningThreadKeepAliveAtom,
 } from "./threads";
 
 const LOCAL = EnvironmentId.make("local");
@@ -223,7 +220,7 @@ function sshEntry(environmentId: EnvironmentId): readonly [EnvironmentId, Connec
 
 function makeHarness(
   environmentIdsAtom?: Atom.Atom<ReadonlyArray<EnvironmentId>>,
-  maxKeptThreads = 8,
+  maxKeptThreads: number | null | undefined = 8,
 ) {
   const tasks: Array<() => void> = [];
   const registry = AtomRegistry.make({
@@ -418,6 +415,36 @@ describe("createRunningThreadKeepAliveAtom", () => {
     expect(h.openStreams()).toEqual(["local:a", "local:d"]);
   });
 
+  it("keeps every running thread when the bound is unbounded", () => {
+    const h = makeHarness(undefined, null);
+    const shells = Array.from({ length: 12 }, (_, index) => shell(`t${index}`, "running"));
+    h.registry.set(h.threads(LOCAL), shells);
+    expect(h.openStreams()).toHaveLength(12);
+    expect(h.registry.get(h.keepAlive).get(LOCAL)).toEqual(
+      new Set(shells.map((thread) => thread.id)),
+    );
+  });
+
+  it("keeps a stopped thread draining even when the running bound is full", () => {
+    const h = makeHarness(undefined, 2);
+    h.registry.set(h.threads(LOCAL), [shell("a", "running"), shell("b", "running")]);
+    h.registry.set(h.stateAtom(LOCAL, "a"), detail("a", "running"));
+    h.registry.set(h.stateAtom(LOCAL, "b"), detail("b", "idle"));
+    expect(h.openStreams()).toEqual(["local:a", "local:b"]);
+
+    // a stops but its detail stream has not caught up; c and d fill the bound.
+    h.registry.set(h.threads(LOCAL), [
+      shell("a", "idle"),
+      shell("b", "idle"),
+      shell("c", "running"),
+      shell("d", "running"),
+    ]);
+    expect(h.openStreams()).toEqual(["local:a", "local:c", "local:d"]);
+
+    h.registry.set(h.stateAtom(LOCAL, "a"), detail("a", "idle"));
+    expect(h.openStreams()).toEqual(["local:c", "local:d"]);
+  });
+
   it("keeps local running threads warm while skipping remote detail streams and preserving shell approval/input alerts", () => {
     const catalogAtom = Atom.make(
       catalogState([
@@ -466,12 +493,5 @@ describe("createRunningThreadKeepAliveAtom", () => {
       request: "input",
       requestId: "req-input",
     });
-  });
-});
-
-describe("RunningThreadKeepAlive", () => {
-  it("mounts the running-thread keep-alive atom for the web app as well as desktop", () => {
-    const element = RunningThreadKeepAlive() as ReactElement<{ readonly atom: unknown }>;
-    expect(element.props.atom).toBe(runningThreadKeepAliveAtom);
   });
 });

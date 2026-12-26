@@ -87,13 +87,11 @@ describe("SharedMachinesSection", () => {
     await expect.element(screen.getByRole("button", { name: "Stop sharing" })).toBeEnabled();
   });
 
-  it("hides Stop sharing without access:write", async () => {
+  it("does not render without access:write", async () => {
     await using screen = await renderSection({ canWrite: false });
 
-    await expect.element(screen.getByText("Shared box")).toBeVisible();
-    await expect
-      .element(screen.getByRole("button", { name: "Stop sharing" }))
-      .not.toBeInTheDocument();
+    await expect.element(screen.getByText("Shared machines")).not.toBeInTheDocument();
+    await expect.element(screen.getByText("Shared box")).not.toBeInTheDocument();
   });
 
   it("surfaces a list failure", async () => {

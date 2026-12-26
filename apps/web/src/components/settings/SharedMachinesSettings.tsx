@@ -9,7 +9,7 @@ import {
   type TimestampFormat,
 } from "@kcode/contracts";
 import * as DateTime from "effect/DateTime";
-import { part, plural, useGT, useMessages } from "gt-react";
+import { part, plural, T, useGT, useMessages } from "gt-react";
 import { useState } from "react";
 
 import { useLiveRefresh } from "../../hooks/useLiveRefresh";
@@ -39,7 +39,7 @@ export function SharedMachinesSettings({
   const gt = useGT();
   const m = useMessages();
   const canWrite = useEnvironmentScope(environmentId, AuthAccessWriteScope);
-  const machines = useSharedMachines(environmentId);
+  const machines = useSharedMachines(environmentId, { enabled: canWrite });
   const unshare = useAtomCommand(clientConnectionsEnvironment.unshare, {
     label: "stop sharing machine",
     reportFailure: false,
@@ -53,11 +53,11 @@ export function SharedMachinesSettings({
       key: `shared-machines:${environmentId}`,
       intervalMs: null,
       refreshOnShow: true,
-      enabled: machines.available,
+      enabled: canWrite && machines.available,
     },
   );
 
-  if (!machines.available) return null;
+  if (!canWrite || !machines.available) return null;
 
   const stopSharing = async (connection: ClientConnectionSummary) => {
     const result = await unshare(
@@ -67,7 +67,7 @@ export function SharedMachinesSettings({
       toastManager.add(
         stackedThreadToast({
           type: "success",
-          title: gt`Stopped sharing ${{ machine: connection.label }}`,
+          title: gt`Removed ${{ machine: connection.label }} from this server`,
         }),
       );
     } else if (!isAtomCommandInterrupted(result)) {
@@ -109,6 +109,7 @@ export function SharedMachinesSection({
   const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const nowMs = useNowSecond();
   const [stopping, setStopping] = useState<ReadonlySet<EnvironmentId>>(() => new Set());
+  if (!canWrite) return null;
   const shared = sharedClientConnections(connections);
   const stopSharing = async (connection: ClientConnectionSummary) => {
     setStopping((current) => new Set(current).add(connection.environmentId));
@@ -125,7 +126,16 @@ export function SharedMachinesSection({
   return (
     <SettingsSection
       title={gt`Shared machines`}
-      description={gt`Machines the KCode desktop app shares with this server from its saved connections. Anyone with access to this server can use them. Stopping sharing removes the connection from this server and ends this server's session on that machine.`}
+      description={
+        <>
+          <T>Machines the KCode desktop app shares with this server from its saved connections.</T>{" "}
+          <T>Anyone with write access to this server can use them.</T>{" "}
+          <T>
+            Stopping sharing removes the connection from this server now; the desktop app shares it
+            again the next time its saved connections sync.
+          </T>
+        </>
+      }
     >
       {error !== null ? (
         <SettingsRow title={gt`Could not load shared machines`} description={error} />
@@ -134,14 +144,18 @@ export function SharedMachinesSection({
       ) : shared.length === 0 ? (
         <SettingsRow
           title={gt`No shared machines`}
-          description={gt`No machines are shared with this server. Share saved connections with it from the KCode desktop app.`}
+          description={
+            <>
+              <T>No machines are shared with this server.</T>{" "}
+              <T>Share saved connections with it from the KCode desktop app.</T>
+            </>
+          }
         />
       ) : (
         shared.map((connection) => (
           <SharedMachineRow
             key={connection.environmentId}
             connection={connection}
-            canWrite={canWrite}
             stopping={stopping.has(connection.environmentId)}
             timestampFormat={timestampFormat}
             nowMs={nowMs}
@@ -155,14 +169,12 @@ export function SharedMachinesSection({
 
 function SharedMachineRow({
   connection,
-  canWrite,
   stopping,
   timestampFormat,
   nowMs,
   onStop,
 }: {
   readonly connection: ClientConnectionSummary;
-  readonly canWrite: boolean;
   readonly stopping: boolean;
   readonly timestampFormat: TimestampFormat;
   readonly nowMs: number;
@@ -211,11 +223,9 @@ function SharedMachineRow({
         )
       }
       control={
-        canWrite ? (
-          <Button size="xs" variant="destructive-outline" disabled={stopping} onClick={onStop}>
-            {stopping ? gt`Stopping…` : gt`Stop sharing`}
-          </Button>
-        ) : undefined
+        <Button size="xs" variant="destructive-outline" disabled={stopping} onClick={onStop}>
+          {stopping ? gt`Stopping…` : gt`Stop sharing`}
+        </Button>
       }
     />
   );

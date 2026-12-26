@@ -18,19 +18,46 @@ export const clientConnectionsEnvironment =
 
 const EMPTY_CONNECTIONS: ReadonlyArray<ClientConnectionSummary> = [];
 
-/**
- * The machines connected through `environmentId`'s server, subscribed only while that
- * environment is connected and advertises `clientConnections`.
- */
-export function useSharedMachines(environmentId: EnvironmentId) {
-  const { environments } = useEnvironments();
-  const environment = environments.find((candidate) => candidate.environmentId === environmentId);
-  const available =
+type SharedMachinesEnvironment = {
+  readonly connection: { readonly phase: string };
+  readonly serverConfig: Parameters<typeof offersClientConnections>[0];
+};
+
+/** Whether the environment is connected and its server advertises `clientConnections`. */
+export function sharedMachinesAvailable(
+  environment: SharedMachinesEnvironment | undefined,
+): boolean {
+  return (
     environment !== undefined &&
     environment.connection.phase === "connected" &&
-    offersClientConnections(environment.serverConfig);
+    offersClientConnections(environment.serverConfig)
+  );
+}
+
+/** The list requires `access:write`, so a read-only session must not request it. */
+export function canListSharedMachines(
+  environment: SharedMachinesEnvironment | undefined,
+  enabled: boolean,
+): boolean {
+  return enabled && sharedMachinesAvailable(environment);
+}
+
+/**
+ * The machines connected through `environmentId`'s server, subscribed only while that
+ * environment is connected and advertises `clientConnections` and the caller is allowed
+ * to run the write-scoped list query.
+ */
+export function useSharedMachines(
+  environmentId: EnvironmentId,
+  { enabled = true }: { readonly enabled?: boolean } = {},
+) {
+  const { environments } = useEnvironments();
+  const environment = environments.find((candidate) => candidate.environmentId === environmentId);
+  const available = sharedMachinesAvailable(environment);
   const query = useEnvironmentQuery(
-    available ? clientConnectionsEnvironment.list({ environmentId, input: {} }) : null,
+    canListSharedMachines(environment, enabled)
+      ? clientConnectionsEnvironment.list({ environmentId, input: {} })
+      : null,
   );
   return {
     available,

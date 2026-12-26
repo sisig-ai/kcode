@@ -31,6 +31,7 @@ import { useAtomCommand } from "../../state/use-atom-command";
 import { appAtomRegistry } from "../../rpc/atomRegistry";
 import { waitForQuerySettled } from "../../state/waitForQuerySettled";
 import { Button } from "../ui/button";
+import { stackedThreadToast, toastManager } from "../ui/toast";
 import { ChatGptConnectionButton } from "./ChatGptConnectionButton";
 import { ChatGptUsageButton } from "./ChatGptUsageButton";
 import { ChatGptAccountPicker } from "./ChatGptAccountPicker";
@@ -143,6 +144,15 @@ function ManagedCodexSetup({
       target: "sign-in link",
       unavailableMessage: msg("Clipboard API is unavailable while copying the sign-in link."),
       failureMessage: msg("Failed to copy the sign-in link to the clipboard."),
+    },
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not copy sign-in link`,
+          description: thrownErrorMessage(error, resolveMessage) ?? error.message,
+        }),
+      );
     },
   });
   const megabytes = new Intl.NumberFormat(useFormattingLocale(), {
@@ -444,7 +454,7 @@ function ManagedCodexSetup({
           // Only a browser OAuth page hands its callback back to the desktop shell.
           void openPage(
             step.url,
-            step.interaction?.type === "browser" ? startedFlowId : null,
+            isManualCallbackInteraction(step.interaction) ? startedFlowId : null,
             clientCallback,
           );
         });
@@ -586,7 +596,7 @@ function ManagedCodexSetup({
         else if (url)
           void openPage(
             url,
-            interaction?.type === "browser" ? (auth?.flowId ?? null) : null,
+            isManualCallbackInteraction(interaction) ? (auth?.flowId ?? null) : null,
             clientCallback,
           );
       }}
@@ -609,11 +619,13 @@ function ManagedCodexSetup({
       <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
         <p>
           {remoteWeb ? (
-            <T>
-              ChatGPT sends you back to a local address on this device, where KCode isn't listening,
-              so the page won't load. Copy the full URL from that page's address bar and paste it
-              here.
-            </T>
+            <>
+              <T>
+                ChatGPT sends you back to a local address on this device, where KCode isn't
+                listening, so the page won't load.
+              </T>{" "}
+              <T>Copy the full URL from that page's address bar and paste it here.</T>
+            </>
           ) : (
             <T>If sign-in doesn't return to KCode, paste the URL from the final localhost page.</T>
           )}
@@ -978,12 +990,22 @@ export function CodexDeviceCodeSignIn({
   readonly disabled: boolean;
 }) {
   const gt = useGT();
+  const m = useMessages();
   const codeCopy = useCopyToClipboard({
     timeout: 1500,
     target: {
       target: "sign-in code",
       unavailableMessage: msg("Clipboard API is unavailable while copying the sign-in code."),
       failureMessage: msg("Failed to copy the sign-in code to the clipboard."),
+    },
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not copy code`,
+          description: thrownErrorMessage(error, m) ?? error.message,
+        }),
+      );
     },
   });
   const linkCopy = useCopyToClipboard({
@@ -993,11 +1015,20 @@ export function CodexDeviceCodeSignIn({
       unavailableMessage: msg("Clipboard API is unavailable while copying the sign-in link."),
       failureMessage: msg("Failed to copy the sign-in link to the clipboard."),
     },
+    onError: (error) => {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Could not copy link`,
+          description: thrownErrorMessage(error, m) ?? error.message,
+        }),
+      );
+    },
   });
   return (
     <div className="flex w-full flex-col gap-3 text-xs leading-relaxed text-muted-foreground">
       <p>
-        <T>Enter this code on the ChatGPT sign-in page. This page finishes when you do.</T>
+        <T>Enter this code on the ChatGPT sign-in page.</T> <T>This page finishes when you do.</T>
       </p>
       <div className="flex flex-wrap items-center gap-2">
         <code className="rounded-md border border-border bg-muted/40 px-3 py-1.5 font-mono text-2xl tracking-widest text-foreground select-all">

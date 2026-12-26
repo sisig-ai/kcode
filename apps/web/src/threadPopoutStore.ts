@@ -201,11 +201,13 @@ function mirrorDocumentStyles(child: Document): () => void {
  * then the desktop app sends its state once at creation. The root's attributes are this page's,
  * which `mirrorDocumentStyles` copies over.
  */
-function trackWindowButtons(child: Document, name: string): () => void {
+export function trackWindowButtons(child: Document, name: string): () => void {
   if (!isMacPlatform(navigator.platform)) return () => {};
-  child.body.toggleAttribute("data-popout-window-buttons", true);
-  const onChange = window.desktopBridge?.onWindowFullscreenStateChange;
+  const bridge = window.desktopBridge;
+  if (bridge === undefined) return () => {};
+  const onChange = bridge.onWindowFullscreenStateChange;
   if (typeof onChange !== "function") return () => {};
+  child.body.toggleAttribute("data-popout-window-buttons", true);
   return onChange((fullscreen) => {
     child.body.toggleAttribute("data-popout-window-buttons", !fullscreen);
     child.body.toggleAttribute("data-window-fullscreen", fullscreen);

@@ -73,11 +73,14 @@ export function settleAuthorizationPage(
   return step === null || step === undefined ? step : step.url;
 }
 
-/** Whether the interaction accepts a pasted redirect URL from the final localhost page. */
+/**
+ * Whether the flow can be completed by pasting the redirect URL from the final localhost
+ * page: a browser interaction, or a legacy state that only carries `authorizationUrl`.
+ */
 export function isManualCallbackInteraction(
   interaction: ProviderAuthInteraction | null | undefined,
 ): boolean {
-  return interaction?.type === "browser" && interaction.acceptsCallback === true;
+  return interaction == null || interaction.type === "browser";
 }
 
 export function settleHandoffAuthorizationPage(

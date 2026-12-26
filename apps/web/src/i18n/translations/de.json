@@ -3998,7 +3998,8 @@
     },
     "."
   ],
-  "ff35d5fc0e8e9e3a": "ChatGPT sends you back to a local address on this device, where KCode isn't listening, so the page won't load. Copy the full URL from that page's address bar and paste it here.",
+  "2625391c98cb1106": "ChatGPT sends you back to a local address on this device, where KCode isn't listening, so the page won't load.",
+  "d210060da4862887": "Copy the full URL from that page's address bar and paste it here.",
   "2c283e575bd29741": "Medien",
   "2c2a108aee32383b": [["name"], " wird heruntergeladen"],
   "2c2b437431e4cd1d": "Keine Anbieter verfügbar",
@@ -14871,6 +14872,7 @@
   "96c80ea29ceb089a": "Steuerungsebene bereit",
   "96dbbbeda9fe9308": "Terminal",
   "96e0b0d8c9ffbc58": "Anmeldung wird vorbereitet.",
+  "36fadabe8ebd6bc4": "Could not copy sign-in link",
   "96e261ec462ae465": "Abgeschlossen",
   "96e36e0333af5535": "Erledigte Threads",
   "96f46fc6fb6f61f4": [["label"], " bearbeiten"],
@@ -15741,6 +15743,8 @@
   "9f7fb2408b2b8d4c": "Die Sprachaufnahme konnte nicht gestartet werden.",
   "9f8126ae246984b2": "Die Agentensitzung wird neu gestartet",
   "9f8126f4ba0d14c7": "Nicht verwendet",
+  "cdc3b1438b861143": "Could not copy code",
+  "9c2c4ae5d2cf35ff": "Could not copy link",
   "9f8cb9c969a72070": "Snapshot kopieren",
   "4f02f8b096e2d17e": "Snapshot herunterladen",
   "9fa4d45e31fe286c": "Neuen Agentensitzungen in dieser Umgebung erlauben, lokale und entfernte Geräte zu starten und zu steuern; die nötigen Tools werden automatisch eingerichtet.",
@@ -17213,7 +17217,8 @@
   "ad59c78cdbad66bb": "Managed by KCode.",
   "ad5fe64463eec48b": "KCode kann für ChatGPT-Verbindungen keine Limits anzeigen. Sieh dir deine Nutzung in ChatGPT an oder verwende ein Codex-CLI-Abo-Login, um die Limits hier zu sehen.",
   "ad6392ce4488c5dc": "Vorhandene CLI verwenden",
-  "fec09a689ec122d0": "Enter this code on the ChatGPT sign-in page. This page finishes when you do.",
+  "8ccdaa4c6f599de0": "Enter this code on the ChatGPT sign-in page.",
+  "f7851fcbc910ddfd": "This page finishes when you do.",
   "ad68fc61081a248e": "Cloud-VM",
   "ad695bcabf50c396": "Von mir eröffnet",
   "ad6fe1d968fa5d25": [
@@ -18920,14 +18925,12 @@
   "be7ff035ead03fdb": [["shortcut"], " zum Senden"],
   "be81ceabbb653b72": ["Bearbeitet ", ["label"]],
   "be82bbfef472ab44": "Keine Einstellungen gefunden",
-  "a1720ad9922969f0": ["Stopped sharing ", ["machine"]],
+  "461f81dead6561fe": ["Removed ", ["machine"], " from this server"],
   "054eb98d90e8c045": ["Could not stop sharing ", ["machine"]],
   "0a3d932ee460c851": "Shared machines",
-  "145be19b251018ad": "Machines the KCode desktop app shares with this server from its saved connections. Anyone with access to this server can use them. Stopping sharing removes the connection from this server and ends this server's session on that machine.",
   "a6d9b5a58d4b706b": "Could not load shared machines",
   "b44a2a3ac9ee9898": "Loading shared machines…",
   "b2e34d6e3dabbf06": "No shared machines",
-  "03e23ebab535d173": "No machines are shared with this server. Share saved connections with it from the KCode desktop app.",
   "f760093708e60780": [
     [
       "count",
@@ -18939,6 +18942,11 @@
     ]
   ],
   "cf022fee5e77cd2f": "Stop sharing",
+  "16ed5a0729a8584a": "Machines the KCode desktop app shares with this server from its saved connections.",
+  "7fb52de65ee8d6d6": "Anyone with write access to this server can use them.",
+  "69a1d33474c9dd5c": "Stopping sharing removes the connection from this server now; the desktop app shares it again the next time its saved connections sync.",
+  "a0382250fa2601f4": "No machines are shared with this server.",
+  "b9d5803317256144": "Share saved connections with it from the KCode desktop app.",
   "be82c3e203203181": "Beliebig",
   "be844013061314d2": [
     [
