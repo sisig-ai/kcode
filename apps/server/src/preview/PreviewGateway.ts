@@ -134,6 +134,17 @@ class PreviewGatewayTimeoutError extends Schema.TaggedError<PreviewGatewayTimeou
   }
 }
 
+// Locally generated answers are authenticated responses too, so caches must never replay them.
+const gatewayText = (body: string, status: number, headers?: Record<string, string>) =>
+  HttpServerResponse.text(body, {
+    status,
+    headers: {
+      "cache-control": "private, no-store, no-transform",
+      "x-content-type-options": "nosniff",
+      ...headers,
+    },
+  });
+
 const isLoopbackUrlHost = (host: string): boolean => {
   const normalized = normalizeHostname(host);
   return (
@@ -467,16 +478,14 @@ const tunnelErrorResponse = (
     | PreviewTunnel.PreviewTunnelConnectError,
 ) => {
   if (error._tag === "PreviewTunnelDisabledError") {
-    return HttpServerResponse.text(error.message, {
-      status: 403,
-      headers: { [PreviewTunnel.PREVIEW_TUNNEL_DISABLED_HEADER]: "1" },
+    return gatewayText(error.message, 403, {
+      [PreviewTunnel.PREVIEW_TUNNEL_DISABLED_HEADER]: "1",
     });
   }
   const headers = { [PreviewTunnel.PREVIEW_TUNNEL_PORT_REFUSED_HEADER]: "1" };
-  if (error._tag === "PreviewTunnelPortRefusedError") {
-    return HttpServerResponse.text(error.message, { status: 403, headers });
-  }
-  return HttpServerResponse.text(error.message, { status: 404, headers });
+  if (error._tag === "PreviewTunnelPortRefusedError")
+    return gatewayText(error.message, 403, headers);
+  return gatewayText(error.message, 404, headers);
 };
 
 const handle = Effect.fn("PreviewGateway.handle")(function* (
@@ -484,13 +493,11 @@ const handle = Effect.fn("PreviewGateway.handle")(function* (
 ) {
   const method = request.method;
   if (!ALLOWED_METHODS.has(method)) {
-    return HttpServerResponse.text("Method Not Allowed", { status: 405 });
+    return gatewayText("Method Not Allowed", 405);
   }
   const parsed = parseForwardPath(request.url);
   if (!parsed.ok) {
-    return HttpServerResponse.text(parsed.status === 404 ? "Not Found" : "Bad Request", {
-      status: parsed.status,
-    });
+    return gatewayText(parsed.status === 404 ? "Not Found" : "Bad Request", parsed.status);
   }
   const upgrade = isWebSocketUpgrade(request);
   const auth = yield* EnvironmentAuth.EnvironmentAuth;
@@ -500,26 +507,21 @@ const handle = Effect.fn("PreviewGateway.handle")(function* (
     (originRequired && origin === undefined) ||
     (origin !== undefined && !auth.isBrowserOriginAllowed(request))
   ) {
-    return HttpServerResponse.text("Forbidden", { status: 403 });
+    return gatewayText("Forbidden", 403);
   }
   const session = yield* authenticateMediaRequest(AuthTerminalOperateScope);
   if (upgrade) {
-    return HttpServerResponse.text(
-      "WebSocket upgrades are not supported through the preview gateway.",
-      {
-        status: 501,
-      },
-    );
+    return gatewayText("WebSocket upgrades are not supported through the preview gateway.", 501);
   }
   if (method !== "GET" && method !== "HEAD") {
     const declared = request.headers["content-length"];
     if (declared !== undefined) {
       const size = Number(declared);
       if (!Number.isInteger(size) || size < 0) {
-        return HttpServerResponse.text("Bad Request", { status: 400 });
+        return gatewayText("Bad Request", 400);
       }
       if (size > REQUEST_MAX_BYTES) {
-        return HttpServerResponse.text("Request body too large", { status: 413 });
+        return gatewayText("Request body too large", 413);
       }
     }
   }
@@ -597,20 +599,20 @@ const handle = Effect.fn("PreviewGateway.handle")(function* (
       const status = response.statusCode ?? 502;
       if (status < 200 || status > 599) {
         response.destroy();
-        return HttpServerResponse.text("Bad Gateway", { status: 502 });
+        return gatewayText("Bad Gateway", 502);
       }
       const declaredLength = response.headers["content-length"];
       if (declaredLength !== undefined) {
         const size = Number(declaredLength);
         if (Number.isFinite(size) && size > RESPONSE_MAX_BYTES) {
           response.destroy();
-          return HttpServerResponse.text("Bad Gateway", { status: 502 });
+          return gatewayText("Bad Gateway", 502);
         }
       }
       const responseHeaders = forwardResponseHeaders(upstreamUrl, response.headers);
       if (responseHeaders === null) {
         response.destroy();
-        return HttpServerResponse.text("Bad Gateway", { status: 502 });
+        return gatewayText("Bad Gateway", 502);
       }
       const options = {
         status,
@@ -641,17 +643,15 @@ const handle = Effect.fn("PreviewGateway.handle")(function* (
       Effect.map((reason) =>
         reason === "disabled"
           ? tunnelErrorResponse(new PreviewTunnel.PreviewTunnelDisabledError())
-          : HttpServerResponse.text("Bad Gateway", { status: 502 }),
+          : gatewayText("Bad Gateway", 502),
       ),
     ),
   ).pipe(
     Effect.catchTags({
       PreviewGatewayRequestBodyTooLargeError: () =>
-        Effect.succeed(HttpServerResponse.text("Request body too large", { status: 413 })),
-      PreviewGatewayTimeoutError: () =>
-        Effect.succeed(HttpServerResponse.text("Gateway Timeout", { status: 504 })),
-      PreviewGatewayUpstreamError: () =>
-        Effect.succeed(HttpServerResponse.text("Bad Gateway", { status: 502 })),
+        Effect.succeed(gatewayText("Request body too large", 413)),
+      PreviewGatewayTimeoutError: () => Effect.succeed(gatewayText("Gateway Timeout", 504)),
+      PreviewGatewayUpstreamError: () => Effect.succeed(gatewayText("Bad Gateway", 502)),
     }),
   );
 });

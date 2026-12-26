@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vite-plus/test";
 import * as Schema from "effect/Schema";
 import {
+  PreviewFindInPageError,
   PreviewFindInPageInput,
   PreviewFindResult,
   PreviewStopFindInPageInput,
@@ -13,10 +14,12 @@ import { WS_METHODS } from "./rpc.ts";
 import { AuthPreviewOperateScope } from "./auth.ts";
 
 const decodeFindInput = Schema.decodeUnknownExit(PreviewFindInPageInput);
+const encodeFindInput = Schema.encodeSync(PreviewFindInPageInput);
 const decodeFindResult = Schema.decodeUnknownExit(PreviewFindResult);
 const encodeFindResult = Schema.encodeSync(PreviewFindResult);
 const decodeStopFindInput = Schema.decodeUnknownExit(PreviewStopFindInPageInput);
 const encodeStopFindInput = Schema.encodeSync(PreviewStopFindInPageInput);
+const decodeFindError = Schema.decodeUnknownExit(PreviewFindInPageError);
 const decodeScreenshotResult = Schema.decodeUnknownExit(PreviewScreenshotResult);
 
 const findInput = {
@@ -36,6 +39,27 @@ describe("preview find and screenshot contracts", () => {
         text: "n".repeat(PREVIEW_FIND_TEXT_MAX_LENGTH + 1),
       })._tag,
     ).toBe("Failure");
+  });
+
+  it("round-trips find inputs with and without the expected session id", () => {
+    for (const input of [
+      { ...findInput, newSession: false },
+      { ...findInput, newSession: false, sessionId: "find-1" },
+    ]) {
+      const decoded = decodeFindInput(input);
+      expect(decoded._tag).toBe("Success");
+      if (decoded._tag === "Success")
+        expect(decodeFindInput(encodeFindInput(decoded.value))._tag).toBe("Success");
+    }
+  });
+
+  it("decodes a stale find session error with its own message", () => {
+    const decoded = decodeFindError({ _tag: "PreviewFindInPageError", reason: "session-stale" });
+    expect(decoded._tag).toBe("Success");
+    if (decoded._tag === "Success")
+      expect(decoded.value.message).toBe(
+        "Another viewer started a new search in this preview. Type in the find box to search again.",
+      );
   });
 
   it("round-trips find results and stop inputs with and without a session id", () => {

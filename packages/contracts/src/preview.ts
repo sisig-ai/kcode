@@ -298,6 +298,8 @@ export const PreviewFindInPageInput = Schema.Struct({
   text: Schema.String.check(Schema.isMaxLength(PREVIEW_FIND_TEXT_MAX_LENGTH)),
   forward: Schema.Boolean,
   newSession: Schema.Boolean,
+  /** The session a step expects to advance; a step in another viewer's session fails as session-stale. */
+  sessionId: Schema.optionalKey(Schema.String),
 });
 export type PreviewFindInPageInput = typeof PreviewFindInPageInput.Type;
 
@@ -347,7 +349,7 @@ export class PreviewScreenshotError extends Schema.TaggedError<PreviewScreenshot
 export class PreviewFindInPageError extends Schema.TaggedError<PreviewFindInPageError>()(
   "PreviewFindInPageError",
   {
-    reason: Schema.Literals(["tab-not-found", "find-failed", "agent-in-control"]),
+    reason: Schema.Literals(["tab-not-found", "find-failed", "agent-in-control", "session-stale"]),
     cause: Schema.optional(Schema.Defect()),
   },
 ) {
@@ -359,6 +361,8 @@ export class PreviewFindInPageError extends Schema.TaggedError<PreviewFindInPage
         return "The server could not search this page.";
       case "agent-in-control":
         return "An agent is using this browser tab. Try again when it finishes.";
+      case "session-stale":
+        return "Another viewer started a new search in this preview. Type in the find box to search again.";
     }
   }
 }

@@ -687,12 +687,15 @@ export interface PreviewFindPageInput {
   readonly forward: boolean;
   readonly newSession: boolean;
   readonly sessionId?: string;
+  readonly expectedSessionId?: string;
 }
 
 export interface PreviewFindPageResult {
   readonly activeMatchOrdinal: number;
   readonly matches: number;
   readonly sessionId?: string;
+  /** Set when a step expected a session the page no longer holds; the page was left untouched. */
+  readonly stale?: boolean;
 }
 
 interface FindNodeLike {
@@ -784,6 +787,15 @@ export const findInPageInDocument = (input: PreviewFindPageInput): PreviewFindPa
     "::highlight(kcode-find-all) { background-color: rgba(255, 213, 0, 0.55); color: inherit; } ::highlight(kcode-find-active) { background-color: rgba(255, 145, 0, 0.85); color: inherit; }";
   const g = globalThis as unknown as FindGlobalLike;
   const doc = g.document;
+  const state = g.__kcodeFindInPage;
+  // A step belongs to the session it started in; never adopt another viewer's search.
+  if (
+    !input.newSession &&
+    input.expectedSessionId !== undefined &&
+    state?.sessionId !== input.expectedSessionId
+  ) {
+    return { activeMatchOrdinal: 0, matches: 0, stale: true };
+  }
   const zero: PreviewFindPageResult = {
     activeMatchOrdinal: 0,
     matches: 0,
@@ -793,7 +805,6 @@ export const findInPageInDocument = (input: PreviewFindPageInput): PreviewFindPa
   const query = typeof input.text === "string" ? input.text : "";
   if (query.length === 0) return zero;
   const needle = query.toLowerCase();
-  const state = g.__kcodeFindInPage;
   const sessionId = input.newSession ? input.sessionId : (state?.sessionId ?? input.sessionId);
   const clearHighlights = () => {
     g.CSS?.highlights?.delete(allHighlight);

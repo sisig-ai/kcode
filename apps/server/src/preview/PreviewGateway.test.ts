@@ -136,13 +136,19 @@ const listenUpstream = (handler: NodeHttp.RequestListener) =>
 const request = (url: string, init?: RequestInit) => Effect.promise(() => fetch(url, init));
 const readText = (response: Response) => Effect.promise(() => response.text());
 
+/** Locally generated gateway answers are authenticated responses, so caches must never replay them. */
+const expectNoStoreError = (response: Response) => {
+  expect(response.headers.get("cache-control")).toBe("private, no-store, no-transform");
+  expect(response.headers.get("x-content-type-options")).toBe("nosniff");
+};
+
 const rawRequest = (
   origin: string,
   path: string,
   headers: Readonly<Record<string, string>>,
   method = "GET",
 ) =>
-  Effect.promise<{ status: number; body: string }>(
+  Effect.promise<{ status: number; body: string; headers: NodeHttp.IncomingHttpHeaders }>(
     () =>
       new Promise((resolve, reject) => {
         const target = new URL(origin);
@@ -155,6 +161,7 @@ const rawRequest = (
               const result = {
                 status: response.statusCode ?? 0,
                 body: Buffer.concat(chunks).toString("utf8"),
+                headers: response.headers,
               };
               req.destroy();
               resolve(result);
@@ -190,6 +197,7 @@ it.effect("rejects unauthenticated, wrong-scope, disabled and own-port requests"
     );
     expect(ownPort.status).toBe(403);
     expect(ownPort.headers.get(PreviewTunnel.PREVIEW_TUNNEL_PORT_REFUSED_HEADER)).toBe("1");
+    expectNoStoreError(ownPort);
     yield* readText(ownPort);
 
     for (const port of ["0", "65536", "abc", "-1", "1.5"]) {
@@ -198,6 +206,7 @@ it.effect("rejects unauthenticated, wrong-scope, disabled and own-port requests"
         { headers: { cookie: allowed.cookie } },
       );
       expect(invalid.status, port).toBe(400);
+      expectNoStoreError(invalid);
       yield* readText(invalid);
     }
 
@@ -209,6 +218,7 @@ it.effect("rejects unauthenticated, wrong-scope, disabled and own-port requests"
     );
     expect(disabled.status).toBe(403);
     expect(disabled.headers.get(PreviewTunnel.PREVIEW_TUNNEL_DISABLED_HEADER)).toBe("1");
+    expectNoStoreError(disabled);
     yield* readText(disabled);
 
     const policyGateway = yield* serveGateway({
@@ -382,6 +392,8 @@ it.effect("enforces browser origins and rejects WebSocket upgrade attempts", () 
       upgrade: "websocket",
     });
     expect(upgrade.status).toBe(501);
+    expect(upgrade.headers["cache-control"]).toBe("private, no-store, no-transform");
+    expect(upgrade.headers["x-content-type-options"]).toBe("nosniff");
     expect(recorded).toEqual([]);
   }),
 );
@@ -461,6 +473,7 @@ it.effect("rewrites loopback redirects and rejects non-http redirect targets", (
     });
     expect(httpsLocal.status).toBe(502);
     expect(httpsLocal.headers.get("location")).toBeNull();
+    expectNoStoreError(httpsLocal);
     yield* readText(httpsLocal);
 
     const file = yield* request(forward("/redirect-file"), {
@@ -469,6 +482,7 @@ it.effect("rewrites loopback redirects and rejects non-http redirect targets", (
     });
     expect(file.status).toBe(502);
     expect(file.headers.get("location")).toBeNull();
+    expectNoStoreError(file);
     yield* readText(file);
 
     const stream = yield* request(forward("/stream"), {
@@ -583,6 +597,7 @@ it.live("answers 504 when an upstream response body stalls past the inactivity d
       { headers: { cookie: session.cookie } },
     );
     expect(response.status).toBe(504);
+    expectNoStoreError(response);
     expect(yield* readText(response)).toBe("Gateway Timeout");
   }),
 );
@@ -614,6 +629,7 @@ it.effect("revoking the session interrupts a header wait or an upload", () =>
     yield* gateway.auth.revokeSession(headerSession.sessionId);
     const headerResponse = yield* Fiber.join(waiting);
     expect(headerResponse.status).toBe(502);
+    expectNoStoreError(headerResponse);
     yield* readText(headerResponse);
     yield* Effect.promise(() => headerClosed.promise);
 

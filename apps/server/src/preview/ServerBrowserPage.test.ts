@@ -855,6 +855,92 @@ describe("server browser find in page", () => {
     expect(await highlightsActive()).toBe(false);
   });
 
+  it("rejects a step in another viewer's session without touching the page", async () => {
+    await page.setContent("<p>needle one needle two needle three</p>");
+    const search = (input: {
+      readonly text: string;
+      readonly newSession: boolean;
+      readonly sessionId?: string;
+      readonly expectedSessionId?: string;
+    }) =>
+      page.evaluate(ServerBrowserPage.findInPageInDocument, {
+        forward: true,
+        ...input,
+      });
+    const pageFindState = () =>
+      page.evaluate(`(() => {
+        const state = window.__kcodeFindInPage;
+        const ranges = (name) =>
+          [...(CSS.highlights.get(name) ?? [])].map((range) => range.toString());
+        return {
+          text: state?.text ?? null,
+          activeIndex: state?.activeIndex ?? null,
+          sessionId: state?.sessionId ?? null,
+          ranges: state?.ranges.length ?? 0,
+          highlighted: ranges("kcode-find-all"),
+          activeHighlighted: ranges("kcode-find-active"),
+        };
+      })()`);
+
+    expect(await search({ text: "needle", newSession: true, sessionId: "session-a" })).toEqual({
+      activeMatchOrdinal: 1,
+      matches: 3,
+      sessionId: "session-a",
+    });
+    expect(await search({ text: "two", newSession: true, sessionId: "session-b" })).toEqual({
+      activeMatchOrdinal: 1,
+      matches: 1,
+      sessionId: "session-b",
+    });
+    const before = await pageFindState();
+    expect(before).toMatchObject({
+      text: "two",
+      sessionId: "session-b",
+      highlighted: ["two"],
+      activeHighlighted: ["two"],
+    });
+
+    // Viewer A's late step must not walk the DOM, highlight, scroll or overwrite B's search.
+    expect(
+      await search({
+        text: "needle",
+        newSession: false,
+        sessionId: "fresh-a",
+        expectedSessionId: "session-a",
+      }),
+    ).toEqual({ activeMatchOrdinal: 0, matches: 0, stale: true });
+    expect(await pageFindState()).toEqual(before);
+
+    // Viewer B's own step still advances its search.
+    expect(
+      await search({
+        text: "two",
+        newSession: false,
+        sessionId: "fresh-b",
+        expectedSessionId: "session-b",
+      }),
+    ).toEqual({ activeMatchOrdinal: 1, matches: 1, sessionId: "session-b" });
+
+    // A legacy step with no expected session keeps adopting whatever session the page holds.
+    expect(await search({ text: "needle", newSession: false, sessionId: "legacy" })).toEqual({
+      activeMatchOrdinal: 1,
+      matches: 3,
+      sessionId: "session-b",
+    });
+
+    // With no search left on the page, an expected session is stale too.
+    await page.evaluate(ServerBrowserPage.stopFindInPageInDocument, { sessionId: "session-b" });
+    expect(
+      await search({
+        text: "needle",
+        newSession: false,
+        sessionId: "fresh-a",
+        expectedSessionId: "session-a",
+      }),
+    ).toEqual({ activeMatchOrdinal: 0, matches: 0, stale: true });
+    expect(await pageFindState()).toMatchObject({ text: null, highlighted: [] });
+  });
+
   it("clears a selection fallback when a later query finds nothing", async () => {
     await page.setContent("<p>needle one needle two</p>");
     await page.evaluate(`(() => {

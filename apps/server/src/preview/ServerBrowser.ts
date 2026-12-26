@@ -4438,7 +4438,7 @@ const make = Effect.gen(function* () {
   const findInPage: ServerBrowser["Service"]["findInPage"] = Effect.fn("ServerBrowser.findInPage")(
     function* (input) {
       const tab = yield* findTab(input.threadId, input.tabId).pipe(Effect.mapError(findError));
-      if (tabOwner(tab) === "agent") {
+      if (tabOwner(tab) === "agent" || tab.agentOperating) {
         return yield* new PreviewFindInPageError({ reason: "agent-in-control" });
       }
       const sessionId = NodeCrypto.randomUUID();
@@ -4449,9 +4449,13 @@ const make = Effect.gen(function* () {
             forward: input.forward,
             newSession: input.newSession,
             sessionId,
+            ...(input.sessionId === undefined ? {} : { expectedSessionId: input.sessionId }),
           }) as Promise<unknown>,
       );
       const record = asRecord(raw);
+      if (record?.stale === true) {
+        return yield* new PreviewFindInPageError({ reason: "session-stale" });
+      }
       const matchesValue = record?.matches;
       const activeValue = record?.activeMatchOrdinal;
       const matches =
@@ -4479,7 +4483,7 @@ const make = Effect.gen(function* () {
     "ServerBrowser.stopFindInPage",
   )(function* (input) {
     const tab = yield* findTab(input.threadId, input.tabId).pipe(Effect.mapError(findError));
-    if (tabOwner(tab) === "agent") return;
+    if (tabOwner(tab) === "agent" || tab.agentOperating) return;
     const sessionId = input.sessionId;
     // Stop is best-effort: a page that never answers must not keep the find bar open.
     yield* evaluateWithFindTimeout(() =>

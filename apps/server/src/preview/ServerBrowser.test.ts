@@ -4251,6 +4251,78 @@ it.effect("blocks find while an agent controls a server tab", () =>
   ).pipe(Effect.provide(layer)),
 );
 
+it.effect("blocks find while an agent operation runs on an unclaimed tab", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, broker } = yield* ready;
+      const manager = yield* Manager.PreviewManager;
+      const unclaimed = yield* manager.open({
+        threadId: scope.thread.threadId,
+        runtime: "server",
+      });
+      const tabId = PreviewTabId.make(unclaimed.tabId);
+      // A snapshot materialises the tab and its CDP session before the evaluate holds it.
+      yield* broker.invoke({ scope, tabId, operation: "snapshot", input: {} });
+      const context = contexts.at(-1)!;
+      const session = context.sessions[0]!;
+      const send = session.send.getMockImplementation()!;
+      const started = Promise.withResolvers<void>();
+      const finish = Promise.withResolvers<Record<string, unknown>>();
+      session.send.mockImplementation(async (method, input) => {
+        if (method === "Runtime.evaluate") {
+          started.resolve();
+          return finish.promise;
+        }
+        return send(method, input);
+      });
+      yield* Effect.addFinalizer(() =>
+        Effect.sync(() => finish.resolve({ result: { value: "finished" } })),
+      );
+      const running = yield* broker
+        .invoke({ scope, tabId, operation: "evaluate", input: { expression: "pending()" } })
+        .pipe(Effect.forkScoped);
+      yield* Effect.promise(() => started.promise);
+      const evaluate = context.page.evaluate as unknown as ReturnType<typeof vi.fn>;
+      const callsTo = (script: unknown) =>
+        evaluate.mock.calls.filter(([called]) => called === script).length;
+      evaluate.mockImplementation(async (script: unknown, arg: unknown) => {
+        if (script === ServerBrowserPage.findInPageInDocument)
+          return {
+            activeMatchOrdinal: 1,
+            matches: 2,
+            sessionId: (arg as { sessionId: string }).sessionId,
+          };
+        return { url: "about:blank", title: "", loading: false, visibleText: "" };
+      });
+
+      const blocked = yield* browser
+        .findInPage({
+          threadId: scope.thread.threadId,
+          tabId,
+          text: "needle",
+          forward: true,
+          newSession: true,
+        })
+        .pipe(Effect.flip);
+      expect(blocked).toMatchObject({ _tag: "PreviewFindInPageError", reason: "agent-in-control" });
+      yield* browser.stopFindInPage({ threadId: scope.thread.threadId, tabId });
+      expect(callsTo(ServerBrowserPage.findInPageInDocument)).toBe(0);
+      expect(callsTo(ServerBrowserPage.stopFindInPageInDocument)).toBe(0);
+
+      finish.resolve({ result: { value: "finished" } });
+      expect(yield* Fiber.join(running)).toBe("finished");
+      const allowed = yield* browser.findInPage({
+        threadId: scope.thread.threadId,
+        tabId,
+        text: "needle",
+        forward: true,
+        newSession: true,
+      });
+      expect(allowed).toMatchObject({ activeMatchOrdinal: 1, matches: 2 });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
 it.effect("finds in a server tab and reports search failures", () =>
   Effect.scoped(
     Effect.gen(function* () {
@@ -4264,12 +4336,15 @@ it.effect("finds in a server tab and reports search failures", () =>
         readonly forward: boolean;
         readonly newSession: boolean;
         readonly sessionId: string;
+        readonly expectedSessionId?: string;
       }> = [];
       let pageSessionId: string | undefined;
       evaluate.mockImplementation(async (script: unknown, arg: unknown) => {
         if (script === ServerBrowserPage.findInPageInDocument) {
           const input = arg as (typeof findInputs)[number];
           findInputs.push(input);
+          if (!input.newSession && input.expectedSessionId !== pageSessionId)
+            return { activeMatchOrdinal: 0, matches: 0, stale: true };
           if (input.newSession || pageSessionId === undefined) pageSessionId = input.sessionId;
           return { activeMatchOrdinal: 2, matches: 5, sessionId: pageSessionId };
         }
@@ -4299,9 +4374,24 @@ it.effect("finds in a server tab and reports search failures", () =>
         text: "needle",
         forward: false,
         newSession: false,
+        sessionId: firstSessionId,
       });
       expect(findInputs[1]!.sessionId).not.toBe(firstSessionId);
+      expect(findInputs[1]!.expectedSessionId).toBe(firstSessionId);
       expect(stepped.sessionId).toBe(firstSessionId);
+
+      const stale = yield* browser
+        .findInPage({
+          threadId: scope.thread.threadId,
+          tabId,
+          text: "needle",
+          forward: false,
+          newSession: false,
+          sessionId: "another-viewers-session",
+        })
+        .pipe(Effect.flip);
+      expect(findInputs[2]!.expectedSessionId).toBe("another-viewers-session");
+      expect(stale).toMatchObject({ _tag: "PreviewFindInPageError", reason: "session-stale" });
 
       yield* browser.stopFindInPage({
         threadId: scope.thread.threadId,
