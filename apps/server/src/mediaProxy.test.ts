@@ -145,10 +145,14 @@ it.layer(layerAuth)("media proxy", (it) => {
       const fixture = yield* makeFixture();
       const unauth = yield* fixture.get("https://cdn.example.com/a.png");
       expect(unauth.status).toBe(401);
+      expect(unauth.headers.get("cache-control")).toBe("private, no-store");
+      expect(unauth.headers.get("x-content-type-options")).toBe("nosniff");
 
       const ticket = yield* fixture.ticketFor([AuthOrchestrationOperateScope]);
       const forbidden = yield* fixture.get("https://cdn.example.com/a.png", ticket);
       expect(forbidden.status).toBe(403);
+      expect(forbidden.headers.get("cache-control")).toBe("private, no-store");
+      expect(forbidden.headers.get("x-content-type-options")).toBe("nosniff");
 
       expect(fixture.resolves).toEqual([]);
       expect(fixture.requests).toEqual([]);

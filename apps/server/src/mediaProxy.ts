@@ -10,9 +10,23 @@ import { isPublicFaviconHost } from "@kcode/shared/hostClassification";
 import * as Effect from "effect/Effect";
 import * as Option from "effect/Option";
 import { HttpRouter, HttpServerRequest, HttpServerResponse } from "effect/http";
+import * as HttpEffect from "effect/http/HttpEffect";
 
 import { authenticateMediaRequest } from "./auth/http.ts";
 import { requestUrl } from "./requestUrl.ts";
+
+// Auth failures escape the handler and are answered by the router, bypassing errorResponse.
+const MEDIA_PROXY_ERROR_HEADERS = {
+  "cache-control": "private, no-store",
+  "x-content-type-options": "nosniff",
+} as const;
+const appendMediaProxyErrorHeaders = HttpEffect.appendPreResponseHandler((_request, response) =>
+  Effect.succeed(
+    response.status >= 400
+      ? HttpServerResponse.setHeaders(response, MEDIA_PROXY_ERROR_HEADERS)
+      : response,
+  ),
+);
 
 export const MEDIA_PROXY_ROUTE = "/api/media/proxy";
 export const MEDIA_PROXY_MAX_URL_LENGTH = 4096;
@@ -457,6 +471,7 @@ export const makeRoute = (deps?: Partial<MediaProxyDeps>) =>
     "GET",
     MEDIA_PROXY_ROUTE,
     Effect.gen(function* () {
+      yield* appendMediaProxyErrorHeaders;
       const request = yield* HttpServerRequest.HttpServerRequest;
       yield* authenticateMediaRequest(AuthOrchestrationReadScope);
       const url = Option.getOrNull(requestUrl(request));
