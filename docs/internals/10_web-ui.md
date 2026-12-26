@@ -83,10 +83,12 @@ whose `navigate` asks for a place to be shown: in the window of the thread it na
 the main window, which comes to the front. Nothing a pop-out does on its own thread changes the
 route, so its quote links are kept in `threadPopoutStore`, not in the URL.
 
-It is desktop only. All of the app's code runs in the main page, and Chromium stops the frames,
-timers and resize observers of a page that is covered, minimized or in a background tab, which
-freezes every pop-out that page draws. The desktop main process turns background throttling off
-for the main window while a pop-out is open. A browser has no such switch.
+All of the app's code runs in the main page, and Chromium stops the frames, timers and resize
+observers of a page that is covered, minimized or in a background tab, which freezes every pop-out
+that page draws. The desktop main process turns background throttling off for the main window while
+a pop-out is open. A browser has no such switch, so pop-outs work in the web app too but can lag
+while the main window is hidden; the browser also decides whether `window.open` may open the popup
+at all.
 
 The code runs in one window and the nodes live in another, so:
 
