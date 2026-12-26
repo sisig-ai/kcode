@@ -15,13 +15,19 @@ describe("loopback web links", () => {
     expect(loopbackWebPort("not a url")).toBeNull();
   });
 
-  it("prefers the in-app preview for loopback links only in a browser client with a previewable thread", () => {
+  it("prefers the in-app preview only for unmodified clicks on remote loopback links", () => {
     const base = {
       isElectron: false,
+      isLocalEnvironment: false,
       href: "http://localhost:5173/app",
       hasThread: true,
       canOperatePreview: true,
       previewAvailable: true,
+      button: 0,
+      metaKey: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
     };
     expect(prefersInAppPreviewForLoopbackLink(base)).toBe(true);
     expect(prefersInAppPreviewForLoopbackLink({ ...base, href: "http://app.localhost:5173" })).toBe(
@@ -31,9 +37,16 @@ describe("loopback web links", () => {
       false,
     );
     expect(prefersInAppPreviewForLoopbackLink({ ...base, isElectron: true })).toBe(false);
+    expect(prefersInAppPreviewForLoopbackLink({ ...base, isLocalEnvironment: true })).toBe(false);
     expect(prefersInAppPreviewForLoopbackLink({ ...base, hasThread: false })).toBe(false);
     expect(prefersInAppPreviewForLoopbackLink({ ...base, canOperatePreview: false })).toBe(false);
     expect(prefersInAppPreviewForLoopbackLink({ ...base, previewAvailable: false })).toBe(false);
     expect(prefersInAppPreviewForLoopbackLink({ ...base, href: undefined })).toBe(false);
+    expect(prefersInAppPreviewForLoopbackLink({ ...base, button: 1 })).toBe(false);
+    expect(prefersInAppPreviewForLoopbackLink({ ...base, button: 2 })).toBe(false);
+    expect(prefersInAppPreviewForLoopbackLink({ ...base, metaKey: true })).toBe(false);
+    expect(prefersInAppPreviewForLoopbackLink({ ...base, ctrlKey: true })).toBe(false);
+    expect(prefersInAppPreviewForLoopbackLink({ ...base, shiftKey: true })).toBe(false);
+    expect(prefersInAppPreviewForLoopbackLink({ ...base, altKey: true })).toBe(false);
   });
 });

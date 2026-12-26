@@ -1,7 +1,9 @@
-import type {
-  BrowserNavigationTarget,
-  EnvironmentId,
-  PreviewUrlResolution,
+import {
+  allowsPreviewTunnel,
+  AuthTerminalOperateScope,
+  type BrowserNavigationTarget,
+  type EnvironmentId,
+  type PreviewUrlResolution,
 } from "@kcode/contracts";
 import { isLoopbackHost, normalizePreviewUrl } from "@kcode/shared/preview";
 import {
@@ -17,8 +19,9 @@ import { resolveEnvironmentUrl } from "@kcode/client-runtime/environment";
 import { isDesktopLocalConnectionTarget } from "~/connection/desktopLocal";
 import { isElectron } from "~/env";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { primaryEnvironmentIdAtom } from "~/state/primaryEnvironment";
 import { environmentServerConfigsAtom } from "~/state/server";
-import { readPreparedConnection } from "~/state/session";
+import { readEnvironmentScope, readPreparedConnection } from "~/state/session";
 
 export { normalizeHostname, isLocalLoopbackHost } from "@kcode/shared/hostClassification";
 
@@ -40,9 +43,18 @@ export const isWebLoopbackHost = (host: string): boolean => {
   );
 };
 
-const supportsPreviewGateway = (environmentId: EnvironmentId): boolean =>
-  appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId)?.environment.capabilities
-    .previewGateway === true;
+// The gateway is served by the page's own server, authenticates with the terminal operate scope,
+// and reuses the preview tunnel, which the setting and managed policy gate.
+const supportsPreviewGateway = (environmentId: EnvironmentId): boolean => {
+  const config = appAtomRegistry.get(environmentServerConfigsAtom).get(environmentId);
+  return (
+    config !== undefined &&
+    config.environment.capabilities.previewGateway === true &&
+    allowsPreviewTunnel(config) &&
+    readEnvironmentScope(environmentId, AuthTerminalOperateScope) &&
+    environmentId === appAtomRegistry.get(primaryEnvironmentIdAtom)
+  );
+};
 
 // A browser reaches a same-origin server's gateway with its own session cookie. A peer-link proxy
 // strips that cookie and forwards no credential for the linked environment, and a cross-origin
@@ -57,8 +69,8 @@ const previewGatewayUrl = (environmentId: EnvironmentId, parsed: URL): string | 
   } catch {
     return null;
   }
-  if (isWebLoopbackHost(environmentUrl.hostname)) return null;
   if (isPeerLinkProxyUrl(connection.httpBaseUrl)) return null;
+  if (isLocalWebEnvironment(connection.httpBaseUrl)) return null;
   if (typeof window === "undefined" || environmentUrl.origin !== window.location.origin)
     return null;
   if (!supportsPreviewGateway(environmentId)) return null;
@@ -69,12 +81,19 @@ const previewGatewayUrl = (environmentId: EnvironmentId, parsed: URL): string | 
   return resolveEnvironmentUrl(environmentUrl.toString(), gatewayPath);
 };
 
+// A peer-link proxy is a route through another server even when it is hosted on localhost.
 const isLocalWebEnvironment = (httpBaseUrl: string): boolean => {
+  if (isPeerLinkProxyUrl(httpBaseUrl)) return false;
   try {
     return isWebLoopbackHost(new URL(httpBaseUrl).hostname);
   } catch {
     return false;
   }
+};
+
+export const isLocalWebEnvironmentId = (environmentId: EnvironmentId): boolean => {
+  const connection = readPreparedConnection(environmentId);
+  return connection !== null && isLocalWebEnvironment(connection.httpBaseUrl);
 };
 
 const resolveEnvironmentPortTarget = (
@@ -179,7 +198,11 @@ const resolveLoopbackUrl = (
 export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, isElectron, false);
 
-/** The URL for the system browser. On the web, loopback URLs go through the environment's preview gateway when eligible. */
+/**
+ * The URL for the system browser. On the web, loopback URLs go through the environment's preview
+ * gateway when eligible. Falls back to the raw URL when unreachable, so opening it should use
+ * `resolveReachableExternalServerUrl`.
+ */
 export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
   resolveLoopbackUrl(environmentId, rawUrl, false, true);
 

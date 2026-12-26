@@ -19,7 +19,7 @@ import { CableIcon, GlobeIcon, SquareIcon, ChevronDownIcon, ChevronUpIcon } from
 import { type MouseEvent, useState } from "react";
 
 import {
-  resolveExternalServerUrl,
+  resolveReachableExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "../../browser/browserTargetResolver";
 import { readLocalApi } from "../../localApi";
@@ -114,15 +114,23 @@ function ThreadServersList(props: ThreadServersPanelProps) {
       // This machine's browser reaches another environment's loopback only through a forward.
       // Starting a forward runs the probe; only a confirmed local environment opens directly.
       const forwarding = forwardable && locality !== "local";
-      const url = forwarding
-        ? await forwardPort(props.environmentId, server.port, m).then(
-            (forward) => forwardedUrl(forward, server.url),
-            (error: unknown) => {
-              reportFailure(gt`Could not forward port ${{ port: server.port }}`, error);
-              return null;
-            },
-          )
-        : resolveExternalServerUrl(props.environmentId, server.url);
+      let url: string | null;
+      if (forwarding) {
+        url = await forwardPort(props.environmentId, server.port, m).then(
+          (forward) => forwardedUrl(forward, server.url),
+          (error: unknown) => {
+            reportFailure(gt`Could not forward port ${{ port: server.port }}`, error);
+            return null;
+          },
+        );
+      } else {
+        try {
+          url = resolveReachableExternalServerUrl(props.environmentId, server.url);
+        } catch (error) {
+          reportFailure(gt`Unable to open in browser`, error);
+          return;
+        }
+      }
       if (url === null) return;
       // Without a forward, a remote environment's localhost would open this machine's instead.
       if (

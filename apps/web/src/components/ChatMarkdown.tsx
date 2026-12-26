@@ -204,6 +204,7 @@ import {
 } from "~/lib/openPullRequestLink";
 import { textDirection } from "~/textDirection";
 import { useOpenLink } from "../browser/useOpenLink";
+import { isLocalWebEnvironmentId } from "../browser/browserTargetResolver";
 import {
   loopbackWebPort,
   prefersInAppPreviewForLoopbackLink,
@@ -1790,13 +1791,6 @@ const CHAT_MARKDOWN_COMPONENTS = {
       const previewAvailable =
         threadRef !== undefined && isPreviewAvailableFor(threadRef.environmentId);
       const canOpenInPreview = canOperatePreview && previewAvailable;
-      const opensLoopbackInPreview = prefersInAppPreviewForLoopbackLink({
-        isElectron,
-        href,
-        hasThread: threadRef !== undefined,
-        canOperatePreview,
-        previewAvailable,
-      });
       const linkChildren = <MarkdownLinkContext value>{children}</MarkdownLinkContext>;
       const link = (
         <a
@@ -1876,16 +1870,30 @@ const CHAT_MARKDOWN_COMPONENTS = {
               ) {
                 event.preventDefault();
                 event.stopPropagation();
-                if (opensLoopbackInPreview) {
+                if (
+                  prefersInAppPreviewForLoopbackLink({
+                    isElectron,
+                    isLocalEnvironment:
+                      threadRef !== undefined && isLocalWebEnvironmentId(threadRef.environmentId),
+                    href,
+                    hasThread: threadRef !== undefined,
+                    canOperatePreview,
+                    previewAvailable,
+                    button: event.button,
+                    metaKey: event.metaKey,
+                    ctrlKey: event.ctrlKey,
+                    shiftKey: event.shiftKey,
+                    altKey: event.altKey,
+                  })
+                ) {
                   // The environment's loopback is another machine's; try the in-app preview first.
                   void openExternalLinkInPreview(href).then((result) => {
-                    if (result._tag === "Success") return;
-                    if (!isAtomCommandInterrupted(result)) {
-                      reportMarkdownActionFailure(
-                        { operation: "open-link-in-preview", target: href },
-                        result.cause,
-                      );
-                    }
+                    if (result._tag === "Success" || isAtomCommandInterrupted(result)) return;
+                    reportMarkdownActionFailure(
+                      { operation: "open-link-in-preview", target: href },
+                      result.cause,
+                    );
+                    if (isBrowserSettingsReadError(squashAtomCommandFailure(result))) return;
                     void openExternalLink(href);
                   });
                 } else {

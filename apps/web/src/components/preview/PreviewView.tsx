@@ -54,7 +54,7 @@ import {
 } from "~/previewStateStore";
 import {
   resolveDiscoveredServerUrl,
-  resolveExternalServerUrl,
+  resolveReachableExternalServerUrl,
 } from "~/browser/browserTargetResolver";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
 import {
@@ -491,7 +491,14 @@ export function PreviewView({
   // Otherwise focus falls to the body and the next find shortcut misses the preview.
   const closeFind = () => {
     setFind(null);
-    if (runtimeTabId) focusPreviewPage(runtimeTabId);
+    if (isServerTab) {
+      // ServerBrowserHandle gains focus with the server find bar.
+      (
+        serverSurfaceRef.current as (ServerBrowserHandle & { readonly focus?: () => void }) | null
+      )?.focus?.();
+    } else if (runtimeTabId) {
+      focusPreviewPage(runtimeTabId);
+    }
   };
 
   const handleZoomIn = () => {
@@ -543,7 +550,19 @@ export function PreviewView({
   const handleOpenInBrowser = () => {
     if (!localApi || !url) return;
     // The system browser reaches the environment's loopback through its gateway or private address.
-    const externalUrl = resolveExternalServerUrl(threadRef.environmentId, url);
+    let externalUrl: string;
+    try {
+      externalUrl = resolveReachableExternalServerUrl(threadRef.environmentId, url);
+    } catch (error) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title: gt`Unable to open in browser`,
+          description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+        }),
+      );
+      return;
+    }
     void localApi.shell.openExternal(externalUrl).catch(() => undefined);
   };
 

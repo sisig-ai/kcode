@@ -32,16 +32,31 @@ export function loopbackWebPort(url: string): number | null {
   }
 }
 
-/** Whether a link opens in the in-app preview before the system browser: only in a browser client with a previewable thread. */
+/**
+ * Whether a link opens in the in-app preview before the system browser: only an unmodified click
+ * on a loopback link from a remote environment in a browser client with a previewable thread.
+ */
 export function prefersInAppPreviewForLoopbackLink(input: {
   readonly isElectron: boolean;
+  readonly isLocalEnvironment: boolean;
   readonly href: string | undefined;
   readonly hasThread: boolean;
   readonly canOperatePreview: boolean;
   readonly previewAvailable: boolean;
+  readonly button: number;
+  readonly metaKey: boolean;
+  readonly ctrlKey: boolean;
+  readonly shiftKey: boolean;
+  readonly altKey: boolean;
 }): boolean {
   return (
     !input.isElectron &&
+    !input.isLocalEnvironment &&
+    input.button === 0 &&
+    !input.metaKey &&
+    !input.ctrlKey &&
+    !input.shiftKey &&
+    !input.altKey &&
     input.hasThread &&
     input.canOperatePreview &&
     input.previewAvailable &&

@@ -1,33 +1,61 @@
-import { EnvironmentId } from "@kcode/contracts";
+import { AuthTerminalOperateScope, EnvironmentId } from "@kcode/contracts";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vite-plus/test";
 
 type Capabilities = { readonly previewGateway?: boolean };
-type Config = { readonly environment: { readonly capabilities: Capabilities } };
+type Config = {
+  readonly environment: { readonly capabilities: Capabilities };
+  readonly settings: { readonly enablePreviewTunnel: boolean };
+  readonly managedPolicy?: { readonly limits?: { readonly previewTunnel?: boolean } } | undefined;
+};
 
 const readPreparedConnection = vi.fn();
+const readEnvironmentScope = vi.fn();
 const env = vi.hoisted(() => ({ isElectron: false }));
 const serverConfigs = vi.hoisted(() => ({ value: new Map<string, Config>() }));
+const primaryAtom = vi.hoisted(() => Symbol("primaryEnvironmentIdAtom"));
+const primaryEnvironment = vi.hoisted(() => ({ id: "environment-1" as string | null }));
 
-vi.mock("~/state/session", () => ({ readPreparedConnection }));
+vi.mock("~/state/session", () => ({ readPreparedConnection, readEnvironmentScope }));
 vi.mock("~/env", () => env);
 vi.mock("~/state/server", () => ({ environmentServerConfigsAtom: {} }));
+vi.mock("~/state/primaryEnvironment", () => ({ primaryEnvironmentIdAtom: primaryAtom }));
 vi.mock("~/rpc/atomRegistry", () => ({
-  appAtomRegistry: { get: () => serverConfigs.value },
+  appAtomRegistry: {
+    get: (atom: unknown) => (atom === primaryAtom ? primaryEnvironment.id : serverConfigs.value),
+  },
 }));
 
 const setWindowOrigin = (origin: string) => {
   vi.stubGlobal("window", { location: { origin } });
 };
 
-const advertisePreviewGateway = (environmentId: string, previewGateway = true) => {
-  serverConfigs.value.set(environmentId, { environment: { capabilities: { previewGateway } } });
+const advertisePreviewGateway = (
+  environmentId: string,
+  options: {
+    readonly previewGateway?: boolean;
+    readonly enablePreviewTunnel?: boolean;
+    readonly previewTunnelAllowed?: boolean;
+  } = {},
+) => {
+  const {
+    previewGateway = true,
+    enablePreviewTunnel = true,
+    previewTunnelAllowed = true,
+  } = options;
+  serverConfigs.value.set(environmentId, {
+    environment: { capabilities: { previewGateway } },
+    settings: { enablePreviewTunnel },
+    managedPolicy: { limits: { previewTunnel: previewTunnelAllowed } },
+  });
 };
 
 describe("browser target resolver", () => {
   beforeEach(() => {
     readPreparedConnection.mockReset();
+    readEnvironmentScope.mockReset().mockReturnValue(true);
     env.isElectron = false;
     serverConfigs.value = new Map();
+    primaryEnvironment.id = "environment-1";
     setWindowOrigin("https://relay.example.com");
   });
 
@@ -83,7 +111,7 @@ describe("browser target resolver", () => {
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
     ).toThrow();
-    advertisePreviewGateway(environmentId, false);
+    advertisePreviewGateway(environmentId, { previewGateway: false });
     expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
       "http://localhost:3000/docs",
     );
@@ -97,6 +125,7 @@ describe("browser target resolver", () => {
       await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-b");
     setWindowOrigin("https://app.example");
+    primaryEnvironment.id = "environment-b";
     readPreparedConnection.mockReturnValue({
       httpBaseUrl: "https://app.example/api/links/proxy/environment-b/",
     });
@@ -124,6 +153,7 @@ describe("browser target resolver", () => {
       await import("./browserTargetResolver");
     const environmentId = EnvironmentId.make("environment-hosted");
     setWindowOrigin("https://app.kcode.local");
+    primaryEnvironment.id = "environment-hosted";
     readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://environment.example.test/" });
     advertisePreviewGateway(environmentId);
     expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
@@ -132,6 +162,77 @@ describe("browser target resolver", () => {
     expect(() =>
       resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
     ).toThrow();
+  });
+
+  it("does not treat a peer-link proxy hosted on localhost as this machine's environment", async () => {
+    const { isLocalWebEnvironmentId, resolveExternalServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-b");
+    setWindowOrigin("http://localhost:3773");
+    primaryEnvironment.id = "environment-b";
+    readPreparedConnection.mockReturnValue({
+      httpBaseUrl: "http://localhost:3773/api/links/proxy/environment-b/",
+    });
+    advertisePreviewGateway(environmentId);
+    expect(isLocalWebEnvironmentId(environmentId)).toBe(false);
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "http://localhost:3000/docs",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
+  });
+
+  it("requires the preview tunnel setting and policy for the gateway", async () => {
+    const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com/" });
+    advertisePreviewGateway(environmentId, { enablePreviewTunnel: false });
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "http://localhost:3000/docs",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
+    advertisePreviewGateway(environmentId, { previewTunnelAllowed: false });
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "http://localhost:3000/docs",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
+  });
+
+  it("requires the terminal operate scope for the gateway", async () => {
+    const { resolveExternalServerUrl, resolveReachableExternalServerUrl } =
+      await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com/" });
+    advertisePreviewGateway(environmentId);
+    readEnvironmentScope.mockReturnValue(false);
+    expect(resolveExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "http://localhost:3000/docs",
+    );
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
+    expect(readEnvironmentScope).toHaveBeenCalledWith(environmentId, AuthTerminalOperateScope);
+  });
+
+  it("uses the gateway only on the primary environment", async () => {
+    const { resolveReachableExternalServerUrl } = await import("./browserTargetResolver");
+    const environmentId = EnvironmentId.make("environment-1");
+    readPreparedConnection.mockReturnValue({ httpBaseUrl: "https://relay.example.com/" });
+    advertisePreviewGateway(environmentId);
+    primaryEnvironment.id = "environment-other";
+    expect(() =>
+      resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs"),
+    ).toThrow();
+    primaryEnvironment.id = environmentId;
+    expect(resolveReachableExternalServerUrl(environmentId, "http://localhost:3000/docs")).toBe(
+      "https://relay.example.com/api/preview/forward/3000/docs",
+    );
   });
 
   it("never gateway-encodes https loopback URLs", async () => {
