@@ -42,9 +42,18 @@ import {
   type PreviewAutomationWaitForInput,
   PreviewClearProfileError,
   type PreviewEvent,
+  type PreviewFindInPageInput,
+  PreviewFindInPageError,
+  type PreviewFindResult,
   type PreviewNavStatus,
+  PreviewScreenshotError,
+  type PreviewScreenshotInput,
+  type PreviewScreenshotResult,
   type PreviewSessionSnapshot,
+  type PreviewStopFindInPageInput,
   type PreviewViewportSetting,
+  PREVIEW_SCREENSHOT_MAX_BASE64_LENGTH,
+  PREVIEW_SCREENSHOT_MAX_BYTES,
   ThreadId,
   SERVER_BROWSER_AUTOMATION_CLIENT_ID,
   type PreviewAppearancePreference,
@@ -68,6 +77,7 @@ import { constVoid } from "effect/Function";
 import * as Layer from "effect/Layer";
 import * as Option from "effect/Option";
 import type * as Path from "effect/Path";
+import * as PubSub from "effect/PubSub";
 import * as Queue from "effect/Queue";
 import * as Schedule from "effect/Schedule";
 import * as Schema from "effect/Schema";
@@ -444,6 +454,22 @@ export class ServerBrowser extends Context.Service<
     }) => Effect.Effect<Option.Option<{ readonly path: string; readonly fileName: string }>>;
 
     readonly clearProfile: (profileId: string) => Effect.Effect<void, PreviewClearProfileError>;
+
+    readonly captureScreenshot: (
+      input: PreviewScreenshotInput,
+    ) => Effect.Effect<PreviewScreenshotResult, PreviewScreenshotError>;
+    readonly findInPage: (
+      input: PreviewFindInPageInput,
+    ) => Effect.Effect<PreviewFindResult, PreviewFindInPageError>;
+    readonly stopFindInPage: (
+      input: PreviewStopFindInPageInput,
+    ) => Effect.Effect<void, PreviewFindInPageError>;
+    readonly findResults: Stream.Stream<PreviewFindResult>;
+    readonly subscribeFindResults: Effect.Effect<
+      PubSub.Subscription<PreviewFindResult>,
+      never,
+      Scope.Scope
+    >;
 
     readonly profileReporter: Effect.Effect<ProfileReporter, never, Scope.Scope>;
   }
@@ -4335,9 +4361,128 @@ const make = Effect.gen(function* () {
       catch: (cause) => new PreviewClearProfileError({ profileId, cause }),
     });
 
+  const findResultsPubSub = yield* PubSub.unbounded<PreviewFindResult>();
+  const publishFindResult = (result: PreviewFindResult) =>
+    PubSub.publish(findResultsPubSub, result).pipe(Effect.asVoid);
+
+  const isServerBrowserOperationError = Schema.is(ServerBrowserPage.ServerBrowserOperationError);
+  const screenshotError = (cause: unknown): PreviewScreenshotError =>
+    isServerBrowserOperationError(cause) &&
+    /not producing (?:screenshot )?frames/i.test(cause.message)
+      ? new PreviewScreenshotError({ reason: "not-producing-frames", cause })
+      : new PreviewScreenshotError({ reason: "capture-failed", cause });
+  const screenshotSize = (data: string) => {
+    try {
+      const parsed = ServerBrowserPage.pngSize(data);
+      return parsed.width > 0 && parsed.height > 0 ? parsed : null;
+    } catch {
+      return null;
+    }
+  };
+
+  const captureScreenshot: ServerBrowser["Service"]["captureScreenshot"] = Effect.fn(
+    "ServerBrowser.captureScreenshot",
+  )(function* (input) {
+    const tab = yield* findTab(input.threadId, input.tabId).pipe(
+      Effect.mapError((cause) =>
+        isTabNotFound(cause)
+          ? new PreviewScreenshotError({ reason: "tab-not-found", cause })
+          : new PreviewScreenshotError({ reason: "capture-failed", cause }),
+      ),
+    );
+    const data = yield* Effect.tryPromise({
+      try: () =>
+        withScreencastsPaused(tab, () =>
+          ServerBrowserPage.captureViewport(tab.cdp, { format: "png" }),
+        ),
+      catch: screenshotError,
+    });
+    if (data.length > PREVIEW_SCREENSHOT_MAX_BASE64_LENGTH) {
+      return yield* new PreviewScreenshotError({ reason: "too-large" });
+    }
+    const bytes = Buffer.from(data, "base64");
+    if (bytes.length === 0) {
+      return yield* new PreviewScreenshotError({ reason: "capture-failed" });
+    }
+    if (bytes.length > PREVIEW_SCREENSHOT_MAX_BYTES) {
+      return yield* new PreviewScreenshotError({ reason: "too-large" });
+    }
+    const size = screenshotSize(data);
+    return {
+      data,
+      mimeType: "image/png" as const,
+      sizeBytes: bytes.length,
+      ...(size === null ? {} : { width: size.width, height: size.height }),
+    };
+  });
+
+  const findError = (cause: unknown): PreviewFindInPageError =>
+    isTabNotFound(cause)
+      ? new PreviewFindInPageError({ reason: "tab-not-found", cause })
+      : new PreviewFindInPageError({ reason: "find-failed", cause });
+
+  const findInPage: ServerBrowser["Service"]["findInPage"] = Effect.fn("ServerBrowser.findInPage")(
+    function* (input) {
+      const tab = yield* findTab(input.threadId, input.tabId).pipe(Effect.mapError(findError));
+      const raw = yield* Effect.promise(async () => {
+        let timer: ReturnType<typeof setTimeout> | undefined;
+        try {
+          return await Promise.race([
+            tab.page.evaluate(ServerBrowserPage.findInPageInDocument, {
+              text: input.text,
+              forward: input.forward,
+              newSession: input.newSession,
+            }) as Promise<unknown>,
+            new Promise<null>((resolve) => {
+              timer = setTimeout(() => resolve(null), 2_000);
+            }),
+          ]);
+        } catch {
+          return null;
+        } finally {
+          clearTimeout(timer);
+        }
+      });
+      const record = asRecord(raw);
+      const matchesValue = record?.matches;
+      const activeValue = record?.activeMatchOrdinal;
+      const matches =
+        typeof matchesValue === "number" && Number.isFinite(matchesValue)
+          ? Math.max(0, Math.floor(matchesValue))
+          : 0;
+      const activeMatchOrdinal =
+        matches > 0 && typeof activeValue === "number" && Number.isFinite(activeValue)
+          ? Math.min(matches, Math.max(1, Math.floor(activeValue)))
+          : 0;
+      const result: PreviewFindResult = {
+        threadId: input.threadId,
+        tabId: input.tabId,
+        activeMatchOrdinal,
+        matches,
+        finalUpdate: true,
+      };
+      yield* publishFindResult(result);
+      return result;
+    },
+  );
+
+  const stopFindInPage: ServerBrowser["Service"]["stopFindInPage"] = Effect.fn(
+    "ServerBrowser.stopFindInPage",
+  )(function* (input) {
+    const tab = yield* findTab(input.threadId, input.tabId).pipe(Effect.mapError(findError));
+    yield* Effect.promise(() =>
+      tab.page.evaluate(ServerBrowserPage.stopFindInPageInDocument).then(constVoid, constVoid),
+    );
+  });
+
   return ServerBrowser.of({
     attachViewer,
     clearProfile,
+    captureScreenshot,
+    findInPage,
+    stopFindInPage,
+    findResults: Stream.fromPubSub(findResultsPubSub),
+    subscribeFindResults: PubSub.subscribe(findResultsPubSub),
     profileReporter,
     openDownload,
     answerFileChooser,

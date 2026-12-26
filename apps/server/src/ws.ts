@@ -5427,7 +5427,11 @@ export const layerWsRpc = (
           [WS_METHODS.previewClearProfile]: (input) => serverBrowser.clearProfile(input.profileId),
           [WS_METHODS.previewReportProfiles]: (input) => reportProfiles(input),
           [WS_METHODS.previewReportStatus]: (input) => previewManager.reportStatus(input),
+          [WS_METHODS.previewCaptureScreenshot]: (input) => serverBrowser.captureScreenshot(input),
+          [WS_METHODS.previewFindInPage]: (input) => serverBrowser.findInPage(input),
+          [WS_METHODS.previewStopFindInPage]: (input) => serverBrowser.stopFindInPage(input),
           [WS_METHODS.subscribePreviewEvents]: (_input) => previewManager.events,
+          [WS_METHODS.subscribePreviewFindResults]: (_input) => serverBrowser.findResults,
           [WS_METHODS.subscribeHtmlPreviewTheme]: ({ threadId, theme }) =>
             threadViewers.watchPreviewTheme(threadId, theme),
           [WS_METHODS.deviceConfigure]: (input) => deviceService.configure(input),

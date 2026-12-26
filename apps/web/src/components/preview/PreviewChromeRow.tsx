@@ -40,6 +40,8 @@ interface Props {
   onOpenInBrowser?: (() => void) | undefined;
   onCapture?: ((record: boolean) => void) | undefined;
   captureDisabled?: boolean | undefined;
+  /** Server previews capture screenshots only; Shift-click recording stays desktop-only. */
+  captureRecords?: boolean | undefined;
   recording?: boolean | undefined;
   onPictureInPicture?: (() => void) | undefined;
   pictureInPicture?: boolean | undefined;
@@ -70,6 +72,7 @@ export function PreviewChromeRow({
   onOpenInBrowser,
   onCapture,
   captureDisabled,
+  captureRecords = true,
   recording,
   onPictureInPicture,
   pictureInPicture,
@@ -262,7 +265,13 @@ export function PreviewChromeRow({
                 disabled={captureDisabled}
               />
             }
-            label={recording ? gt`Stop recording` : gt`Screenshot · Shift-click to record`}
+            label={
+              recording
+                ? gt`Stop recording`
+                : captureRecords
+                  ? gt`Screenshot · Shift-click to record`
+                  : gt`Capture screenshot`
+            }
           >
             <Camera className={cn(recording && "text-destructive")} />
             {recording ? (

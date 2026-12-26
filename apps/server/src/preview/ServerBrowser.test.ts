@@ -12,6 +12,7 @@ import {
   PreviewTabId,
   ProviderInstanceId,
   ThreadId,
+  PREVIEW_SCREENSHOT_MAX_BASE64_LENGTH,
   type PreviewAutomationResizeResult,
   type PreviewAutomationSnapshot,
   type PreviewAutomationStatus,
@@ -4136,4 +4137,115 @@ it.live(
         expect(JSON.stringify(failure)).toMatch(/recorder|encoder/i);
       }),
     ).pipe(Effect.provide(layer)),
+);
+
+it.effect("captures a server tab's viewport as a PNG without browser chrome", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const cdp = contexts[0]!.sessions[0]!;
+      cdp.send.mockClear();
+      const result = yield* browser.captureScreenshot({
+        threadId: scope.thread.threadId,
+        tabId,
+      });
+      expect(result).toMatchObject({
+        mimeType: "image/png",
+        width: 1280,
+        height: 800,
+        sizeBytes: Buffer.from(PNG_HEADER, "base64").byteLength,
+      });
+      expect(result.data).toBe(PNG_HEADER);
+      const calls = cdp.send.mock.calls.filter(([method]) => method === "Page.captureScreenshot");
+      expect(calls).toHaveLength(1);
+      expect(calls[0]?.[1]).toEqual({ format: "png" });
+      expect(calls[0]?.[1]).not.toHaveProperty("clip");
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("rejects screenshots that are missing, frozen, or too large", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const cdp = contexts[0]!.sessions[0]!;
+      const send = cdp.send.getMockImplementation()!;
+
+      const missing = yield* browser
+        .captureScreenshot({ threadId: ThreadId.make("other-thread"), tabId })
+        .pipe(Effect.flip);
+      expect(missing).toMatchObject({ _tag: "PreviewScreenshotError", reason: "tab-not-found" });
+
+      cdp.send.mockImplementationOnce(async () => {
+        throw new ServerBrowserPage.ServerBrowserOperationError({
+          tag: "PreviewAutomationExecutionError",
+          message: "The browser is not producing screenshot frames.",
+        });
+      });
+      const frozen = yield* browser
+        .captureScreenshot({ threadId: scope.thread.threadId, tabId })
+        .pipe(Effect.flip);
+      expect(frozen).toMatchObject({
+        _tag: "PreviewScreenshotError",
+        reason: "not-producing-frames",
+      });
+
+      cdp.send.mockImplementation(async (method, input) => {
+        if (method === "Page.captureScreenshot") {
+          return { data: "A".repeat(PREVIEW_SCREENSHOT_MAX_BASE64_LENGTH + 4) };
+        }
+        return send(method, input);
+      });
+      const oversized = yield* browser
+        .captureScreenshot({ threadId: scope.thread.threadId, tabId })
+        .pipe(Effect.flip);
+      expect(oversized).toMatchObject({ _tag: "PreviewScreenshotError", reason: "too-large" });
+    }),
+  ).pipe(Effect.provide(layer)),
+);
+
+it.effect("finds in a server tab and publishes each result to subscribers", () =>
+  Effect.scoped(
+    Effect.gen(function* () {
+      const { browser, tabId } = yield* ready;
+      const page = contexts[0]!.page;
+      const evaluate = page.evaluate as unknown as ReturnType<typeof vi.fn>;
+      evaluate.mockImplementation(async (script: unknown, arg: unknown) => {
+        if (script === ServerBrowserPage.findInPageInDocument) {
+          expect(arg).toEqual({ text: "needle", forward: true, newSession: true });
+          return { activeMatchOrdinal: 2, matches: 5 };
+        }
+        return { url: "about:blank", title: "", loading: false, visibleText: "" };
+      });
+      const subscription = yield* browser.subscribeFindResults;
+      const result = yield* browser.findInPage({
+        threadId: scope.thread.threadId,
+        tabId,
+        text: "needle",
+        forward: true,
+        newSession: true,
+      });
+      expect(result).toEqual({
+        threadId: scope.thread.threadId,
+        tabId,
+        activeMatchOrdinal: 2,
+        matches: 5,
+        finalUpdate: true,
+      });
+      expect(yield* PubSub.take(subscription)).toEqual(result);
+
+      yield* browser.stopFindInPage({ threadId: scope.thread.threadId, tabId });
+      expect(evaluate).toHaveBeenCalledWith(ServerBrowserPage.stopFindInPageInDocument);
+      const missing = yield* browser
+        .findInPage({
+          threadId: ThreadId.make("other-thread"),
+          tabId,
+          text: "needle",
+          forward: true,
+          newSession: true,
+        })
+        .pipe(Effect.flip);
+      expect(missing).toMatchObject({ _tag: "PreviewFindInPageError", reason: "tab-not-found" });
+    }),
+  ).pipe(Effect.provide(layer)),
 );

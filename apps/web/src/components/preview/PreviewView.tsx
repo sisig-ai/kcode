@@ -93,6 +93,7 @@ import { PreviewFileNotShown, PreviewUnreachable } from "./PreviewUnreachable";
 import type { MessageResolver } from "~/i18n/messages";
 import { revealInFileExplorerLabel } from "./fileExplorerLabel";
 import { Badge } from "~/components/ui/badge";
+import { Button } from "~/components/ui/button";
 import { BrowserSurfaceSlot } from "~/browser/BrowserSurfaceSlot";
 import {
   alternatePreviewRuntime,
@@ -106,6 +107,7 @@ import { usePreviewSession } from "./usePreviewSession";
 import { ZoomIndicator } from "./ZoomIndicator";
 import { AgentBrowserCursor } from "./AgentBrowserCursor";
 import { PreviewFindBar } from "./PreviewFindBar";
+import { legacyDesktopTabMoveTarget, previewScreenshotFile } from "./previewViewLogic";
 import {
   findActiveBrowserRecordingRuntimeTabId,
   isBrowserRecordingStartCancelledError,
@@ -223,11 +225,17 @@ export function PreviewView({
   const environmentHttpBaseUrl = useEnvironmentHttpBaseUrl(threadRef.environmentId);
   const open = useAtomCommand(previewEnvironment.open);
   const closePreview = useAtomCommand(previewEnvironment.close, "preview close");
-  const environmentLabel = useEnvironment(threadRef.environmentId)?.label ?? null;
+  const environment = useEnvironment(threadRef.environmentId);
+  const environmentLabel = environment?.label ?? null;
+  const previewCapabilities = environment?.serverConfig?.environment.capabilities;
   const primaryEnvironmentId = usePrimaryEnvironmentId();
   const serverBrowser = useEnvironmentSupportsServerBrowser(threadRef.environmentId);
   const desktopLoadsLoopback = useDesktopLoadsLoopback(threadRef.environmentId);
   const adjust = useAtomCommand(previewEnvironment.adjust, "preview appearance or zoom");
+  const captureServerScreenshot = useAtomCommand(
+    previewEnvironment.captureScreenshot,
+    "preview screenshot",
+  );
 
   usePreviewSession(threadRef);
 
@@ -408,19 +416,76 @@ export function PreviewView({
     if (next !== serverZoomFactor) void adjustServerTab({ zoomFactor: next });
   };
 
+  const canServerScreenshot =
+    isServerTab &&
+    serverBrowser &&
+    previewCapabilities?.previewScreenshot === true &&
+    !showEmptyState;
   const canFindInPage =
-    previewBridge !== null &&
-    runtimeTabId !== null &&
-    desktopOverlay !== null &&
-    !isServerTab &&
-    !showEmptyState &&
-    !isUnreachable;
+    (isServerTab &&
+      runtimeTabId !== null &&
+      serverBrowser &&
+      previewCapabilities?.previewFindInPage === true &&
+      !showEmptyState &&
+      !isUnreachable) ||
+    (previewBridge !== null &&
+      runtimeTabId !== null &&
+      desktopOverlay !== null &&
+      !isServerTab &&
+      !showEmptyState &&
+      !isUnreachable);
   const handleFind = () => {
     if (!canFindInPage) {
       toastManager.add({ type: "info", title: gt`Find on page isn't available for this page` });
       return;
     }
     setFind((previous) => ({ tabId: runtimeTabId, requestId: (previous?.requestId ?? 0) + 1 }));
+  };
+
+  const handleServerScreenshot = async () => {
+    if (!tabId || !isServerTab) return;
+    const outcome = await captureServerScreenshot({
+      environmentId: threadRef.environmentId,
+      input: { threadId: threadRef.threadId, tabId },
+    });
+    if (outcome._tag === "Failure") {
+      if (isAtomCommandInterrupted(outcome)) return;
+      const error = squashAtomCommandFailure(outcome);
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to capture screenshot`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+      });
+      return;
+    }
+    try {
+      const file = previewScreenshotFile(tabId, outcome.value);
+      await readComposerImageBytes(file);
+      const staging = composerRef?.current?.attachFilesToThread(threadRef, [file]);
+      if (!staging) {
+        toastManager.add({
+          type: "error",
+          title: gt`Unable to add to chat`,
+          description: gt`Open the chat this capture came from and try again.`,
+        });
+        return;
+      }
+      if (!(await staging)) {
+        toastManager.add({
+          type: "error",
+          title: gt`Unable to add to chat`,
+          description: gt`The chat isn't ready to accept input right now.`,
+        });
+        return;
+      }
+      toastManager.add({ type: "success", title: gt`Screenshot attached to chat` });
+    } catch (error) {
+      toastManager.add({
+        type: "error",
+        title: gt`Unable to attach screenshot to chat`,
+        description: thrownErrorMessage(error, messages) ?? gt`An error occurred.`,
+      });
+    }
   };
 
   // Otherwise focus falls to the body and the next find shortcut misses the preview.
@@ -482,13 +547,19 @@ export function PreviewView({
     void localApi.shell.openExternal(externalUrl).catch(() => undefined);
   };
 
-  const moveTarget = alternatePreviewRuntime(
-    threadRef.environmentId,
-    primaryEnvironmentId,
+  const legacyDesktopTabFallback = legacyDesktopTabMoveTarget({
+    hasPreviewBridge: previewBridge !== null,
     serverBrowser,
-    desktopLoadsLoopback,
     snapshot,
-  );
+  });
+  const moveTarget =
+    alternatePreviewRuntime(
+      threadRef.environmentId,
+      primaryEnvironmentId,
+      serverBrowser,
+      desktopLoadsLoopback,
+      snapshot,
+    ) ?? legacyDesktopTabFallback;
   const moveLabel =
     moveTarget === "server"
       ? environmentLabel === null
@@ -554,7 +625,9 @@ export function PreviewView({
               toggleNativePictureInPicture: () => handleNativePictureInPicture(),
               ...(canFindInPage ? { find: handleFind } : {}),
             }
-          : {}),
+          : canFindInPage
+            ? { find: handleFind }
+            : {}),
       }
     : previewBridge
       ? {
@@ -984,6 +1057,7 @@ export function PreviewView({
           tabId={find.tabId}
           focusRequestId={find.requestId}
           onClose={closeFind}
+          {...(isServerTab && tabId ? { server: { threadRef, previewTabId: tabId } } : {})}
         />
       ) : null}
     </>
@@ -1018,8 +1092,15 @@ export function PreviewView({
         onStopLoading={handleStopLoading}
         onSubmit={(next) => void handleSubmitUrl(next)}
         onOpenInBrowser={tabId ? handleOpenInBrowser : undefined}
-        onCapture={previewBridge && tabId && !isServerTab ? handleCapture : undefined}
-        captureDisabled={!desktopOverlay || isUnreachable}
+        onCapture={
+          previewBridge && tabId && !isServerTab
+            ? handleCapture
+            : canServerScreenshot && tabId
+              ? () => void handleServerScreenshot()
+              : undefined
+        }
+        captureDisabled={isServerTab ? isUnreachable : !desktopOverlay || isUnreachable}
+        captureRecords={!isServerTab}
         recording={recordingRuntimeTabId !== null}
         onPictureInPicture={
           tabId && (isServerTab || previewBridge) ? handlePictureInPicture : undefined
@@ -1137,10 +1218,15 @@ export function PreviewView({
               {pageOverlays}
             </BrowserSurfaceSlot>
           ) : (
-            <div className="flex h-full items-center justify-center p-8 text-center">
+            <div className="flex h-full flex-col items-center justify-center gap-3 p-8 text-center">
               <p className="max-w-sm text-sm text-muted-foreground">
                 <T>This tab is open in the KCode desktop app.</T>
               </p>
+              {legacyDesktopTabFallback === "server" && moveTarget === "server" ? (
+                <Button size="sm" variant="outline" onClick={() => void handleMoveTab()}>
+                  {moveLabel}
+                </Button>
+              ) : null}
             </div>
           )
         ) : null}

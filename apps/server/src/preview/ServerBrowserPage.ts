@@ -480,7 +480,7 @@ const maskTree = (tree: string, dotted: RegExp) =>
     .join("\n");
 
 /** Chromium sizes the capture, so the reported size is read from the PNG header. */
-const pngSize = (base64: string) => {
+export const pngSize = (base64: string) => {
   const header = Buffer.from(base64.slice(0, 32), "base64");
   return { width: header.readUInt32BE(16), height: header.readUInt32BE(20) };
 };
@@ -680,6 +680,233 @@ export const captureViewport = async (
   } finally {
     clearTimeout(shrinkTimer);
   }
+};
+
+export interface PreviewFindPageInput {
+  readonly text: string;
+  readonly forward: boolean;
+  readonly newSession: boolean;
+}
+
+export interface PreviewFindPageResult {
+  readonly activeMatchOrdinal: number;
+  readonly matches: number;
+}
+
+interface FindNodeLike {
+  readonly nodeType: number;
+  readonly nodeValue: string | null;
+  readonly parentElement: FindElementLike | null;
+  readonly isConnected?: boolean;
+}
+
+interface FindElementLike {
+  readonly tagName?: string;
+  readonly parentElement: FindElementLike | null;
+  readonly isConnected?: boolean;
+  scrollIntoView?: (options?: { readonly block?: string; readonly inline?: string }) => void;
+  appendChild?: (child: unknown) => void;
+  remove?: () => void;
+}
+
+interface FindRangeLike {
+  setStart: (node: unknown, offset: number) => void;
+  setEnd: (node: unknown, offset: number) => void;
+  readonly startContainer: FindNodeLike;
+  readonly startOffset: number;
+  readonly endOffset: number;
+  comparePoint: (node: unknown, offset: number) => number;
+}
+
+interface FindSelectionLike {
+  readonly rangeCount: number;
+  getRangeAt: (index: number) => FindRangeLike;
+  removeAllRanges: () => void;
+  addRange: (range: FindRangeLike) => void;
+}
+
+interface FindTreeWalkerLike {
+  nextNode: () => FindNodeLike | null;
+}
+
+interface FindStyleLike {
+  textContent: string | null;
+  remove: () => void;
+}
+
+interface FindDocumentLike {
+  readonly body: unknown | null;
+  readonly head: FindElementLike | null;
+  readonly documentElement: FindElementLike | null;
+  getSelection: () => FindSelectionLike | null;
+  createRange: () => FindRangeLike;
+  createTreeWalker: (root: unknown, whatToShow: number) => FindTreeWalkerLike;
+  createElement: (tagName: string) => FindStyleLike & FindElementLike;
+  getElementById: (id: string) => FindStyleLike | null;
+}
+
+interface FindState {
+  readonly text: string;
+  readonly ranges: ReadonlyArray<FindRangeLike>;
+  readonly activeIndex: number;
+  readonly usedSelection: boolean;
+}
+
+interface FindGlobalLike {
+  readonly document?: FindDocumentLike;
+  readonly CSS?: {
+    readonly highlights?: {
+      readonly set: (name: string, highlight: unknown) => void;
+      readonly delete: (name: string) => void;
+    };
+  };
+  readonly Highlight?: new (...ranges: ReadonlyArray<FindRangeLike>) => unknown;
+  __kcodeFindInPage?: FindState | undefined;
+}
+
+/**
+ * Runs in the page's main world; input arrives as an evaluate argument so page text is never code.
+ * Search state lives on the current document, so navigation clears both matches and highlights.
+ * This function is serialized into the page, so every constant it uses lives inside it.
+ */
+export const findInPageInDocument = (input: PreviewFindPageInput): PreviewFindPageResult => {
+  const styleId = "kcode-find-highlight-style";
+  const allHighlight = "kcode-find-all";
+  const activeHighlight = "kcode-find-active";
+  const highlightCss =
+    "::highlight(kcode-find-all) { background-color: rgba(255, 213, 0, 0.55); color: inherit; } ::highlight(kcode-find-active) { background-color: rgba(255, 145, 0, 0.85); color: inherit; }";
+  const g = globalThis as unknown as FindGlobalLike;
+  const doc = g.document;
+  const zero: PreviewFindPageResult = { activeMatchOrdinal: 0, matches: 0 };
+  if (!doc || !doc.body || typeof doc.createRange !== "function") return zero;
+  const query = typeof input.text === "string" ? input.text : "";
+  if (query.length === 0) return zero;
+  const needle = query.toLowerCase();
+  const state = g.__kcodeFindInPage;
+  const clearHighlights = () => {
+    g.CSS?.highlights?.delete(allHighlight);
+    g.CSS?.highlights?.delete(activeHighlight);
+    const style = doc.getElementById?.(styleId);
+    if (style && typeof style.remove === "function") style.remove();
+  };
+  const reused =
+    !input.newSession &&
+    state !== undefined &&
+    state.text === query &&
+    state.ranges.length > 0 &&
+    state.ranges[0]!.startContainer.isConnected !== false;
+  let ranges: Array<FindRangeLike> = [];
+  let activeIndex = 0;
+  if (reused && state) {
+    ranges = [...state.ranges];
+    activeIndex = (state.activeIndex + (input.forward ? 1 : -1) + ranges.length) % ranges.length;
+  } else {
+    const walker = doc.createTreeWalker(doc.body, 4);
+    const skipped = (node: FindNodeLike) => {
+      let element = node.parentElement;
+      while (element) {
+        const tag = (element.tagName ?? "").toUpperCase();
+        if (
+          tag === "SCRIPT" ||
+          tag === "STYLE" ||
+          tag === "NOSCRIPT" ||
+          tag === "TEMPLATE" ||
+          tag === "TEXTAREA"
+        )
+          return true;
+        element = element.parentElement;
+      }
+      return false;
+    };
+    let node = walker.nextNode();
+    while (node && ranges.length < 500) {
+      const value = node.nodeValue ?? "";
+      if (!skipped(node)) {
+        const lower = value.toLowerCase();
+        let from = 0;
+        while (ranges.length < 500) {
+          const at = lower.indexOf(needle, from);
+          if (at < 0) break;
+          const range = doc.createRange();
+          range.setStart(node, at);
+          range.setEnd(node, at + needle.length);
+          ranges.push(range);
+          from = at + needle.length;
+        }
+      }
+      node = walker.nextNode();
+    }
+    if (ranges.length === 0) {
+      clearHighlights();
+      g.__kcodeFindInPage = undefined;
+      return zero;
+    }
+    if (input.newSession) {
+      try {
+        const selection = doc.getSelection?.();
+        if (selection && selection.rangeCount > 0) {
+          const selectionRange = selection.getRangeAt(0);
+          const after = ranges.findIndex(
+            (range) => selectionRange.comparePoint(range.startContainer, range.startOffset) === 1,
+          );
+          if (after >= 0) activeIndex = after;
+        }
+      } catch {}
+    }
+  }
+  const highlights = g.CSS?.highlights;
+  const HighlightCtor = g.Highlight;
+  let usedSelection = false;
+  if (highlights && typeof HighlightCtor === "function") {
+    highlights.set(allHighlight, new HighlightCtor(...ranges));
+    highlights.set(activeHighlight, new HighlightCtor(ranges[activeIndex]!));
+  } else {
+    try {
+      const selection = doc.getSelection?.();
+      if (selection) {
+        selection.removeAllRanges();
+        selection.addRange(ranges[activeIndex]!);
+        usedSelection = true;
+      }
+    } catch {}
+  }
+  if (!doc.getElementById?.(styleId)) {
+    try {
+      const style = doc.createElement("style");
+      style.textContent = highlightCss;
+      const container = doc.head ?? doc.documentElement;
+      if (container && typeof container.appendChild === "function") container.appendChild(style);
+    } catch {}
+  }
+  try {
+    const parent = ranges[activeIndex]!.startContainer.parentElement;
+    if (parent && typeof parent.scrollIntoView === "function")
+      parent.scrollIntoView({ block: "center", inline: "nearest" });
+  } catch {}
+  g.__kcodeFindInPage = {
+    text: query,
+    ranges,
+    activeIndex,
+    usedSelection,
+  };
+  return { activeMatchOrdinal: activeIndex + 1, matches: ranges.length };
+};
+
+export const stopFindInPageInDocument = (): void => {
+  const styleId = "kcode-find-highlight-style";
+  const g = globalThis as unknown as FindGlobalLike;
+  const doc = g.document;
+  const state = g.__kcodeFindInPage;
+  g.CSS?.highlights?.delete("kcode-find-all");
+  g.CSS?.highlights?.delete("kcode-find-active");
+  const style = doc?.getElementById?.(styleId);
+  if (style && typeof style.remove === "function") style.remove();
+  if (state?.usedSelection) {
+    try {
+      doc?.getSelection?.()?.removeAllRanges?.();
+    } catch {}
+  }
+  g.__kcodeFindInPage = undefined;
 };
 
 export const captureFinalRecordingFrame = (cdp: CDPSession, quality: number) =>

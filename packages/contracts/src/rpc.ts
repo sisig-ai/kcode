@@ -546,6 +546,13 @@ import {
   PreviewResizeInput,
   PreviewAdjustInput,
   PreviewSessionSnapshot,
+  PreviewScreenshotInput,
+  PreviewScreenshotResult,
+  PreviewScreenshotError,
+  PreviewFindInPageInput,
+  PreviewStopFindInPageInput,
+  PreviewFindResult,
+  PreviewFindInPageError,
 } from "./preview.ts";
 import {
   DeviceActionInput,
@@ -886,6 +893,9 @@ export const WS_METHODS = {
   previewClearProfile: "preview.clearProfile",
   previewReportProfiles: "preview.reportProfiles",
   previewReportStatus: "preview.reportStatus",
+  previewCaptureScreenshot: "preview.captureScreenshot",
+  previewFindInPage: "preview.findInPage",
+  previewStopFindInPage: "preview.stopFindInPage",
   previewStopLocalServer: "preview.stopLocalServer",
 
   deviceConfigure: "device.configure",
@@ -1076,6 +1086,7 @@ export const WS_METHODS = {
   worktreeSetupCancel: "worktreeSetup.cancel",
   subscribeTerminalMetadata: "subscribeTerminalMetadata",
   subscribePreviewEvents: "subscribePreviewEvents",
+  subscribePreviewFindResults: "subscribePreviewFindResults",
   subscribeHtmlPreviewTheme: "subscribeHtmlPreviewTheme",
   subscribeDiscoveredLocalServers: "subscribeDiscoveredLocalServers",
   subscribeDeviceState: "subscribeDeviceState",
@@ -3039,9 +3050,33 @@ const WsPreviewReportStatusRpc = Rpc.make(WS_METHODS.previewReportStatus, {
   error: Schema.Union([PreviewError, EnvironmentAuthorizationError]),
 });
 
+const WsPreviewCaptureScreenshotRpc = Rpc.make(WS_METHODS.previewCaptureScreenshot, {
+  payload: PreviewScreenshotInput,
+  success: PreviewScreenshotResult,
+  error: Schema.Union([PreviewScreenshotError, EnvironmentAuthorizationError]),
+});
+
+const WsPreviewFindInPageRpc = Rpc.make(WS_METHODS.previewFindInPage, {
+  payload: PreviewFindInPageInput,
+  success: PreviewFindResult,
+  error: Schema.Union([PreviewFindInPageError, EnvironmentAuthorizationError]),
+});
+
+const WsPreviewStopFindInPageRpc = Rpc.make(WS_METHODS.previewStopFindInPage, {
+  payload: PreviewStopFindInPageInput,
+  error: Schema.Union([PreviewFindInPageError, EnvironmentAuthorizationError]),
+});
+
 const WsSubscribePreviewEventsRpc = Rpc.make(WS_METHODS.subscribePreviewEvents, {
   payload: Schema.Struct({}),
   success: PreviewEvent,
+  error: EnvironmentAuthorizationError,
+  stream: true,
+});
+
+const WsSubscribePreviewFindResultsRpc = Rpc.make(WS_METHODS.subscribePreviewFindResults, {
+  payload: Schema.Struct({}),
+  success: PreviewFindResult,
   error: EnvironmentAuthorizationError,
   stream: true,
 });
@@ -3926,7 +3961,11 @@ export const WsRpcGroup = RpcGroup.make(
   WsPreviewClearProfileRpc,
   WsPreviewReportProfilesRpc,
   WsPreviewReportStatusRpc,
+  WsPreviewCaptureScreenshotRpc,
+  WsPreviewFindInPageRpc,
+  WsPreviewStopFindInPageRpc,
   WsSubscribePreviewEventsRpc,
+  WsSubscribePreviewFindResultsRpc,
   WsSubscribeHtmlPreviewThemeRpc,
   WsPreviewStopLocalServerRpc,
   WsSubscribeDiscoveredLocalServersRpc,

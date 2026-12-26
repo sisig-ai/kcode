@@ -16,6 +16,7 @@ import {
   TurnItemId,
   AuthOrchestrationOperateScope,
   AuthOrchestrationReadScope,
+  AuthPreviewOperateScope,
   AuthSourceControlWriteScope,
   AuthTerminalReadScope,
   AuthTerminalOperateScope,
@@ -196,6 +197,19 @@ describe("RPC authorization scopes", () => {
     ]) {
       expect(requiredScopeForRpcMethod(method)).toBe(AuthOrchestrationOperateScope);
     }
+  });
+
+  it("requires preview operate scope to operate server preview tabs", () => {
+    for (const method of [
+      WS_METHODS.previewCaptureScreenshot,
+      WS_METHODS.previewFindInPage,
+      WS_METHODS.previewStopFindInPage,
+    ]) {
+      expect(requiredScopeForRpcMethod(method)).toBe(AuthPreviewOperateScope);
+    }
+    expect(requiredScopeForRpcMethod(WS_METHODS.subscribePreviewFindResults)).toBe(
+      AuthOrchestrationReadScope,
+    );
   });
 });
 

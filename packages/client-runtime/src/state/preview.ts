@@ -60,6 +60,13 @@ export function createPreviewEnvironmentAtoms<R, E>(
       // Stream atoms publish only the last value per chunk; every preview event must arrive.
       transform: (stream) => stream.pipe(Stream.rechunk(1)),
     }),
+    findResults: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
+      label: "environment-data:preview:find-results",
+      tag: WS_METHODS.subscribePreviewFindResults,
+      // Stream atoms publish only the last value per chunk; every find update must arrive.
+      idleTtlMs: 0,
+      transform: (stream) => stream.pipe(Stream.rechunk(1)),
+    }),
     discoveredServers: createEnvironmentRpcSubscriptionAtomFamily(runtime, {
       label: "environment-data:preview:discovered-servers",
       tag: WS_METHODS.subscribeDiscoveredLocalServers,
@@ -113,6 +120,23 @@ export function createPreviewEnvironmentAtoms<R, E>(
         key: ({ environmentId, input }) =>
           JSON.stringify([environmentId, input.threadId, input.tabId]),
       },
+    }),
+    captureScreenshot: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:capture-screenshot",
+      tag: WS_METHODS.previewCaptureScreenshot,
+    }),
+    findInPage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:find-in-page",
+      tag: WS_METHODS.previewFindInPage,
+      concurrency: {
+        mode: "latest",
+        key: ({ environmentId, input }) =>
+          JSON.stringify([environmentId, input.threadId, input.tabId]),
+      },
+    }),
+    stopFindInPage: createEnvironmentRpcCommand(runtime, {
+      label: "environment-data:preview:stop-find-in-page",
+      tag: WS_METHODS.previewStopFindInPage,
     }),
   };
 }

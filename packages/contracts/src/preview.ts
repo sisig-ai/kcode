@@ -272,6 +272,93 @@ export const PreviewListResult = Schema.Struct({
 });
 export type PreviewListResult = typeof PreviewListResult.Type;
 
+export const PREVIEW_SCREENSHOT_MAX_BYTES = 20 * 1024 * 1024;
+export const PREVIEW_SCREENSHOT_MAX_BASE64_LENGTH = Math.ceil(PREVIEW_SCREENSHOT_MAX_BYTES / 3) * 4;
+
+export const PreviewScreenshotInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+});
+export type PreviewScreenshotInput = typeof PreviewScreenshotInput.Type;
+
+export const PreviewScreenshotResult = Schema.Struct({
+  data: Schema.String.check(Schema.isMaxLength(PREVIEW_SCREENSHOT_MAX_BASE64_LENGTH)),
+  mimeType: Schema.Literal("image/png"),
+  width: Schema.optional(NonNegativeInt),
+  height: Schema.optional(NonNegativeInt),
+  sizeBytes: NonNegativeInt,
+});
+export type PreviewScreenshotResult = typeof PreviewScreenshotResult.Type;
+
+export const PREVIEW_FIND_TEXT_MAX_LENGTH = 1024;
+
+export const PreviewFindInPageInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  text: Schema.String.check(Schema.isMaxLength(PREVIEW_FIND_TEXT_MAX_LENGTH)),
+  forward: Schema.Boolean,
+  newSession: Schema.Boolean,
+});
+export type PreviewFindInPageInput = typeof PreviewFindInPageInput.Type;
+
+export const PreviewStopFindInPageInput = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+});
+export type PreviewStopFindInPageInput = typeof PreviewStopFindInPageInput.Type;
+
+export const PreviewFindResult = Schema.Struct({
+  threadId: ThreadId,
+  tabId: PreviewTabId,
+  activeMatchOrdinal: NonNegativeInt,
+  matches: NonNegativeInt,
+  finalUpdate: Schema.Boolean,
+});
+export type PreviewFindResult = typeof PreviewFindResult.Type;
+
+export class PreviewScreenshotError extends Schema.TaggedError<PreviewScreenshotError>()(
+  "PreviewScreenshotError",
+  {
+    reason: Schema.Literals([
+      "tab-not-found",
+      "not-producing-frames",
+      "too-large",
+      "capture-failed",
+    ]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message() {
+    switch (this.reason) {
+      case "tab-not-found":
+        return "The server preview tab does not exist.";
+      case "not-producing-frames":
+        return "The page is not producing screenshot frames. Show or restore it, then try again.";
+      case "too-large":
+        return "The screenshot is larger than the attachment limit.";
+      case "capture-failed":
+        return "The server could not capture a screenshot of this tab.";
+    }
+  }
+}
+
+export class PreviewFindInPageError extends Schema.TaggedError<PreviewFindInPageError>()(
+  "PreviewFindInPageError",
+  {
+    reason: Schema.Literals(["tab-not-found", "find-failed"]),
+    cause: Schema.optional(Schema.Defect()),
+  },
+) {
+  override get message() {
+    switch (this.reason) {
+      case "tab-not-found":
+        return "The server preview tab does not exist.";
+      case "find-failed":
+        return "The server could not search this page.";
+    }
+  }
+}
+
 const PreviewEventBaseSchema = Schema.Struct({
   threadId: TrimmedNonEmptyString,
   tabId: PreviewTabId,

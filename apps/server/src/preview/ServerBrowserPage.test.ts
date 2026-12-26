@@ -719,3 +719,80 @@ describe("recording encoder cursor", () => {
     expect(at(now, "ring")).toBe(80);
   });
 });
+
+describe("server browser find in page", () => {
+  let browser: Browser;
+  let context: BrowserContext;
+  let page: Page;
+
+  beforeAll(async () => {
+    browser = await chromium.launch({ headless: true });
+  });
+  afterAll(async () => {
+    await browser?.close();
+  });
+  beforeEach(async () => {
+    context = await browser.newContext();
+    page = await context.newPage();
+  });
+  afterEach(async () => {
+    await context.close();
+  });
+
+  it("counts matches, steps forward and backward, and clears highlights on stop", async () => {
+    await page.setContent("<p>needle one needle two needle three</p>");
+    const search = (forward: boolean, newSession: boolean) =>
+      page.evaluate(ServerBrowserPage.findInPageInDocument, {
+        text: "needle",
+        forward,
+        newSession,
+      });
+
+    expect(await search(true, true)).toEqual({ activeMatchOrdinal: 1, matches: 3 });
+    expect(await page.evaluate("CSS.highlights.has('kcode-find-all')")).toBe(true);
+    expect(await search(true, false)).toEqual({ activeMatchOrdinal: 2, matches: 3 });
+    expect(await search(false, false)).toEqual({ activeMatchOrdinal: 1, matches: 3 });
+    expect(await search(false, false)).toEqual({ activeMatchOrdinal: 3, matches: 3 });
+
+    await page.evaluate(ServerBrowserPage.stopFindInPageInDocument);
+    expect(await page.evaluate("CSS.highlights.has('kcode-find-all')")).toBe(false);
+    expect(await page.evaluate("CSS.highlights.has('kcode-find-active')")).toBe(false);
+    expect(await page.evaluate("document.getElementById('kcode-find-highlight-style')")).toBeNull();
+  });
+
+  it("starts a new session after the current selection and treats the query literally", async () => {
+    await page.setContent("<p>needle one needle two needle three</p>");
+    await page.evaluate(`(() => {
+      const text = document.querySelector("p").firstChild;
+      const range = document.createRange();
+      range.setStart(text, 0);
+      range.setEnd(text, 6);
+      const selection = getSelection();
+      selection.removeAllRanges();
+      selection.addRange(range);
+    })()`);
+    expect(
+      await page.evaluate(ServerBrowserPage.findInPageInDocument, {
+        text: "needle",
+        forward: true,
+        newSession: true,
+      }),
+    ).toEqual({ activeMatchOrdinal: 2, matches: 3 });
+
+    await page.setContent("<p>axb a.b a+b</p>");
+    expect(
+      await page.evaluate(ServerBrowserPage.findInPageInDocument, {
+        text: "a.b",
+        forward: true,
+        newSession: true,
+      }),
+    ).toEqual({ activeMatchOrdinal: 1, matches: 1 });
+    expect(
+      await page.evaluate(ServerBrowserPage.findInPageInDocument, {
+        text: "missing",
+        forward: true,
+        newSession: true,
+      }),
+    ).toEqual({ activeMatchOrdinal: 0, matches: 0 });
+  });
+});
