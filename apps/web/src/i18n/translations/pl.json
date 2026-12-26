@@ -7097,6 +7097,7 @@
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "Wybierz aktywny serwer lokalny, aby otworzyć go w tej karcie przeglądarki.",
   "82a3655f3ffa775f": "Wyszukiwanie jest niedostępne, gdy agent korzysta z tego podglądu.",
+  "0f7aa5175a9e023e": "Inny widz rozpoczął nowe wyszukiwanie w tym podglądzie. Wpisz w polu wyszukiwania, aby wyszukać ponownie.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "Nowy terminal",
   "455cb08bf8dff9c6": "Wartość",
@@ -22785,6 +22786,8 @@
     ["port"],
     " działa na innym komputerze, a przekierowanie portów nie jest dla niego teraz dostępne."
   ],
+  "5a0b8a87fd73842c": "Otwarto przez bramę KCode",
+  "05fcb6dcab86c919": "Strony ładujące pliki ze ścieżek od katalogu głównego mogą nie wyświetlać się tutaj. Dla takich stron użyj podglądu w aplikacji.",
   "d59f43c16eeb635a": "Zatwierdzenie dostępu aplikacji",
   "d5a157cc8a5c372f": "potwierdzenie aplikacja desktopowa wyjście bezpośrednie przytrzymaj podwójne kliknięcie naciśnij dwukrotnie",
   "d5a3e620a8c7c609": [

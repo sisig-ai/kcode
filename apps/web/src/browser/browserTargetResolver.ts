@@ -27,6 +27,15 @@ export { normalizeHostname, isLocalLoopbackHost } from "@kcode/shared/hostClassi
 
 const PREVIEW_GATEWAY_ROUTE_PREFIX = "/api/preview/forward";
 
+/** Whether a URL targets the loopback preview gateway, which forwards only HTTP paths. */
+export const isPreviewGatewayUrl = (url: string): boolean => {
+  try {
+    return new URL(url).pathname.includes(`${PREVIEW_GATEWAY_ROUTE_PREFIX}/`);
+  } catch {
+    return false;
+  }
+};
+
 const readEnvironmentUrl = (environmentId: EnvironmentId): URL => {
   const connection = readPreparedConnection(environmentId);
   if (!connection) throw new Error(`Environment ${environmentId} is not connected.`);
@@ -105,7 +114,7 @@ const resolveEnvironmentPortTarget = (
 ): PreviewUrlResolution => {
   if (isPeerLinkProxyUrl(environmentUrl.href) || !isPrivateNetworkHost(environmentUrl.hostname)) {
     throw new Error(
-      "This environment port needs the planned authenticated preview gateway; its server address is not directly private-network reachable.",
+      "This environment's port cannot be reached from here. Open it in the in-app preview instead.",
     );
   }
   const protocol = target.protocol ?? "http";
@@ -200,13 +209,8 @@ export const resolveDiscoveredServerUrl = (environmentId: EnvironmentId, rawUrl:
 
 /**
  * The URL for the system browser. On the web, loopback URLs go through the environment's preview
- * gateway when eligible. Falls back to the raw URL when unreachable, so opening it should use
- * `resolveReachableExternalServerUrl`.
+ * gateway when eligible; throws when this machine has no route to the environment's loopback.
  */
-export const resolveExternalServerUrl = (environmentId: EnvironmentId, rawUrl: string): string =>
-  resolveLoopbackUrl(environmentId, rawUrl, false, true);
-
-/** Like `resolveExternalServerUrl`, but throws when this machine has no route to the environment's loopback. */
 export const resolveReachableExternalServerUrl = (
   environmentId: EnvironmentId,
   rawUrl: string,

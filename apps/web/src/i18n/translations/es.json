@@ -6685,6 +6685,7 @@
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "Selecciona un servidor local activo para abrirlo en esta pestaña del navegador.",
   "82a3655f3ffa775f": "La búsqueda no está disponible mientras un agente usa esta vista previa.",
+  "0f7aa5175a9e023e": "Otro visor inició una nueva búsqueda en esta vista previa. Escribe en el cuadro de búsqueda para volver a buscar.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "Nueva terminal",
   "455cb08bf8dff9c6": "Valor",
@@ -21281,6 +21282,8 @@
     ["port"],
     " se ejecuta en otro equipo y el reenvío de puertos no está disponible para él ahora."
   ],
+  "5a0b8a87fd73842c": "Abierto a través de la puerta de enlace de KCode",
+  "05fcb6dcab86c919": "Las páginas que cargan archivos con rutas desde la raíz pueden no mostrarse aquí. Usa la vista previa integrada para esas páginas.",
   "d59f43c16eeb635a": "Aprobación de acceso de app",
   "d5a157cc8a5c372f": "confirmación app de escritorio salir directo mantener doble clic pulsar dos veces",
   "d5a3e620a8c7c609": [

@@ -6699,6 +6699,7 @@
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "Wähle einen laufenden lokalen Server, um ihn in diesem Browser-Tab zu öffnen.",
   "82a3655f3ffa775f": "Die Suche ist nicht verfügbar, während ein Agent diese Vorschau verwendet.",
+  "0f7aa5175a9e023e": "Ein anderer Betrachter hat in dieser Vorschau eine neue Suche gestartet. Tippe in das Suchfeld, um erneut zu suchen.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "Neues Terminal",
   "455cb08bf8dff9c6": "Wert",
@@ -21322,6 +21323,8 @@
     ["port"],
     " läuft auf einem anderen Rechner, und Portweiterleitung ist dafür gerade nicht verfügbar."
   ],
+  "5a0b8a87fd73842c": "Über das KCode-Gateway geöffnet",
+  "05fcb6dcab86c919": "Seiten, die Dateien über Pfade ab der Wurzel laden, werden hier möglicherweise nicht angezeigt. Verwende für solche Seiten die In-App-Vorschau.",
   "d59f43c16eeb635a": "Genehmigung des App-Zugriffs",
   "d5a157cc8a5c372f": "bestätigung desktop app beenden direkt halten doppelklick zweimal drücken",
   "d5a3e620a8c7c609": [

@@ -6619,6 +6619,7 @@
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "Select a live local server to open it in this browser tab.",
   "82a3655f3ffa775f": "Search is unavailable while an agent is using this preview.",
+  "0f7aa5175a9e023e": "Another viewer started a new search in this preview. Type in the find box to search again.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "New Terminal",
   "455cb08bf8dff9c6": "Value",
@@ -21022,6 +21023,8 @@
     ["port"],
     " runs on another machine, and port forwarding isn't available for it right now."
   ],
+  "5a0b8a87fd73842c": "Opened through the KCode gateway",
+  "05fcb6dcab86c919": "Pages that load root-relative files may not display here. Use the in-app preview for those.",
   "d59f43c16eeb635a": "App access approval",
   "d5a157cc8a5c372f": "confirmation desktop app exit direct hold double click press twice",
   "d5a3e620a8c7c609": [

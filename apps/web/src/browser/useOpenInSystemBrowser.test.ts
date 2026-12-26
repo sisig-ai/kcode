@@ -1,6 +1,27 @@
 import { describe, expect, it } from "vite-plus/test";
 
-import { loopbackWebPort, prefersInAppPreviewForLoopbackLink } from "./useOpenInSystemBrowser";
+import {
+  isPreviewGatewayUrl,
+  loopbackWebPort,
+  prefersInAppPreviewForLoopbackLink,
+} from "./useOpenInSystemBrowser";
+
+describe("preview gateway URLs", () => {
+  it("recognizes gateway paths including ones inside a linked peer proxy path", () => {
+    expect(isPreviewGatewayUrl("https://relay.example.com/api/preview/forward/3000/docs")).toBe(
+      true,
+    );
+    expect(isPreviewGatewayUrl("https://relay.example.com/api/preview/forward/3000/")).toBe(true);
+    expect(
+      isPreviewGatewayUrl(
+        "https://app.example/api/links/proxy/environment-b/api/preview/forward/5173/app",
+      ),
+    ).toBe(true);
+    expect(isPreviewGatewayUrl("https://relay.example.com/docs")).toBe(false);
+    expect(isPreviewGatewayUrl("https://relay.example.com/api/preview/forwarder/3000")).toBe(false);
+    expect(isPreviewGatewayUrl("not a url")).toBe(false);
+  });
+});
 
 describe("loopback web links", () => {
   it("recognizes every web loopback host and extracts its port", () => {

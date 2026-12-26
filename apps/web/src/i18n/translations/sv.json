@@ -6637,6 +6637,7 @@
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "Välj en aktiv lokal server för att öppna den i den här webbläsarfliken.",
   "82a3655f3ffa775f": "Sökning är inte tillgänglig medan en agent använder den här förhandsvisningen.",
+  "0f7aa5175a9e023e": "En annan visare startade en ny sökning i den här förhandsvisningen. Skriv i sökfältet för att söka igen.",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "Ny terminal",
   "455cb08bf8dff9c6": "Värde",
@@ -21141,6 +21142,8 @@
     ["port"],
     " körs på en annan dator, och portvidarebefordring är inte tillgänglig för den just nu."
   ],
+  "5a0b8a87fd73842c": "Öppnad via KCode-gatewayen",
+  "05fcb6dcab86c919": "Sidor som läser in filer med sökvägar från roten kanske inte visas här. Använd förhandsvisningen i appen för sådana sidor.",
   "d59f43c16eeb635a": "Godkännande av appåtkomst",
   "d5a157cc8a5c372f": "bekräftelse skrivbordsapp avsluta direkt håll dubbelklicka tryck två gånger",
   "d5a3e620a8c7c609": [

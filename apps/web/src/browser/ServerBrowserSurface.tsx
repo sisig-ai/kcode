@@ -228,6 +228,7 @@ export function ServerBrowserSurface(props: {
   } = props;
   const gt = useGT();
   const resolve = useMessages();
+  const rootRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const inputRef = useRef<HTMLTextAreaElement | null>(null);
   const keySentRef = useRef(false);
@@ -457,7 +458,11 @@ export function ServerBrowserSurface(props: {
       canvas: () => (!pdfUrl && hasFrameRef.current ? canvasRef.current : null),
       focus: () => {
         const input = inputRef.current;
-        if (!pdfUrl && input && !input.disabled) input.focus({ preventScroll: true });
+        if (!pdfUrl && input && !input.disabled) {
+          input.focus({ preventScroll: true });
+          return;
+        }
+        rootRef.current?.focus({ preventScroll: true });
       },
     }),
     [pdfUrl, send],
@@ -966,7 +971,9 @@ export function ServerBrowserSurface(props: {
 
   return (
     <div
-      className={cn("relative flex flex-col overflow-hidden", className)}
+      ref={rootRef}
+      tabIndex={-1}
+      className={cn("relative flex flex-col overflow-hidden outline-none", className)}
       data-server-browser-surface={tabId}
       onMouseUp={handleMouseUp}
     >

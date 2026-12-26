@@ -6276,6 +6276,7 @@
   "454f39ff63a83c52": "Use a client you registered with the server, for servers such as Google's that don't let KCode register one.",
   "455002c606a67b6d": "选择一个运行中的本地服务器，即可在此浏览器标签页中打开。",
   "82a3655f3ffa775f": "智能体正在使用此预览时无法搜索。",
+  "0f7aa5175a9e023e": "另一位查看者在此预览中开始了新的搜索。请在搜索框中输入以重新搜索。",
   "455410a5de95c792": ["Tunnel works, but KCode on ", ["host"], " did not answer"],
   "455a49ba1fb24aef": "新建终端",
   "455cb08bf8dff9c6": "值",
@@ -19946,6 +19947,8 @@
       }
     ]
   ],
+  "5a0b8a87fd73842c": "已通过 KCode 网关打开",
+  "05fcb6dcab86c919": "通过根路径加载文件的页面可能无法在此显示。对此类页面请使用应用内预览。",
   "d5ae1220fef464ca": "请使用小写字母、数字、- 和 _，并以字母开头。",
   "d5ae5c08f9db2c83": ["从电脑打开以在 ", ["environment"], " 上编辑"],
   "d5b3aa8dfac0544b": "请在快捷键中添加字母、数字或功能键。",

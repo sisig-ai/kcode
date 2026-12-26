@@ -56,6 +56,7 @@ import {
   resolveDiscoveredServerUrl,
   resolveReachableExternalServerUrl,
 } from "~/browser/browserTargetResolver";
+import { usePreviewGatewayHint } from "~/browser/useOpenInSystemBrowser";
 import { useEnvironmentSupportsServerBrowser } from "~/state/entities";
 import {
   useEnvironment,
@@ -157,6 +158,7 @@ function ServerTabFileNotShown(props: {
   readonly tabId: string;
   readonly url: string;
   readonly download: { readonly id: string; readonly fileName: string };
+  readonly onOpen: () => void;
 }) {
   const access = usePreviewStreamAccess(props.threadRef.environmentId);
   return (
@@ -171,7 +173,7 @@ function ServerTabFileNotShown(props: {
             )
           : null
       }
-      onOpen={() => void localApi?.shell.openExternal(props.url).catch(() => undefined)}
+      onOpen={props.onOpen}
     />
   );
 }
@@ -203,6 +205,7 @@ export function PreviewView({
 }: Props) {
   const gt = useGT();
   const messages = useMessages();
+  const showGatewayHint = usePreviewGatewayHint();
   const urlInputRef = useRef<HTMLInputElement | null>(null);
   const [find, setFind] = useState<{ tabId: string; requestId: number } | null>(null);
   const [pickActive, setPickActive] = useState(false);
@@ -278,6 +281,8 @@ export function PreviewView({
   const layoutZoomFactor = useBrowserLayoutZoomFactor(desktopOverlay?.zoomFactor ?? 1);
   const navStatus = previewNavStatus(snapshot, desktopOverlay);
   const url = navStatus._tag === "Idle" ? "" : navStatus.url;
+  const pdfUrl =
+    navStatus._tag === "Success" ? previewPdfAssetUrl(url, environmentHttpBaseUrl) : null;
   const loading = desktopOverlay?.loading ?? navStatus._tag === "Loading";
   const canGoBack = desktopOverlay?.canGoBack ?? snapshot?.canGoBack ?? false;
   const canGoForward = desktopOverlay?.canGoForward ?? snapshot?.canGoForward ?? false;
@@ -426,6 +431,7 @@ export function PreviewView({
       runtimeTabId !== null &&
       serverBrowser &&
       previewCapabilities?.previewFindInPage === true &&
+      pdfUrl === null &&
       !showEmptyState &&
       !isUnreachable) ||
     (previewBridge !== null &&
@@ -544,12 +550,12 @@ export function PreviewView({
     else if (previewBridge && runtimeTabId) void previewBridge.goForward(runtimeTabId);
   };
 
-  const handleOpenInBrowser = () => {
-    if (!localApi || !url) return;
-    // The system browser reaches the environment's loopback through its gateway or private address.
+  // The system browser reaches the environment's loopback through its gateway or private address.
+  const openExternally = (rawUrl: string) => {
+    if (!localApi || !rawUrl) return;
     let externalUrl: string;
     try {
-      externalUrl = resolveReachableExternalServerUrl(threadRef.environmentId, url);
+      externalUrl = resolveReachableExternalServerUrl(threadRef.environmentId, rawUrl);
     } catch (error) {
       toastManager.add(
         stackedThreadToast({
@@ -560,8 +566,10 @@ export function PreviewView({
       );
       return;
     }
+    showGatewayHint(externalUrl);
     void localApi.shell.openExternal(externalUrl).catch(() => undefined);
   };
+  const handleOpenInBrowser = () => openExternally(url);
 
   const legacyDesktopTabFallback = legacyDesktopTabMoveTarget({
     hasPreviewBridge: previewBridge !== null,
@@ -1206,11 +1214,7 @@ export function PreviewView({
                 environmentId={threadRef.environmentId}
                 threadId={threadRef.threadId}
                 tabId={snapshot.tabId}
-                pdfUrl={
-                  navStatus._tag === "Success"
-                    ? previewPdfAssetUrl(url, environmentHttpBaseUrl)
-                    : null
-                }
+                pdfUrl={pdfUrl}
                 visible={visible}
                 onFirstFrame={() => setServerStreamSettledTabId(runtimeTabId)}
                 onNoFrames={() => setServerStreamSettledTabId(runtimeTabId)}
@@ -1267,6 +1271,7 @@ export function PreviewView({
               tabId={snapshot?.tabId ?? ""}
               url={navStatus.url}
               download={navStatus.download}
+              onOpen={() => openExternally(navStatus.url)}
             />
           </div>
         ) : navStatus._tag === "LoadFailed" ? (

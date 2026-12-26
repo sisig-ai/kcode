@@ -1,8 +1,11 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthTerminalOperateScope, type EnvironmentId } from "@kcode/contracts";
-import { msg, useMessages } from "gt-react";
+import * as Schema from "effect/Schema";
+import { msg, useGT, useMessages } from "gt-react";
 
+import { stackedThreadToast, toastManager } from "~/components/ui/toast";
 import { isElectron } from "~/env";
+import { useLocalStorage } from "~/hooks/useLocalStorage";
 
 import { readLocalApi } from "~/localApi";
 import { environmentPresentations } from "~/state/presentation";
@@ -15,10 +18,13 @@ import {
 import { useEnvironmentScope } from "~/state/session";
 
 import {
+  isPreviewGatewayUrl,
   isWebLoopbackHost,
   resolveReachableExternalServerUrl,
   tunnelsEnvironmentLoopback,
 } from "./browserTargetResolver";
+
+export { isPreviewGatewayUrl };
 
 /** The port of an http(s) URL on a loopback or wildcard host; null for any other URL. */
 export function loopbackWebPort(url: string): number | null {
@@ -65,6 +71,25 @@ export function prefersInAppPreviewForLoopbackLink(input: {
   );
 }
 
+const PREVIEW_GATEWAY_HINT_KEY = "kcode:preview-gateway-hint-seen";
+
+/** Tells the user once that gateway-opened pages may lack root-relative files. */
+export function usePreviewGatewayHint(): (url: string) => void {
+  const gt = useGT();
+  const [seen, setSeen] = useLocalStorage(PREVIEW_GATEWAY_HINT_KEY, false, Schema.Boolean);
+  return (url) => {
+    if (seen || !isPreviewGatewayUrl(url)) return;
+    setSeen(true);
+    toastManager.add(
+      stackedThreadToast({
+        type: "info",
+        title: gt`Opened through the KCode gateway`,
+        description: gt`Pages that load root-relative files may not display here. Use the in-app preview for those.`,
+      }),
+    );
+  };
+}
+
 /**
  * Opens a URL from an environment's output in the system browser. That browser reaches another
  * machine's loopback only through a desktop forward or the environment's private address, so
@@ -74,6 +99,7 @@ export function useOpenInSystemBrowser(
   environmentId: EnvironmentId | null,
 ): (url: string) => Promise<void> {
   const m = useMessages();
+  const showGatewayHint = usePreviewGatewayHint();
   // Select flags, not the presentation: its server config changes on every provider or settings push.
   const connectedForwardable = useAtomValue(environmentPresentations.presentationsAtom, (all) => {
     const environment = environmentId === null ? undefined : all.get(environmentId);
@@ -109,6 +135,7 @@ export function useOpenInSystemBrowser(
       } catch {
         throw unreachable();
       }
+      showGatewayHint(reachable);
       await api.shell.openExternal(reachable);
       return;
     }

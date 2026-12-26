@@ -3,7 +3,11 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@kcode/client-runtime/state/runtime";
-import type { PreviewStopFindInPageInput, ScopedThreadRef } from "@kcode/contracts";
+import type {
+  PreviewFindInPageInput,
+  PreviewStopFindInPageInput,
+  ScopedThreadRef,
+} from "@kcode/contracts";
 import { msg, useGT, useMessages } from "gt-react";
 import { useEffect, useEffectEvent, useReducer, useRef, useState } from "react";
 import type { MessageResolver } from "~/i18n/messages";
@@ -117,20 +121,33 @@ function previewFindStopInput(
   return { threadId, tabId, ...(sessionId !== null ? { sessionId } : {}) };
 }
 
-function previewFindFailureMessage(
+// The server contract gains the expected session id for steps; intersect until the schema carries it.
+type FindInputWithSession = PreviewFindInPageInput & { readonly sessionId?: string };
+
+function previewFindFailure(
   outcome: Parameters<typeof atomCommandFailureMessage>[0],
   resolve: MessageResolver,
-): string {
+): { readonly message: string; readonly stale: boolean } {
   const failure = squashAtomCommandFailure(outcome);
-  if (
-    typeof failure === "object" &&
-    failure !== null &&
-    "reason" in failure &&
-    failure.reason === "agent-in-control"
-  ) {
-    return resolve(msg("Search is unavailable while an agent is using this preview."));
+  if (typeof failure === "object" && failure !== null && "reason" in failure) {
+    if (failure.reason === "agent-in-control") {
+      return {
+        message: resolve(msg("Search is unavailable while an agent is using this preview.")),
+        stale: false,
+      };
+    }
+    if (failure.reason === "session-stale") {
+      return {
+        message: resolve(
+          msg(
+            "Another viewer started a new search in this preview. Type in the find box to search again.",
+          ),
+        ),
+        stale: true,
+      };
+    }
   }
-  return atomCommandFailureMessage(outcome, resolve);
+  return { message: atomCommandFailureMessage(outcome, resolve), stale: false };
 }
 
 function ServerPreviewFindBar({
@@ -153,34 +170,60 @@ function ServerPreviewFindBar({
   const stopFindInPage = useAtomCommand(previewEnvironment.stopFindInPage, "preview stop find");
   // Results arrive out of order; only the latest search may update the count.
   const requestSequence = useRef(0);
+  // The reducer stop drops the session id, so unmount still needs the one this bar started.
+  const ownedSessionRef = useRef<string | null>(null);
+  const stoppedRef = useRef(false);
+  const closedRef = useRef(false);
+  const stopSession = useEffectEvent((sessionId: string | null) => {
+    if (sessionId === null) return;
+    void stopFindInPage({
+      environmentId,
+      input: previewFindStopInput(threadId, previewTabId, sessionId),
+    }).catch(() => undefined);
+  });
   const stop = useEffectEvent(() => {
     const sequence = (requestSequence.current += 1);
-    const input = previewFindStopInput(threadId, previewTabId, findState.sessionId);
+    const sessionId = ownedSessionRef.current ?? findState.sessionId;
+    ownedSessionRef.current = null;
+    stoppedRef.current = true;
     dispatch({ type: "stop", sequence });
-    void stopFindInPage({ environmentId, input }).catch(() => undefined);
+    // Never send an unscoped stop: it would clear another viewer's search.
+    stopSession(sessionId);
   });
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- stops the server find session when the find bar unmounts
   useEffect(() => {
     return () => {
+      closedRef.current = true;
       stop();
     };
   }, []);
 
   const search = (text: string, options: { forward: boolean; newSession: boolean }) => {
     const sequence = (requestSequence.current += 1);
+    stoppedRef.current = false;
     dispatch({ type: "start", sequence, newSession: options.newSession });
-    void findInPage({
-      environmentId,
-      input: {
-        threadId,
-        tabId: previewTabId,
-        text,
-        forward: options.forward,
-        newSession: options.newSession,
-      },
-    }).then(
+    const expectedSessionId = options.newSession ? null : findState.sessionId;
+    const input: FindInputWithSession = {
+      threadId,
+      tabId: previewTabId,
+      text,
+      forward: options.forward,
+      newSession: options.newSession,
+      ...(expectedSessionId === null ? {} : { sessionId: expectedSessionId }),
+    };
+    void findInPage({ environmentId, input }).then(
       (outcome) => {
         if (outcome._tag === "Success") {
+          const sessionId = outcome.value.sessionId ?? null;
+          if (closedRef.current) {
+            stopSession(sessionId);
+            return;
+          }
+          if (sequence !== requestSequence.current) {
+            if (stoppedRef.current) stopSession(sessionId);
+            return;
+          }
+          if (sessionId !== null) ownedSessionRef.current = sessionId;
           dispatch({
             type: "result",
             sequence,
@@ -189,10 +232,14 @@ function ServerPreviewFindBar({
             sessionId: outcome.value.sessionId,
           });
         } else if (!isAtomCommandInterrupted(outcome)) {
+          if (closedRef.current || sequence !== requestSequence.current) return;
+          const failure = previewFindFailure(outcome, m);
+          if (failure.stale) ownedSessionRef.current = null;
           dispatch({
             type: "failure",
             sequence,
-            message: previewFindFailureMessage(outcome, m),
+            message: failure.message,
+            clearSession: failure.stale,
           });
         }
       },

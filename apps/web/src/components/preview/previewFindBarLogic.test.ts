@@ -104,6 +104,38 @@ describe("preview find search state", () => {
     });
   });
 
+  it("drops the session when a failure reports it stale", () => {
+    expect(
+      reducePreviewFindSearch(searched, {
+        type: "failure",
+        sequence: 1,
+        message: "Another viewer started a new search",
+        clearSession: true,
+      }),
+    ).toEqual({
+      sequence: 1,
+      result: null,
+      error: "Another viewer started a new search",
+      sessionId: null,
+    });
+  });
+
+  it("keeps the session when a step result omits it", () => {
+    expect(
+      reducePreviewFindSearch(searched, {
+        type: "result",
+        sequence: 1,
+        activeMatchOrdinal: 3,
+        matches: 5,
+      }),
+    ).toEqual({
+      sequence: 1,
+      result: { active: 3, matches: 5 },
+      error: null,
+      sessionId: "session-1",
+    });
+  });
+
   it("ignores replies and stops from a superseded search", () => {
     const current = reducePreviewFindSearch(searched, {
       type: "start",

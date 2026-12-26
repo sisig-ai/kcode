@@ -48,7 +48,12 @@ export type PreviewFindSearchEvent =
       readonly matches: number;
       readonly sessionId?: string | undefined;
     }
-  | { readonly type: "failure"; readonly sequence: number; readonly message: string }
+  | {
+      readonly type: "failure";
+      readonly sequence: number;
+      readonly message: string;
+      readonly clearSession?: boolean;
+    }
   | { readonly type: "stop"; readonly sequence: number };
 
 export function reducePreviewFindSearch(
@@ -71,7 +76,12 @@ export function reducePreviewFindSearch(
   }
   if (event.sequence !== state.sequence) return state;
   if (event.type === "failure") {
-    return { ...state, result: null, error: event.message };
+    return {
+      ...state,
+      result: null,
+      error: event.message,
+      sessionId: event.clearSession ? null : state.sessionId,
+    };
   }
   return {
     sequence: state.sequence,
