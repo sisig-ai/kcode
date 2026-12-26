@@ -206,8 +206,12 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
           toastManager.add(
             stackedThreadToast({
               type: "info",
-              title: m(msg("Preview is desktop-only")),
-              description: m(msg("Open KCode in the desktop app to use the in-app preview.")),
+              title: m(msg("Browser preview unavailable")),
+              description: m(
+                msg(
+                  "This environment's server does not support browser previews. Update its KCode server, or use the KCode desktop app.",
+                ),
+              ),
             }),
           );
           return;

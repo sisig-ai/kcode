@@ -218,7 +218,9 @@ function shouldOpenDefaultBrowserProfileFromMenuClick(pointerType: string | unde
 }
 
 const SURFACE_DISABLED_REASONS = {
-  browser: msg("Browser previews are only available in the KCode desktop app."),
+  browser: msg(
+    "Browser previews need an environment whose server supports them. Update its KCode server, or use the KCode desktop app.",
+  ),
   terminal: msg("Terminal surfaces are only available from a project thread."),
   files: msg("Files are only available when a project is open."),
   diff: msg("Diff is only available for server threads in Git repositories."),
@@ -245,7 +247,7 @@ const LAUNCHER_SHORTCUT_BLOCKING_LAYERS = [
   .join(",");
 
 const SURFACE_UNAVAILABLE_HINTS = {
-  browser: msg("Only available in the desktop app."),
+  browser: msg("Update the environment's KCode server, or use the desktop app."),
   terminal: msg("Available when a project is open."),
   files: msg("Available when a project is open."),
   diff: msg("Available for Git repositories."),

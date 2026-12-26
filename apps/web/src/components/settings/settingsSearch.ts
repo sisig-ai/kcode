@@ -763,7 +763,6 @@ const SETTINGS_SEARCH_ITEMS = [
     title: msg("Thread pop-out windows"),
     to: "/settings/labs",
     searchTerms: [msg("beta popout pop out detach floating standalone thread window")],
-    desktopOnly: true,
   },
   {
     id: "open-threads-at-last-user-message",

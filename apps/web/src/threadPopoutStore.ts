@@ -3,7 +3,6 @@ import type { AssistantCitation, ScopedThreadRef } from "@kcode/contracts";
 import { isMacPlatform } from "@kcode/shared/keybindings";
 import { create } from "zustand";
 
-import { isElectron } from "./env";
 import { readAppliedThemeCss, subscribeThemeCss } from "./themeCss";
 import { trackPenPresses } from "./lib/pressPointer";
 
@@ -26,8 +25,8 @@ export interface ThreadPopout {
  * Threads shown in their own window. The window is an empty document this page draws into, so a
  * pop-out shares this page's connections, drafts and thread state instead of starting a client.
  *
- * Desktop only: a browser freezes the frames, timers and resize observers of a covered or
- * background page, which would freeze the pop-outs it draws. The desktop app keeps its page running.
+ * Browsers throttle frames, timers and resize observers in a covered or background page, so a
+ * pop-out can lag while the main window is hidden; the desktop app keeps its page running.
  */
 export const useThreadPopoutStore = create<{
   readonly popouts: ReadonlyArray<ThreadPopout>;
@@ -46,7 +45,7 @@ export interface ThreadPopoutCitation {
   readonly activation: string;
 }
 
-export const threadPopoutsSupported = isElectron;
+export const threadPopoutsSupported = true;
 
 // `window.open` reuses a window that has the same name, and a closing window keeps its name for a
 // moment. A fresh name for each pop-out always makes a new window.
@@ -119,13 +118,15 @@ export function focusedClipboard(): Clipboard {
 }
 
 /**
- * Raises the thread's window, and says whether it has one. A page cannot raise an Electron window
- * by itself.
+ * Raises the thread's window, and says whether it has one. The desktop main process raises its
+ * windows; a browser page can only focus a pop-out it still shares a tab group with.
  */
 export function revealThreadPopout(threadRef: ScopedThreadRef): boolean {
   const popout = findThreadPopout(threadRef);
-  if (popout) void window.desktopBridge?.revealThreadPopout(popout.name);
-  return popout !== undefined;
+  if (!popout) return false;
+  if (window.desktopBridge) void window.desktopBridge.revealThreadPopout(popout.name);
+  else popout.window.focus();
+  return true;
 }
 
 interface WindowControlsOverlay extends EventTarget {

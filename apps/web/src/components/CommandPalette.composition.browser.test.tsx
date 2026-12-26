@@ -24,6 +24,7 @@ const scopes = vi.hoisted(() => ({
   denied: undefined as string | undefined,
   sourceControl: undefined as unknown,
   isBrowsePending: false,
+  canReadFiles: true,
   lookupRepository: vi.fn(),
   hasRemote: false,
   projects: [] as EnvironmentProject[],
@@ -54,6 +55,7 @@ const setup = (deniedScope?: string, sourceControl?: unknown, isBrowsePending = 
     value: { id: ProjectId.make("project-cloned") },
   });
   scopes.isBrowsePending = isBrowsePending;
+  scopes.canReadFiles = true;
   scopes.waitForProject.mockReset().mockResolvedValue(undefined);
 };
 
@@ -137,6 +139,13 @@ vi.mock("../state/environments", async (original) => ({
         : []),
     ],
   }),
+  useEnvironment: (environmentId: unknown) =>
+    environmentId === "local"
+      ? {
+          environmentId: "local",
+          serverConfig: { environment: { platform: { os: "linux" } } },
+        }
+      : null,
   usePrimaryEnvironmentId: () => "local",
   useEnvironmentProviders: () => new Map(),
 }));
@@ -168,7 +177,11 @@ vi.mock("../state/session", async (original) => ({
 }));
 vi.mock("../state/filesystem", async (original) => ({
   ...(await original<typeof import("../state/filesystem")>()),
-  useFilesystemReadAccess: () => ({ canReadFiles: true, isPending: false, error: null }),
+  useFilesystemReadAccess: () => ({
+    canReadFiles: scopes.canReadFiles,
+    isPending: false,
+    error: null,
+  }),
 }));
 vi.mock("../state/query", async (original) => ({
   ...(await original<typeof import("../state/query")>()),
@@ -199,6 +212,47 @@ async function submitProjectAdd(source: string, input: string, draftId?: DraftId
 }
 
 const environmentId = EnvironmentId.make("local");
+
+it("adds a folder picked with the server folder picker in the browser", async () => {
+  setup();
+  using _browser = stubGlobal("desktopBridge", undefined);
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+
+  const browse = page.getByRole("button", { name: "Browse folders…", exact: true });
+  await expect.element(browse).toBeVisible();
+  await act(() => (browse.element() as HTMLButtonElement).click());
+  await expect.element(page.getByRole("dialog", { name: "Add folder" })).toBeVisible();
+  await page.getByRole("textbox", { name: "Folder path" }).fill("/workspace/picked");
+  await act(() =>
+    (
+      page.getByRole("button", { name: "Add folder", exact: true }).element() as HTMLButtonElement
+    ).click(),
+  );
+
+  await vi.waitFor(() =>
+    expect(scopes.addProject).toHaveBeenCalledWith(
+      expect.objectContaining({
+        environmentId,
+        input: expect.objectContaining({ workspaceRoot: "/workspace/picked" }),
+      }),
+    ),
+  );
+});
+
+it("hides the browser folder picker when the environment cannot read files", async () => {
+  setup();
+  scopes.canReadFiles = false;
+  using _browser = stubGlobal("desktopBridge", undefined);
+  await using _screen = await render(<CommandPalette>{null}</CommandPalette>);
+  await act(() => openCommandPalette({ open: "add-project" }));
+  await page.getByText("Local folder", { exact: true }).click();
+
+  await expect
+    .element(page.getByRole("button", { name: "Browse folders…", exact: true }))
+    .not.toBeInTheDocument();
+});
 
 it("rejects a picked POSIX folder whose name ends in a space instead of adding its sibling", async () => {
   setup();
