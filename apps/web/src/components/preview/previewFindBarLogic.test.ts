@@ -4,6 +4,7 @@ import {
   canStepPreviewFind,
   INITIAL_PREVIEW_FIND_SEARCH,
   mergePreviewFindResult,
+  previewFindCompletionAction,
   previewFindCountLabel,
   PreviewFindQueue,
   reducePreviewFindSearch,
@@ -53,7 +54,7 @@ describe("preview find request queue", () => {
     expect(queue.enqueue(request(3))).toBe(false);
     expect(queue.take()).toEqual(request(3));
     expect(queue.take()).toBeNull();
-    expect(queue.finish()).toBe(false);
+    queue.finish();
   });
 
   it("drops only the pending request when stopped", () => {
@@ -63,17 +64,64 @@ describe("preview find request queue", () => {
     expect(queue.enqueue(request(2))).toBe(false);
     queue.dropPending();
     expect(queue.take()).toBeNull();
-    expect(queue.finish()).toBe(false);
+    queue.finish();
   });
 
-  it("reports a request that arrived while finishing so the caller drains again", () => {
+  it("starts a fresh drain on the next enqueue once the loop finishes", () => {
     const queue = new PreviewFindQueue();
     expect(queue.enqueue(request(1))).toBe(true);
     expect(queue.take()).toEqual(request(1));
-    expect(queue.enqueue(request(2))).toBe(false);
-    expect(queue.finish()).toBe(true);
-    expect(queue.enqueue(request(3))).toBe(true);
-    expect(queue.take()).toEqual(request(3));
+    queue.finish();
+    expect(queue.enqueue(request(2))).toBe(true);
+    expect(queue.take()).toEqual(request(2));
+  });
+});
+
+describe("preview find completion action", () => {
+  const completion = {
+    closed: false,
+    stopped: false,
+    currentSequence: 2,
+    requestSequence: 1,
+    sessionId: "session-1",
+    ownedSessionId: null,
+  };
+
+  it("keeps a superseded search's session so a later stop still clears the page", () => {
+    expect(previewFindCompletionAction(completion)).toEqual({
+      kind: "own",
+      sessionId: "session-1",
+    });
+  });
+
+  it("stops the session when the bar closed or stopped before the result arrived", () => {
+    expect(previewFindCompletionAction({ ...completion, closed: true })).toEqual({
+      kind: "stop",
+      sessionId: "session-1",
+    });
+    expect(previewFindCompletionAction({ ...completion, stopped: true })).toEqual({
+      kind: "stop",
+      sessionId: "session-1",
+    });
+  });
+
+  it("adopts the session of the latest search", () => {
+    expect(previewFindCompletionAction({ ...completion, requestSequence: 2 })).toEqual({
+      kind: "adopt",
+      sessionId: "session-1",
+    });
+  });
+
+  it("ignores a result with no session or one the bar already owns", () => {
+    expect(previewFindCompletionAction({ ...completion, sessionId: null })).toEqual({
+      kind: "ignore",
+    });
+    expect(previewFindCompletionAction({ ...completion, ownedSessionId: "session-1" })).toEqual({
+      kind: "ignore",
+    });
+    expect(previewFindCompletionAction({ ...completion, closed: true, sessionId: null })).toEqual({
+      kind: "ignore",
+    });
   });
 });
 

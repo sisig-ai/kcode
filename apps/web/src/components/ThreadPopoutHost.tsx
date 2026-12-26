@@ -2,7 +2,11 @@ import { APP_DISPLAY_NAME } from "~/branding";
 import { useBroadcastMode } from "~/hooks/useBroadcastMode";
 import { useAtomValue } from "@effect/atom-react";
 import { threadKey } from "@kcode/client-runtime/state/entities";
-import type { KeybindingCommand, ScopedThreadRef } from "@kcode/contracts";
+import {
+  AuthPreviewOperateScope,
+  type KeybindingCommand,
+  type ScopedThreadRef,
+} from "@kcode/contracts";
 import { type NavigateOptions, RouterContextProvider, useRouter } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { type CSSProperties, useEffect, useRef, useState } from "react";
@@ -10,6 +14,7 @@ import { createPortal } from "react-dom";
 
 import { ComposerHandleContext } from "../composerHandleContext";
 import { OwnerWindowContext } from "../lib/ownerWindow";
+import { isPanelFindAvailable } from "../lib/previewFocus";
 import { moveWorkspaceFocus, startWorkspaceFocusIn } from "../lib/workspaceFocus";
 import { usePanelAnimationSettings } from "../panelAnimations";
 import type { AppRouter } from "../router";
@@ -19,6 +24,7 @@ import {
   runMainWindowCommand,
 } from "../shortcuts/dispatcher";
 import { useQuietThreadShell } from "../state/entities";
+import { readEnvironmentScope } from "../state/session";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { environmentThreadShells, useEnvironmentThread } from "../state/threads";
 import {
@@ -79,7 +85,7 @@ const MAIN_WINDOW_COMMANDS = [
  * A pop-out window's own keys and focus: moving between its areas, and the app-wide commands,
  * which run in the main window. The chat registers its thread's commands itself.
  */
-function startPopoutWindow(view: Window): () => void {
+function startPopoutWindow(view: Window, threadRef: ScopedThreadRef): () => void {
   const commands: CommandHandlers = {};
   for (const command of MAIN_WINDOW_COMMANDS) {
     commands[command] = (event) => {
@@ -93,6 +99,14 @@ function startPopoutWindow(view: Window): () => void {
     event.preventDefault();
     event.stopPropagation();
     dispatchPreviewAction("toggle-panel", view);
+  };
+  commands["preview.find"] = (event) => {
+    if (!isPanelFindAvailable(view.document)) return false;
+    if (!readEnvironmentScope(threadRef.environmentId, AuthPreviewOperateScope)) return false;
+    event.preventDefault();
+    event.stopPropagation();
+    dispatchPreviewAction("find", view);
+    return true;
   };
   const moveFocus = (direction: 1 | -1) => (event: KeyboardEvent) => {
     if (event.isComposing) return false;
@@ -143,7 +157,7 @@ function ThreadPopoutWindow({ popout }: { readonly popout: ThreadPopout }) {
     if (gone) closeThreadPopout(threadRef);
   }, [gone, threadRef]);
   // oxlint-disable-next-line kcode/no-unreasoned-state-sync -- starts the pop-out window's key scopes and area focus, and stops them when it closes
-  useEffect(() => startPopoutWindow(popout.window), [popout.window]);
+  useEffect(() => startPopoutWindow(popout.window, threadRef), [popout.window, threadRef]);
   const panelAnimations = usePanelAnimationSettings();
   const broadcasting = useBroadcastMode(popout.window);
   const composerRef = useRef<ChatComposerHandle | null>(null);

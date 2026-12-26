@@ -57,11 +57,44 @@ export class PreviewFindQueue {
     this.pending = null;
   }
 
-  /** Marks the drain loop finished; returns true if a request arrived while finishing (caller must drain again). */
-  finish(): boolean {
+  /** Marks the drain loop finished so a later enqueue starts a fresh drain. */
+  finish(): void {
     this.inFlight = false;
-    return this.pending !== null;
   }
+}
+
+export interface PreviewFindCompletion {
+  readonly closed: boolean;
+  readonly stopped: boolean;
+  readonly currentSequence: number;
+  readonly requestSequence: number;
+  readonly sessionId: string | null;
+  readonly ownedSessionId: string | null;
+}
+
+export type PreviewFindCompletionAction =
+  | { readonly kind: "stop"; readonly sessionId: string }
+  | { readonly kind: "own"; readonly sessionId: string }
+  | { readonly kind: "adopt"; readonly sessionId: string | null }
+  | { readonly kind: "ignore" };
+
+/**
+ * What a finished successful search means for its session: stop it when the bar is gone, keep a
+ * superseded search's session so a later stop still clears the page, or adopt the latest one.
+ */
+export function previewFindCompletionAction(
+  input: PreviewFindCompletion,
+): PreviewFindCompletionAction {
+  const { closed, stopped, currentSequence, requestSequence, sessionId, ownedSessionId } = input;
+  if (closed || stopped) {
+    return sessionId === null ? { kind: "ignore" } : { kind: "stop", sessionId };
+  }
+  if (requestSequence !== currentSequence) {
+    return sessionId !== null && sessionId !== ownedSessionId
+      ? { kind: "own", sessionId }
+      : { kind: "ignore" };
+  }
+  return { kind: "adopt", sessionId };
 }
 
 export interface PreviewFindSearchState {

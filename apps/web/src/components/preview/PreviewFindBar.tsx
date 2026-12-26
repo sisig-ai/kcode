@@ -18,6 +18,7 @@ import {
   canStepPreviewFind,
   INITIAL_PREVIEW_FIND_SEARCH,
   mergePreviewFindResult,
+  previewFindCompletionAction,
   previewFindCountLabel,
   PreviewFindQueue,
   reducePreviewFindSearch,
@@ -196,6 +197,8 @@ function ServerPreviewFindBar({
   const runFindRequest = async (request: PreviewFindRequest) => {
     if (closedRef.current) return;
     const expectedSessionId = request.newSession ? null : ownedSessionRef.current;
+    // A step must name the session it advances; without one the server would adopt another viewer's search.
+    if (!request.newSession && expectedSessionId === null) return;
     const input: PreviewFindInPageInput = {
       threadId,
       tabId: previewTabId,
@@ -207,16 +210,24 @@ function ServerPreviewFindBar({
     const outcome = await findInPage({ environmentId, input }).catch(() => null);
     if (outcome === null) return;
     if (outcome._tag === "Success") {
-      const sessionId = outcome.value.sessionId ?? null;
-      if (closedRef.current) {
-        stopSession(sessionId);
+      const action = previewFindCompletionAction({
+        closed: closedRef.current,
+        stopped: stoppedRef.current,
+        currentSequence: requestSequence.current,
+        requestSequence: request.sequence,
+        sessionId: outcome.value.sessionId ?? null,
+        ownedSessionId: ownedSessionRef.current,
+      });
+      if (action.kind === "stop") {
+        stopSession(action.sessionId);
         return;
       }
-      if (request.sequence !== requestSequence.current) {
-        if (stoppedRef.current) stopSession(sessionId);
+      if (action.kind === "own") {
+        ownedSessionRef.current = action.sessionId;
         return;
       }
-      if (sessionId !== null) ownedSessionRef.current = sessionId;
+      if (action.kind === "ignore") return;
+      if (action.sessionId !== null) ownedSessionRef.current = action.sessionId;
       dispatch({
         type: "result",
         sequence: request.sequence,
@@ -238,13 +249,12 @@ function ServerPreviewFindBar({
     });
   };
   const drainFindRequests = async () => {
-    do {
-      let next = queueRef.current.take();
-      while (next !== null && !closedRef.current) {
-        await runFindRequest(next);
-        next = queueRef.current.take();
-      }
-    } while (queueRef.current.finish() && !closedRef.current);
+    while (true) {
+      const next = queueRef.current.take();
+      if (next === null || closedRef.current) break;
+      await runFindRequest(next);
+    }
+    queueRef.current.finish();
   };
   const stopOnUnmount = useEffectEvent(() => {
     closedRef.current = true;
