@@ -1389,7 +1389,7 @@
   ],
   "0f8308bcf13f9677": "在此对话中打开上下文转移",
   "0f8bee1d8602ddf7": "重新连接",
-  "b3623edc05bf2b5a": "This environment's port cannot be reached from here. Open it in the in-app preview instead.",
+  "b3623edc05bf2b5a": "无法从这里访问此环境的端口。请改用应用内预览打开。",
   "0f8f5455c3cd666f": ["已创建 ", ["label"]],
   "0f9626425493a0bf": "未加载语音识别模型。",
   "0f9749e966e8230f": "保持不变",
