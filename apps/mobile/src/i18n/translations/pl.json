@@ -2655,7 +2655,7 @@
   "2ed828f101ee52bf": "Filtruj według etykiety",
   "2edf612e1024f060": "Raz dziennie KCode kompiluje nową pamięć i artefakty w proponowane zmiany wiki i czeka na twoją recenzję. Używa wywołań modelu.",
   "8b01c2e2bea116e2": "Stosuj automatycznie",
-  "e4607152e6dcce79": "Codzienne uruchomienia stosują strony, które przejdą wszystkie kontrole. Zmiana, która może nadpisać jedną z Twoich decyzji, ma sprzeczne źródła lub nie przeszła kontroli, czeka na Twój przegląd. Możesz cofnąć uruchomienie, dopóki późniejsza zmiana nie dotknie jego stron.",
+  "a0a227c41f822bcc": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -13343,6 +13343,7 @@
   "d1ae06d118e8dfc1": "Cofnij to uruchomienie",
   "6454e5d76e22158f": "Zastosowano automatycznie",
   "a2263909be76576d": [["count"], " w oczekiwaniu na przegląd"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "d1b3eb8864c7054e": "Utwórz umiejętność",
   "d1b3f4aa69283c36": [
     "Połączono jako ",
@@ -14058,7 +14059,7 @@
   "db330a304b3c7a17": "Nie połączono",
   "db33e42cde6e999b": "Uruchom zaplanowane zadanie",
   "db3b826f35c677a6": "Nie udało się zmienić harmonogramu wiki.",
-  "ab51c4e575d5eaad": "KCode kompiluje cytowane wiki z pamięci i artefaktów tego projektu na żądanie lub raz dziennie, gdy opcja Kompiluj codziennie jest włączona. Nic się nie zmienia, dopóki nie sprawdzisz, chyba że włączono opcję Stosuj automatycznie.",
+  "ec3358cdb7da28bb": "KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "db435cff553147fd": "Wykonywanie akcji kontroli wersji",
   "db44555e00604086": ["Działa od ", ["duration"]],
   "db4b483af318c526": "Nie udało się wypisać środowisk zarządzanych przez relay.",

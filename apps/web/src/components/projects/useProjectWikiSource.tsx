@@ -97,11 +97,16 @@ export function useProjectWikiSource(
   const setEnabled = useStableCallback((enabled: boolean) =>
     setEnabledCommand({ environmentId, input: { projectId, enabled } }),
   );
-  const setSchedule = useStableCallback((schedule: "off" | "daily", autoApply?: boolean) =>
-    setScheduleCommand({
-      environmentId,
-      input: { projectId, schedule, ...(autoApply === undefined ? {} : { autoApply }) },
-    }),
+  const setSchedule = useStableCallback(
+    (schedule: "off" | "daily" | undefined, autoApply?: boolean) =>
+      setScheduleCommand({
+        environmentId,
+        input: {
+          projectId,
+          ...(schedule === undefined ? {} : { schedule }),
+          ...(autoApply === undefined ? {} : { autoApply }),
+        },
+      }),
   );
   const synthesize = useStableCallback(() =>
     synthesizeCommand({ environmentId, input: { projectId } }),

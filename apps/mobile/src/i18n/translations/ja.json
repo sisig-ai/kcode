@@ -2471,7 +2471,7 @@
   "2ed828f101ee52bf": "ラベルで絞り込む",
   "2edf612e1024f060": "1 日 1 回、KCode は新しいメモリと成果物を提案された Wiki 変更にコンパイルし、あなたのレビューを待ちます。モデル呼び出しを使用します。",
   "8b01c2e2bea116e2": "自動適用",
-  "e4607152e6dcce79": "毎日の実行では、すべてのチェックに合格したページが適用されます。あなたの決定の 1 つを上書きする可能性がある変更、ソースが食い違う変更、またはチェックに失敗した変更はレビュー待ちになります。実行は、後から変更がそのページに触れるまで元に戻せます。",
+  "a0a227c41f822bcc": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11849,6 +11849,7 @@
   "d1ae06d118e8dfc1": "この実行を取り消す",
   "6454e5d76e22158f": "自動適用済み",
   "a2263909be76576d": [["count"], " 件がレビュー待ち"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "d1b3eb8864c7054e": "スキルを作成",
   "d1b3f4aa69283c36": [
     ["account"],
@@ -12502,7 +12503,7 @@
   "db330a304b3c7a17": "未接続",
   "db33e42cde6e999b": "スケジュールタスクを実行",
   "db3b826f35c677a6": "Wiki のスケジュールを変更できませんでした。",
-  "ab51c4e575d5eaad": "KCode は依頼時にこのプロジェクトのメモリと成果物から引用付きの Wiki をコンパイルします。毎日コンパイルがオンの場合は 1 日 1 回実行します。レビューするまで何も変更されません。ただし自動適用がオンの場合を除きます。",
+  "ec3358cdb7da28bb": "KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "db435cff553147fd": "ソース管理の操作を実行しています",
   "db44555e00604086": [["duration"], " 作業中"],
   "db4b483af318c526": "リレーが管理する環境を一覧表示できませんでした。",

@@ -1194,8 +1194,8 @@
   ],
   "0d056a98f0a43182": "병합 키에는 올바른 요청 자리 표시자가 있어야 합니다.",
   "0d0cbeed36c0889b": "컴파일된 Wiki",
-  "806e04bda4618e77": "KCode는 Suite의 메모리, 아티팩트, 완료된 스레드 보고서에서 인용이 있는 위키를 요청할 때, 또는 매일 컴파일이 켜져 있을 때 하루에 한 번 컴파일합니다. 자동 적용이 켜져 있지 않으면 검토하기 전에는 아무것도 바뀌지 않습니다.",
-  "1fcf872934f06ff5": "KCode는 프로젝트의 메모리와 아티팩트에서 인용이 있는 위키를 요청할 때, 또는 매일 컴파일이 켜져 있을 때 하루에 한 번 컴파일합니다. 자동 적용이 켜져 있지 않으면 검토하기 전에는 아무것도 바뀌지 않습니다.",
+  "15ef240e847e74b9": "KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
+  "af4b941410264ec4": "KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "0d0ebe731397aaf5": "출력",
   "0d0fd3bb336d51c8": [["count"], " 개 소스 섹션이 여전히 대기 중이며 다음 실행에서 재시도됩니다."],
   "0d1065ad89bd06ba": "선택한 탭 닫기",
@@ -6995,7 +6995,7 @@
   "4afab85ec995a8cb": "현재 일치 항목",
   "4afd8160a8fd8615": "KCode는 하루에 한 번 새 메모리와 아티팩트를 제안된 위키 변경으로 컴파일하고 검토를 기다립니다. 모델 호출을 사용합니다.",
   "dd019b12c9275539": "자동 적용",
-  "0c8c4cf1757e1d14": "매일 실행은 모든 검사를 통과한 페이지를 적용합니다. 사용자의 결정 중 하나를 덮어쓸 수 있는 변경, 소스가 서로 다른 변경 또는 검사에 실패한 변경은 검토를 기다립니다. 후속 변경이 해당 페이지에 닿기 전까지는 실행을 되돌릴 수 있습니다.",
+  "a45e5c8211933a64": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -12139,7 +12139,7 @@
   "7f8baa751c911108": "알림 세부 정보",
   "7f9082282b6178fe": "경고",
   "7f950e8526e232e5": "Wiki 끄기",
-  "5a6326717a20ee5b": "KCode는 하루에 한 번 새 메모리와 아티팩트를 위키 변경으로 컴파일하고 모든 검사를 통과한 페이지를 적용합니다. 모델 호출을 사용합니다.",
+  "63b736d51be8c322": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review.",
   "7f9ba1635ae9dda1": "워크플로 실행",
   "7fa9827113b721e0": "확장 업데이트",
   "7faa182e9651f8ac": [
@@ -15237,6 +15237,16 @@
       }
     ]
   ],
+  "c472b1fd2cb705c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page skipped"],
+        "other": [["count"], " pages skipped"]
+      }
+    ]
+  ],
   "a1cf50ddc345b7f3": "보관된 스레드 검색",
   "a1cf5e07cfeb4e0b": "Suite 에이전트",
   "a1d31348fd8e97d0": "어두운 모드에만 사용",
@@ -18305,6 +18315,7 @@
   "c1e34dbee6fcc5d3": "되돌림",
   "6454e5d76e22158f": "자동 적용됨",
   "a2263909be76576d": [["count"], "개 검토 대기 중"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "b9ec4ef8cef47ae9": "검토 대기 중",
   "9df03f8cde9af06d": "이 변경은 사용자의 결정 중 하나를 덮어쓸 수 있으므로 자동으로 적용되지 않았습니다.",
   "4dbe2495194c59aa": "여기서 소스가 서로 달라 자동으로 적용되지 않았습니다.",
@@ -22508,6 +22519,7 @@
   "ece098da718ddc46": [["first"], " 및 ", ["last"]],
   "ece5fac73f96beae": "라이트",
   "ece7534c496f3c1c": "매일 컴파일",
+  "d672df406a4278e2": "Once a day KCode compiles new memory and Artifacts into wiki changes and applies verified pages automatically. Uses model calls.",
   "ece7c08d198323df": "이 단계에 대해 질문",
   "ece7c59acc26a52f": "델타 처리 중",
   "eced1f84abab0149": "이 풀 리퀘스트는 더 이상 스택에 없습니다.",

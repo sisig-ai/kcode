@@ -32,7 +32,7 @@ import { MODEL_UNSUITABLE_DRIVERS } from "../rollover/modelSelection.ts";
 import type { AgentWikiSnapshot } from "./agentView.ts";
 import { renderKanbanCardSource } from "./kanbanSource.ts";
 import * as SuiteWikiSources from "./SuiteWikiSources.ts";
-import { parseStoredSchedule } from "./schedule.ts";
+import { parseStoredSettings } from "./schedule.ts";
 import { isFinishedReport, reportBody } from "./units.ts";
 import type { SourceOrigin } from "./types.ts";
 import * as WikiStore from "./WikiStore.ts";
@@ -72,9 +72,14 @@ export class SuiteWiki extends Context.Service<
     ) => Effect.Effect<boolean, SuiteWikiError>;
     readonly setSchedule: (
       suiteId: SuiteId,
-      schedule: WikiSchedule,
+      schedule?: WikiSchedule,
       autoApply?: boolean,
-    ) => Effect.Effect<WikiSchedule, SuiteWikiError>;
+    ) => Effect.Effect<
+      { readonly schedule: WikiSchedule; readonly autoApply: boolean },
+      SuiteWikiError
+    >;
+    /** Applies or skips pending plans on planned runs when auto-apply is on. Idempotent. */
+    readonly reconcile: (suiteId: SuiteId) => Effect.Effect<void, SuiteWikiError>;
     /** Claims a run synchronously and returns its id once the extract and weave work is forked. */
     readonly synthesize: {
       (suiteId: SuiteId): Effect.Effect<string, SuiteWikiError>;
@@ -216,7 +221,7 @@ const make = Effect.gen(function* () {
       withSql(SuiteWikiSources.readSuiteRow(SuiteId.make(scopeId))).pipe(
         Effect.map((row) => {
           if (row === null) return null;
-          const { schedule, autoApply } = parseStoredSchedule(row.schedule);
+          const { schedule, autoApply } = parseStoredSettings(row.schedule, row.autoApply);
           return {
             archived: row.archivedAt !== null,
             wikiEnabled: row.wikiEnabled === 1,
@@ -409,10 +414,13 @@ const make = Effect.gen(function* () {
     }),
     setSchedule: Effect.fnUntraced(function* (
       suiteId: SuiteId,
-      schedule: WikiSchedule,
-      autoApply = false,
+      schedule?: WikiSchedule,
+      autoApply?: boolean,
     ) {
       return yield* engine.setSchedule(suiteId, schedule, autoApply);
+    }),
+    reconcile: Effect.fnUntraced(function* (suiteId: SuiteId) {
+      return yield* engine.reconcile(suiteId);
     }),
     synthesize: synthesizeFor as SuiteWiki["Service"]["synthesize"],
     lint: Effect.fnUntraced(function* (suiteId: SuiteId) {

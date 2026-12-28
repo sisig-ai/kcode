@@ -1318,8 +1318,8 @@
   ],
   "0d056a98f0a43182": "Klucz scalania musi zawierać prawidłowy placeholder żądania.",
   "0d0cbeed36c0889b": "Skompilowane wiki",
-  "806e04bda4618e77": "KCode kompiluje wiki z cytatami z pamięci, artefaktów i zakończonych raportów wątków Suite, gdy o to poprosisz, lub raz dziennie, gdy włączono Kompiluj codziennie. Nic nie zmienia się, dopóki tego nie przejrzysz, chyba że włączono Stosuj automatycznie.",
-  "1fcf872934f06ff5": "KCode kompiluje cytowane wiki z pamięci i artefaktów projektu, gdy o to poprosisz, lub raz dziennie, gdy włączono Kompiluj codziennie. Nic się nie zmienia, dopóki nie sprawdzisz, chyba że włączono Stosuj automatycznie.",
+  "15ef240e847e74b9": "KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
+  "af4b941410264ec4": "KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "0d0ebe731397aaf5": "Wyjście",
   "0d0fd3bb336d51c8": [
     ["count"],
@@ -7754,7 +7754,7 @@
   "4afab85ec995a8cb": "Bieżące dopasowanie",
   "4afd8160a8fd8615": "Raz dziennie KCode kompiluje nową pamięć i artefakty w proponowane zmiany wiki i czeka na twoją recenzję. Używa wywołań modelu.",
   "dd019b12c9275539": "Stosuj automatycznie",
-  "0c8c4cf1757e1d14": "Codzienne uruchomienia stosują strony, które przejdą każdą kontrolę. Zmiana, która może nadpisać jedną z twoich decyzji, której źródła się różnią lub która nie przeszła kontroli, czeka na twoją recenzję. Możesz cofnąć uruchomienie, dopóki późniejsza zmiana nie dotknie jego stron.",
+  "a45e5c8211933a64": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -13551,7 +13551,7 @@
   "7f8baa751c911108": "Szczegóły informacji",
   "7f9082282b6178fe": "Ostrzeżenie",
   "7f950e8526e232e5": "Wyłącz wiki",
-  "5a6326717a20ee5b": "Raz dziennie KCode kompiluje nową pamięć i artefakty w zmiany wiki i stosuje strony, które pomyślnie przejdą wszystkie kontrole. Używa wywołań modelu.",
+  "63b736d51be8c322": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review.",
   "7f9ba1635ae9dda1": "Uruchomienia workflowów",
   "7fa9827113b721e0": "Zaktualizuj rozszerzenie",
   "7faa182e9651f8ac": [
@@ -16971,6 +16971,16 @@
         "few": [["count"], " strony przywrócone"],
         "many": [["count"], " stron przywróconych"],
         "other": [["count"], " stron przywróconych"]
+      }
+    ]
+  ],
+  "c472b1fd2cb705c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page skipped"],
+        "other": [["count"], " pages skipped"]
       }
     ]
   ],
@@ -20552,6 +20562,7 @@
   "c1e34dbee6fcc5d3": "Cofnięto",
   "6454e5d76e22158f": "Zastosowano automatycznie",
   "a2263909be76576d": [["count"], " wstrzymano do przeglądu"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "b9ec4ef8cef47ae9": "Wstrzymano do przeglądu",
   "9df03f8cde9af06d": "Ta zmiana może nadpisać jedną z twoich decyzji, więc nie została zastosowana automatycznie.",
   "4dbe2495194c59aa": "Źródła się tu różnią, więc zmiana nie została zastosowana automatycznie.",
@@ -25299,6 +25310,7 @@
   "ece098da718ddc46": [["first"], " i ", ["last"]],
   "ece5fac73f96beae": "Jasny",
   "ece7534c496f3c1c": "Kompiluj codziennie",
+  "d672df406a4278e2": "Once a day KCode compiles new memory and Artifacts into wiki changes and applies verified pages automatically. Uses model calls.",
   "ece7c08d198323df": "Zapytaj o ten przystanek",
   "ece7c59acc26a52f": "Rozwiązywanie delt",
   "eced1f84abab0149": "Ten pull request nie znajduje się już w stacku.",

@@ -4,7 +4,7 @@ import * as Effect from "effect/Effect";
 import * as SqlClient from "effect/sql/SqlClient";
 
 import * as WikiStore from "./WikiStore.ts";
-import { parseStoredSchedule, toStoredSchedule } from "./schedule.ts";
+import { parseStoredSettings, toStoredSchedule } from "./schedule.ts";
 import { suiteWikiScope } from "./WikiTables.ts";
 
 export interface WikiSuiteRow {
@@ -12,6 +12,7 @@ export interface WikiSuiteRow {
   readonly archivedAt: string | null;
   readonly wikiEnabled: number;
   readonly schedule: string;
+  readonly autoApply: number | null;
 }
 
 export interface WikiReportRow {
@@ -54,14 +55,19 @@ interface WikiKanbanCardRow {
 
 export const readWikiSummary = Effect.fnUntraced(function* (suiteId: SuiteId) {
   const sql = yield* SqlClient.SqlClient;
-  const rows = yield* sql<{ readonly enabled: number | null; readonly schedule: string | null }>`
-      SELECT s.wiki_enabled AS "enabled", COALESCE(w.schedule, 'off') AS "schedule"
+  const rows = yield* sql<{
+    readonly enabled: number | null;
+    readonly schedule: string | null;
+    readonly autoApply: number | null;
+  }>`
+      SELECT s.wiki_enabled AS "enabled", COALESCE(w.schedule, 'off') AS "schedule",
+             w.auto_apply AS "autoApply"
       FROM suites s
       LEFT JOIN suite_wiki_schedules w ON w.suite_id = s.suite_id
       WHERE s.suite_id = ${suiteId}
     `;
   const enabled = rows[0]?.enabled === 1;
-  const { schedule, autoApply } = parseStoredSchedule(rows[0]?.schedule);
+  const { schedule, autoApply } = parseStoredSettings(rows[0]?.schedule, rows[0]?.autoApply);
   return yield* WikiStore.readWikiSummary(suiteWikiScope(suiteId), enabled, schedule, autoApply);
 });
 
@@ -69,7 +75,8 @@ export const readSuiteRow = Effect.fn("WikiStore.readSuiteRow")(function* (suite
   const sql = yield* SqlClient.SqlClient;
   const rows = yield* sql<WikiSuiteRow>`
       SELECT s.coordinator_thread_id AS "coordinatorThreadId", s.archived_at AS "archivedAt",
-             s.wiki_enabled AS "wikiEnabled", COALESCE(w.schedule, 'off') AS "schedule"
+             s.wiki_enabled AS "wikiEnabled", COALESCE(w.schedule, 'off') AS "schedule",
+             w.auto_apply AS "autoApply"
       FROM suites s
       LEFT JOIN suite_wiki_schedules w ON w.suite_id = s.suite_id
       WHERE s.suite_id = ${suiteId}
@@ -226,12 +233,13 @@ export const setWikiSchedule = Effect.fn("WikiStore.setWikiSchedule")(function* 
   readonly updatedAt: string;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  const stored = toStoredSchedule(input.schedule, input.autoApply);
+  const stored = toStoredSchedule(input.schedule);
   yield* sql`
-      INSERT INTO suite_wiki_schedules (suite_id, schedule, updated_at)
-      VALUES (${input.suiteId}, ${stored}, ${input.updatedAt})
+      INSERT INTO suite_wiki_schedules (suite_id, schedule, auto_apply, updated_at)
+      VALUES (${input.suiteId}, ${stored}, ${input.autoApply ? 1 : 0}, ${input.updatedAt})
       ON CONFLICT (suite_id) DO UPDATE SET
         schedule = excluded.schedule,
+        auto_apply = excluded.auto_apply,
         updated_at = excluded.updated_at
     `;
 });

@@ -2641,7 +2641,7 @@
   "2ed828f101ee52bf": "Фильтр по метке",
   "2edf612e1024f060": "Раз в день KCode собирает новую память и артефакты в предложенные изменения вики и ждёт вашей проверки. Использует вызовы модели.",
   "8b01c2e2bea116e2": "Применять автоматически",
-  "e4607152e6dcce79": "Ежедневные запуски применяют страницы, прошедшие все проверки. Изменение, которое может переопределить одно из ваших решений, имеет противоречивые источники или не прошло проверку, ждёт вашей проверки. Запуск можно отменить, пока более позднее изменение не затронет его страницы.",
+  "a0a227c41f822bcc": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -13208,6 +13208,7 @@
   "d1ae06d118e8dfc1": "Отменить этот запуск",
   "6454e5d76e22158f": "Применено автоматически",
   "a2263909be76576d": [["count"], " на ревью"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "d1b3eb8864c7054e": "Создать навык",
   "d1b3f4aa69283c36": [
     "Подключено как ",
@@ -13913,7 +13914,7 @@
   "db330a304b3c7a17": "Не подключено",
   "db33e42cde6e999b": "Запустить запланированную задачу",
   "db3b826f35c677a6": "Не удалось изменить расписание вики.",
-  "ab51c4e575d5eaad": "KCode собирает вики с цитатами из памяти и артефактов этого проекта по запросу или раз в день, когда включено «Собирать ежедневно». Ничего не изменится, пока вы не проверите, если только не включено «Применять автоматически».",
+  "ec3358cdb7da28bb": "KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "db435cff553147fd": "Выполнение действия контроля версий",
   "db44555e00604086": ["Работает ", ["duration"]],
   "db4b483af318c526": "Не удалось получить список окружений, управляемых relay.",

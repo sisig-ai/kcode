@@ -2566,7 +2566,7 @@
   "2ed828f101ee52bf": "Filtrar por etiqueta",
   "2edf612e1024f060": "Una vez al día, KCode compila nueva memoria y Artefactos en cambios propuestos para el wiki y espera tu revisión. Usa llamadas al modelo.",
   "8b01c2e2bea116e2": "Aplicar automáticamente",
-  "e4607152e6dcce79": "Las ejecuciones diarias aplican las páginas que superan todas las comprobaciones. Un cambio que podría anular una de tus decisiones, cuyas fuentes no coinciden o que no supera una comprobación espera tu revisión. Puedes deshacer una ejecución hasta que un cambio posterior toque sus páginas.",
+  "a0a227c41f822bcc": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -12447,6 +12447,7 @@
   "d1ae06d118e8dfc1": "Deshacer esta ejecución",
   "6454e5d76e22158f": "Aplicado automáticamente",
   "a2263909be76576d": [["count"], " en espera de revisión"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "d1b3eb8864c7054e": "Crear habilidad",
   "d1b3f4aa69283c36": [
     "Conectado como ",
@@ -13125,7 +13126,7 @@
   "db330a304b3c7a17": "Sin conexión",
   "db33e42cde6e999b": "Ejecutar una tarea programada",
   "db3b826f35c677a6": "No se pudo cambiar la programación del wiki.",
-  "ab51c4e575d5eaad": "KCode compila un wiki citado a partir de la memoria y los Artefactos de este proyecto cuando lo pides, o una vez al día cuando Compilar a diario está activado. Nada cambia hasta que lo revises, salvo que Aplicar automáticamente esté activado.",
+  "ec3358cdb7da28bb": "KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "db435cff553147fd": "Ejecutando la acción de control de versiones",
   "db44555e00604086": ["Trabajando durante ", ["duration"]],
   "db4b483af318c526": "No se pudieron listar los entornos gestionados por el relay.",

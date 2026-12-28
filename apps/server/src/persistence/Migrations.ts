@@ -506,6 +506,7 @@ const migrationEntries = [
     () => import("./Migrations/188_ProviderThreadNativeIdIndex.ts"),
   ],
   [189, "ProviderTranscripts", () => import("./Migrations/189_ProviderTranscripts.ts")],
+  [190, "WikiAutoApply", () => import("./Migrations/190_WikiAutoApply.ts")],
 ] as const;
 
 export const migrationManifest = migrationEntries.map(([id, name]) => [id, name] as const);

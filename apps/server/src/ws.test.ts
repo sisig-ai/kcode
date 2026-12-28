@@ -4024,9 +4024,12 @@ const makeProjectWikiMock = () => {
     setSchedule: (projectId, schedule, autoApply) =>
       Effect.sync(() => {
         const state = stateOf(projectId);
-        state.schedule = schedule;
-        state.autoApply = schedule === "daily" && autoApply === true;
-        return schedule;
+        const scheduleChanged = schedule !== undefined && schedule !== state.schedule;
+        if (schedule !== undefined) state.schedule = schedule;
+        if (autoApply !== undefined && !(autoApply === false && scheduleChanged)) {
+          state.autoApply = autoApply;
+        }
+        return { schedule: state.schedule, autoApply: state.autoApply };
       }),
     synthesize: ((_projectId: ProjectId, options?: { readonly trigger?: "user" | "daily" }) =>
       options?.trigger === "daily"
@@ -4426,9 +4429,20 @@ it.effect("project wiki RPCs enable, read, search, schedule and review a project
       assert.equal(afterAutoSchedule.schedule, "daily");
       assert.equal(afterAutoSchedule.autoApply, true);
 
-      const reviewScheduled = yield* client[WS_METHODS.projectKnowledgeWikiSetSchedule]({
+      const keptScheduled = yield* client[WS_METHODS.projectKnowledgeWikiSetSchedule]({
         projectId,
         schedule: "daily",
+      });
+      assert.deepEqual(keptScheduled, { schedule: "daily", autoApply: true });
+      const afterKeptSchedule = yield* client[WS_METHODS.projectKnowledgeWikiIndex]({
+        projectId,
+      });
+      assert.equal(afterKeptSchedule.schedule, "daily");
+      assert.equal(afterKeptSchedule.autoApply, true);
+
+      const reviewScheduled = yield* client[WS_METHODS.projectKnowledgeWikiSetSchedule]({
+        projectId,
+        autoApply: false,
       });
       assert.deepEqual(reviewScheduled, { schedule: "daily", autoApply: false });
       const afterReviewSchedule = yield* client[WS_METHODS.projectKnowledgeWikiIndex]({
@@ -4502,7 +4516,7 @@ it.effect("suites.wiki.setSchedule stores a Suite's wiki schedule", () =>
     const suiteId = SuiteId.make("suite:wiki-schedule");
     const calls: Array<{
       readonly suiteId: SuiteId;
-      readonly schedule: WikiSchedule;
+      readonly schedule?: WikiSchedule;
       readonly autoApply?: boolean;
     }> = [];
     const state = { schedule: "off" as WikiSchedule, autoApply: false };
@@ -4513,12 +4527,15 @@ it.effect("suites.wiki.setSchedule stores a Suite's wiki schedule", () =>
           Effect.sync(() => {
             calls.push({
               suiteId: id,
-              schedule,
+              ...(schedule === undefined ? {} : { schedule }),
               ...(autoApply === undefined ? {} : { autoApply }),
             });
-            state.schedule = schedule;
-            state.autoApply = schedule === "daily" && autoApply === true;
-            return schedule;
+            const scheduleChanged = schedule !== undefined && schedule !== state.schedule;
+            if (schedule !== undefined) state.schedule = schedule;
+            if (autoApply !== undefined && !(autoApply === false && scheduleChanged)) {
+              state.autoApply = autoApply;
+            }
+            return { schedule: state.schedule, autoApply: state.autoApply };
           }),
         index: () =>
           Effect.succeed({
@@ -4569,12 +4586,22 @@ it.effect("suites.wiki.setSchedule stores a Suite's wiki schedule", () =>
       assert.equal(autoIndex.schedule, "daily");
       assert.equal(autoIndex.autoApply, true);
 
-      const result = yield* client[WS_METHODS.suitesWikiSetSchedule]({
+      const keptResult = yield* client[WS_METHODS.suitesWikiSetSchedule]({
         suiteId,
         schedule: "daily",
       });
-      assert.deepEqual(result, { schedule: "daily", autoApply: false });
+      assert.deepEqual(keptResult, { schedule: "daily", autoApply: true });
       assert.deepEqual(calls.at(-1), { suiteId, schedule: "daily" });
+      const keptIndex = yield* client[WS_METHODS.suitesWikiIndex]({ suiteId });
+      assert.equal(keptIndex.schedule, "daily");
+      assert.equal(keptIndex.autoApply, true);
+
+      const result = yield* client[WS_METHODS.suitesWikiSetSchedule]({
+        suiteId,
+        autoApply: false,
+      });
+      assert.deepEqual(result, { schedule: "daily", autoApply: false });
+      assert.deepEqual(calls.at(-1), { suiteId, autoApply: false });
       const reviewIndex = yield* client[WS_METHODS.suitesWikiIndex]({ suiteId });
       assert.equal(reviewIndex.schedule, "daily");
       assert.equal(reviewIndex.autoApply, false);

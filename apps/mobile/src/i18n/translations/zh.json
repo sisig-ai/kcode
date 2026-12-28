@@ -2411,7 +2411,7 @@
   "2ed828f101ee52bf": "按标签筛选",
   "2edf612e1024f060": "KCode 每天一次将新的记忆和产物编译为提议的 Wiki 更改，并等待你审核。会使用模型调用。",
   "8b01c2e2bea116e2": "自动应用",
-  "e4607152e6dcce79": "每日运行会应用通过所有检查的页面。可能覆盖你的某项决定、来源有分歧或未通过检查的更改会等待你审核。你可以撤销一次运行，直到之后的更改触及它的页面。",
+  "a0a227c41f822bcc": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11536,6 +11536,7 @@
   "d1ae06d118e8dfc1": "撤销此次运行",
   "6454e5d76e22158f": "已自动应用",
   "a2263909be76576d": [["count"], " 个等待审核"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "d1b3eb8864c7054e": "创建技能",
   "d1b3f4aa69283c36": [
     "已连接为 ",
@@ -12171,7 +12172,7 @@
   "db330a304b3c7a17": "未连接",
   "db33e42cde6e999b": "运行定时任务",
   "db3b826f35c677a6": "无法更改 Wiki 计划。",
-  "ab51c4e575d5eaad": "KCode 在你请求时会根据此项目的记忆和产物编译带引用的 Wiki；开启每日编译时每天运行一次。在你审核之前不会发生任何更改，除非开启了自动应用。",
+  "ec3358cdb7da28bb": "KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "db435cff553147fd": "正在运行版本控制操作",
   "db44555e00604086": ["已工作 ", ["duration"]],
   "db4b483af318c526": "无法列出中继托管的环境。",

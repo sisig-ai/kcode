@@ -37,8 +37,8 @@ export function WikiDailyScheduleSwitch({
       label={
         autoApply ? (
           <T>
-            Once a day KCode compiles new memory and Artifacts into wiki changes and applies the
-            pages that pass every check. Uses model calls.
+            Once a day KCode compiles new memory and Artifacts into wiki changes and applies
+            verified pages automatically. Uses model calls.
           </T>
         ) : (
           <T>
@@ -83,9 +83,10 @@ export function WikiAutoApplySwitch({
       }
       label={
         <T>
-          Daily runs apply the pages that pass every check. A change that could override one of your
-          decisions, has sources that disagree, or fails a check waits for your review. You can undo
-          a run until a later change touches its pages.
+          Every build applies verified pages automatically, including Synthesize now. Secrets are
+          stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot
+          apply safely is skipped, not queued for review. You can undo a run until a later change
+          touches its pages.
         </T>
       }
       side="bottom"

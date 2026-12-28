@@ -4973,9 +4973,9 @@ export const layerWsRpc = (
               Effect.andThen(
                 projectWiki.setSchedule(input.projectId, input.schedule, input.autoApply),
               ),
-              Effect.map((schedule) => ({
-                schedule,
-                autoApply: schedule === "daily" && input.autoApply === true,
+              Effect.map((result) => ({
+                schedule: result.schedule,
+                autoApply: result.autoApply,
               })),
               Effect.mapError(toProjectKnowledgeRpcError),
             ),
@@ -5078,9 +5078,9 @@ export const layerWsRpc = (
             ),
           [WS_METHODS.suitesWikiSetSchedule]: (input) =>
             suiteWiki.setSchedule(input.suiteId, input.schedule, input.autoApply).pipe(
-              Effect.map((schedule) => ({
-                schedule,
-                autoApply: schedule === "daily" && input.autoApply === true,
+              Effect.map((result) => ({
+                schedule: result.schedule,
+                autoApply: result.autoApply,
               })),
               Effect.mapError(toSuiteRpcError),
             ),

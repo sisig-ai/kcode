@@ -1158,8 +1158,8 @@
   ],
   "0d056a98f0a43182": "合并键必须包含有效的请求占位符。",
   "0d0cbeed36c0889b": "已编译的 Wiki",
-  "806e04bda4618e77": "KCode 会在你要求时，或开启“每日编译”时每天一次，根据 Suite 的记忆、产物和已完成线程报告编译带引用的 Wiki。除非开启“自动应用”，否则在你审核之前不会发生任何更改。",
-  "1fcf872934f06ff5": "KCode 会在你要求时，或开启“每日编译”时每天一次，根据项目的记忆和产物编译带引用的 Wiki。除非开启“自动应用”，否则在你审核之前不会发生任何更改。",
+  "15ef240e847e74b9": "KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
+  "af4b941410264ec4": "KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "0d0ebe731397aaf5": "输出",
   "0d0fd3bb336d51c8": [["count"], " 个来源区段仍在等待，将在下次运行中重试。"],
   "0d1065ad89bd06ba": "关闭选中的标签页",
@@ -6873,7 +6873,7 @@
   "4afab85ec995a8cb": "当前匹配",
   "4afd8160a8fd8615": "KCode 每天一次将新的记忆和产物编译为提议的 Wiki 更改，并等待你审核。会使用模型调用。",
   "dd019b12c9275539": "自动应用",
-  "0c8c4cf1757e1d14": "每日运行会应用通过所有检查的页面。可能覆盖你的某项决定、来源存在分歧或未通过检查的更改会等待你审核。你可以撤销一次运行，直到之后的更改触及它的页面。",
+  "a45e5c8211933a64": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -11944,7 +11944,7 @@
   "7f8baa751c911108": "提示详情",
   "7f9082282b6178fe": "警告",
   "7f950e8526e232e5": "关闭 Wiki",
-  "5a6326717a20ee5b": "KCode 每天一次将新的记忆和产物编译为 Wiki 更改，并应用通过所有检查的页面。会使用模型调用。",
+  "63b736d51be8c322": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review.",
   "7f9ba1635ae9dda1": "工作流运行",
   "7fa9827113b721e0": "更新扩展",
   "7faa182e9651f8ac": [
@@ -14995,6 +14995,16 @@
       }
     ]
   ],
+  "c472b1fd2cb705c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page skipped"],
+        "other": [["count"], " pages skipped"]
+      }
+    ]
+  ],
   "a1cf50ddc345b7f3": "搜索已归档的会话",
   "a1cf5e07cfeb4e0b": "Suite 智能体",
   "a1d31348fd8e97d0": "仅用于深色模式",
@@ -18028,6 +18038,7 @@
   "c1e34dbee6fcc5d3": "已撤销",
   "6454e5d76e22158f": "已自动应用",
   "a2263909be76576d": [["count"], " 项等待审核"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "b9ec4ef8cef47ae9": "等待审核",
   "9df03f8cde9af06d": "此更改可能覆盖你的某项决定，因此未自动应用。",
   "4dbe2495194c59aa": "此处来源存在分歧，因此未自动应用。",
@@ -22160,6 +22171,7 @@
   "ece098da718ddc46": [["first"], " 和 ", ["last"]],
   "ece5fac73f96beae": "浅色",
   "ece7534c496f3c1c": "每日编译",
+  "d672df406a4278e2": "Once a day KCode compiles new memory and Artifacts into wiki changes and applies verified pages automatically. Uses model calls.",
   "ece7c08d198323df": "询问此小节",
   "ece7c59acc26a52f": "正在解析增量",
   "eced1f84abab0149": "此 pull request 已不在堆叠中。",

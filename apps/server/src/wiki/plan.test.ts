@@ -2,7 +2,6 @@ import { assert, it } from "@effect/vitest";
 import * as Effect from "effect/Effect";
 
 import {
-  autoHoldReason,
   parsePagePlan,
   verifyPagePlan,
   type AppliedClaim,
@@ -417,112 +416,50 @@ it("rejects malformed plans", () => {
   assert.include(oversize.problem, "16000");
 });
 
-it("autoHoldReason maps owner, contradiction, undone, waiting and checks in order", () => {
-  const finding = (kind: "owner_conflict" | "contradiction" | "gap") => ({
-    kind,
-    slug: "page",
-    detail: "detail",
+it("tolerateDropped applies the safe verified remainder and fails when nothing verified remains", () => {
+  const secret = ["Secret token", "ghp_abcdefghijklmnopqrstuvwxyz0123", "leaked."].join(" ");
+  const result = verifyPagePlan({
+    body: "## Overview\n\nExisting text. [^s1]",
+    plan: pagePlan({
+      edits: [
+        {
+          op: "append_to_section",
+          path: "Overview",
+          text: ["Safe fact. [^c1]", secret].join("\n\n"),
+        },
+      ],
+      uses: [{ marker: "c1", claim: "c1" }],
+    }),
+    pending: [pendingClaim("c1")],
+    applied: [],
+    nextMarkerNumber: 2,
+    tolerateDropped: true,
   });
-  const context = (
-    overrides: {
-      removedOwnerClaim?: boolean;
-      leavesOutOwnerClaim?: boolean;
-      mixesOwnerWithOther?: boolean;
-      pageHasOwnerClaim?: boolean;
-      usesUndoneClaim?: boolean;
-      usesWaitingClaim?: boolean;
-    } = {},
-  ) => ({
-    removedOwnerClaim: false,
-    leavesOutOwnerClaim: false,
-    mixesOwnerWithOther: false,
-    pageHasOwnerClaim: false,
-    usesUndoneClaim: false,
-    usesWaitingClaim: false,
-    ...overrides,
+  assert.isTrue(result.ok);
+  if (!result.ok) return;
+  assert.include(result.body, "Safe fact.");
+  assert.notInclude(result.body, "ghp_abcdefghijklmnopqrstuvwxyz0123");
+  assert.deepEqual(
+    result.droppedParagraphs.map((dropped) => dropped.reason),
+    ["secret"],
+  );
+});
+
+it("an autonomous plan whose paragraphs were all dropped is invalid rather than empty", () => {
+  const secret = ["Secret token", "ghp_abcdefghijklmnopqrstuvwxyz0123", "leaked."].join(" ");
+  const result = verifyPagePlan({
+    body: "## Overview\n\nExisting text. [^s1]",
+    plan: pagePlan({
+      edits: [{ op: "replace_section", path: "Overview", text: secret }],
+    }),
+    pending: [pendingClaim("c1")],
+    applied: [],
+    nextMarkerNumber: 2,
+    tolerateDropped: true,
   });
-  const plan = (findings: ReadonlyArray<ReturnType<typeof finding>>, droppedParagraphs = 0) => ({
-    findings,
-    droppedParagraphs,
-  });
-  assert.isNull(autoHoldReason(plan([]), context()));
-  assert.isNull(autoHoldReason(plan([]), context({ pageHasOwnerClaim: true })));
-  assert.equal(autoHoldReason(plan([]), context({ removedOwnerClaim: true })), "owner");
-  assert.equal(autoHoldReason(plan([]), context({ leavesOutOwnerClaim: true })), "owner");
-  assert.equal(autoHoldReason(plan([]), context({ mixesOwnerWithOther: true })), "owner");
-  assert.equal(autoHoldReason(plan([finding("owner_conflict")]), context()), "checks");
-  assert.equal(
-    autoHoldReason(plan([finding("owner_conflict")]), context({ pageHasOwnerClaim: true })),
-    "owner",
-  );
-  assert.equal(autoHoldReason(plan([finding("contradiction")]), context()), "contradiction");
-  assert.equal(
-    autoHoldReason(plan([finding("owner_conflict"), finding("contradiction")]), context()),
-    "contradiction",
-  );
-  assert.equal(
-    autoHoldReason(
-      plan([finding("owner_conflict"), finding("contradiction")]),
-      context({ pageHasOwnerClaim: true }),
-    ),
-    "owner",
-  );
-  assert.equal(
-    autoHoldReason(plan([finding("owner_conflict")]), context({ mixesOwnerWithOther: true })),
-    "owner",
-  );
-  assert.equal(
-    autoHoldReason(plan([finding("owner_conflict")]), context({ usesWaitingClaim: true })),
-    "waiting",
-  );
-  assert.equal(
-    autoHoldReason(plan([finding("contradiction"), finding("gap")]), context()),
-    "contradiction",
-  );
-  assert.equal(autoHoldReason(plan([]), context({ usesUndoneClaim: true })), "undone");
-  assert.equal(autoHoldReason(plan([]), context({ usesWaitingClaim: true })), "waiting");
-  assert.equal(
-    autoHoldReason(plan([]), context({ removedOwnerClaim: true, usesUndoneClaim: true })),
-    "owner",
-  );
-  assert.equal(
-    autoHoldReason(plan([]), context({ leavesOutOwnerClaim: true, usesWaitingClaim: true })),
-    "owner",
-  );
-  assert.equal(
-    autoHoldReason(plan([]), context({ mixesOwnerWithOther: true, usesWaitingClaim: true })),
-    "owner",
-  );
-  assert.equal(
-    autoHoldReason(plan([finding("contradiction")]), context({ usesUndoneClaim: true })),
-    "contradiction",
-  );
-  assert.equal(
-    autoHoldReason(plan([finding("gap")]), context({ usesUndoneClaim: true })),
-    "undone",
-  );
-  assert.equal(
-    autoHoldReason(plan([], 1), context({ usesUndoneClaim: true, usesWaitingClaim: true })),
-    "undone",
-  );
-  assert.equal(
-    autoHoldReason(
-      plan([finding("gap")]),
-      context({ usesUndoneClaim: true, usesWaitingClaim: true }),
-    ),
-    "undone",
-  );
-  assert.equal(
-    autoHoldReason(plan([finding("gap")]), context({ usesWaitingClaim: true })),
-    "waiting",
-  );
-  assert.equal(autoHoldReason(plan([], 1), context({ usesWaitingClaim: true })), "waiting");
-  assert.equal(autoHoldReason(plan([finding("gap")]), context()), "checks");
-  assert.equal(autoHoldReason(plan([], 1), context()), "checks");
-  assert.equal(
-    autoHoldReason(plan([finding("gap")], 1), context({ usesUndoneClaim: true })),
-    "undone",
-  );
+  assert.isFalse(result.ok);
+  if (result.ok) return;
+  assert.equal(result.reason, "edit_failed");
 });
 
 it("rejects an edit that copies an existing body marker without a pending claim", () => {

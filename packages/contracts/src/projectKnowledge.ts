@@ -203,7 +203,9 @@ export type ProjectKnowledgeWikiSetEnabledResult = typeof ProjectKnowledgeWikiSe
 
 export const ProjectKnowledgeWikiSetScheduleInput = Schema.Struct({
   projectId: ProjectId,
-  schedule: WikiSchedule,
+  /** Omitted leaves the stored schedule unchanged; auto-apply is independent of it. */
+  schedule: Schema.optionalKey(WikiSchedule),
+  /** Omitted keeps the saved auto-apply setting. */
   autoApply: Schema.optionalKey(Schema.Boolean),
 });
 export type ProjectKnowledgeWikiSetScheduleInput = typeof ProjectKnowledgeWikiSetScheduleInput.Type;

@@ -676,6 +676,11 @@ function WikiRunMeta(props: { readonly run: WikiRunSummary; readonly showState?:
           {gt`${{ count: badges.heldCount }} held for review`}
         </Text>
       ) : null}
+      {badges.skippedCount > 0 ? (
+        <Text className="text-xs text-foreground-muted">
+          {gt`${{ count: badges.skippedCount }} skipped`}
+        </Text>
+      ) : null}
       <Text className="text-xs text-foreground-muted">
         {relativeTime(props.run.createdAt, undefined, m)}
       </Text>

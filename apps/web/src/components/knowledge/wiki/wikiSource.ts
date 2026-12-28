@@ -28,7 +28,7 @@ export interface WikiBoundCommands {
     enabled: boolean,
   ) => Promise<AtomCommandResult<{ readonly enabled: boolean }, unknown>>;
   readonly setSchedule: (
-    schedule: WikiSchedule,
+    schedule: WikiSchedule | undefined,
     autoApply?: boolean,
   ) => Promise<
     AtomCommandResult<{ readonly schedule: WikiSchedule; readonly autoApply?: boolean }, unknown>

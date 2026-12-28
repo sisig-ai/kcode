@@ -100,22 +100,34 @@ describe("wiki run selection", () => {
 });
 
 describe("wiki run badges", () => {
-  it("shows Auto-applied for an auto run and the held count for pages held", () => {
+  it("shows Auto-applied, held and skipped counts from the run", () => {
     expect(wikiRunBadges(run("auto", { autoApplied: true }))).toEqual({
       autoApplied: true,
       heldCount: 0,
+      skippedCount: 0,
     });
     expect(wikiRunBadges(run("held", { counts: counts({ pagesHeld: 1 }) }))).toEqual({
       autoApplied: false,
       heldCount: 1,
+      skippedCount: 0,
+    });
+    expect(wikiRunBadges(run("skipped", { counts: counts({ pagesSkipped: 2 }) }))).toEqual({
+      autoApplied: false,
+      heldCount: 0,
+      skippedCount: 2,
     });
   });
 
   it("shows no badges for a plain run", () => {
-    expect(wikiRunBadges(run("plain"))).toEqual({ autoApplied: false, heldCount: 0 });
+    expect(wikiRunBadges(run("plain"))).toEqual({
+      autoApplied: false,
+      heldCount: 0,
+      skippedCount: 0,
+    });
     expect(wikiRunBadges(run("plain-counts", { counts: counts() }))).toEqual({
       autoApplied: false,
       heldCount: 0,
+      skippedCount: 0,
     });
   });
 });
@@ -123,7 +135,7 @@ describe("wiki run badges", () => {
 describe("wiki schedule toggles", () => {
   const projectId = ProjectId.make("project");
 
-  it("shows Apply automatically only when daily and auto-apply are on", () => {
+  it("shows Apply automatically whenever auto-apply is on, independent of daily", () => {
     expect(
       autoApplyToggleState({
         schedule: "daily",
@@ -150,11 +162,10 @@ describe("wiki schedule toggles", () => {
         enabled: true,
         pending: false,
       }),
-    ).toEqual({ value: false, disabled: true });
+    ).toEqual({ value: true, disabled: false });
   });
 
   it.each([
-    { name: "daily is off", overrides: { schedule: "off" as const } },
     { name: "the wiki is off", overrides: { enabled: false } },
     { name: "schedule permission is missing", overrides: { canSetSchedule: false } },
     { name: "a change is pending", overrides: { pending: true } },
@@ -171,15 +182,13 @@ describe("wiki schedule toggles", () => {
     ).toBe(true);
   });
 
-  it("sends autoApply with daily for Apply automatically and omits it for Compile daily", () => {
-    expect(wikiScheduleInput(projectId, "daily", true)).toEqual({
+  it("sends autoApply alone for Apply automatically and the schedule alone for Compile daily", () => {
+    expect(wikiScheduleInput(projectId, undefined, true)).toEqual({
       projectId,
-      schedule: "daily",
       autoApply: true,
     });
-    expect(wikiScheduleInput(projectId, "daily", false)).toEqual({
+    expect(wikiScheduleInput(projectId, undefined, false)).toEqual({
       projectId,
-      schedule: "daily",
       autoApply: false,
     });
     const compileOff = wikiScheduleInput(projectId, "off");
@@ -190,10 +199,10 @@ describe("wiki schedule toggles", () => {
     expect(compileOn).not.toHaveProperty("autoApply");
   });
 
-  it("resets auto-apply on a Compile daily change and stores the returned value on an auto-apply change", () => {
+  it("keeps the returned auto-apply value on both a Compile daily and an auto-apply change", () => {
     expect(wikiScheduleAfterChange({ schedule: "daily", autoApply: true })).toEqual({
       schedule: "daily",
-      autoApply: false,
+      autoApply: true,
     });
     expect(wikiScheduleAfterChange({ schedule: "off" })).toEqual({
       schedule: "off",

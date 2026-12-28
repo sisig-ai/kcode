@@ -24,6 +24,7 @@ import {
   WIKI_RUN_AUTO_APPLIED_LABEL,
   WIKI_RUN_KIND_LABELS,
   WIKI_RUN_PAGES_HELD_LABEL,
+  WIKI_RUN_PAGES_SKIPPED_LABEL,
   WIKI_RUN_STATE_LABELS,
   WIKI_SOURCE_KIND_LABELS,
   WIKI_SOURCE_ORIGIN_LABELS,
@@ -181,6 +182,7 @@ function RunBody({
   const waiting = detail.pendingUnits > 0 ? detail.pendingUnits : detail.pendingClaims;
   const summary = wikiRunSummaryText(detail.run, m) ?? detail.run.summary;
   const held = detail.run.counts?.pagesHeld ?? 0;
+  const skipped = detail.run.counts?.pagesSkipped ?? 0;
   const canUndoRun =
     detail.run.kind === "ingest" &&
     (detail.run.state === "applied" ||
@@ -203,6 +205,11 @@ function RunBody({
         {held > 0 ? (
           <Badge size="sm" variant="warning">
             {m(WIKI_RUN_PAGES_HELD_LABEL({ count: held }))}
+          </Badge>
+        ) : null}
+        {skipped > 0 ? (
+          <Badge size="sm" variant="outline">
+            {m(WIKI_RUN_PAGES_SKIPPED_LABEL({ count: skipped }))}
           </Badge>
         ) : null}
         <span className="text-muted-foreground text-xs">

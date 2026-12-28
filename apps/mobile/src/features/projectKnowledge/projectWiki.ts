@@ -71,14 +71,17 @@ export function canUndoWikiRun(run: WikiRunSummary): boolean {
 export interface WikiRunBadges {
   readonly autoApplied: boolean;
   readonly heldCount: number;
+  readonly skippedCount: number;
 }
 
-/** The run badges to show: Auto-applied for an auto run, and the count of pages held for review. */
+/** The run badges to show: Auto-applied for an auto run, pages held for review, and skipped pages. */
 export function wikiRunBadges(run: WikiRunSummary): WikiRunBadges {
   const held = run.counts?.pagesHeld ?? 0;
+  const skipped = run.counts?.pagesSkipped ?? 0;
   return {
     autoApplied: run.autoApplied === true,
     heldCount: held > 0 ? held : 0,
+    skippedCount: skipped > 0 ? skipped : 0,
   };
 }
 
@@ -87,7 +90,7 @@ export interface AutoApplyToggleState {
   readonly disabled: boolean;
 }
 
-/** The Apply automatically row shows daily && autoApply, and needs daily on and schedule permission. */
+/** The Apply automatically row is independent of Compile daily and needs only schedule permission. */
 export function autoApplyToggleState(input: {
   readonly schedule: WikiSchedule;
   readonly autoApply: boolean;
@@ -95,24 +98,27 @@ export function autoApplyToggleState(input: {
   readonly enabled: boolean;
   readonly pending: boolean;
 }): AutoApplyToggleState {
-  const daily = input.schedule === "daily";
   return {
-    value: daily && input.autoApply,
-    disabled: !input.canSetSchedule || !input.enabled || !daily || input.pending,
+    value: input.autoApply,
+    disabled: !input.canSetSchedule || !input.enabled || input.pending,
   };
 }
 
-/** The setSchedule input for Compile daily (no autoApply key) or Apply automatically (autoApply set). */
+/** The setSchedule input for Compile daily (schedule only) or Apply automatically (autoApply only). */
 export function wikiScheduleInput(
   projectId: ProjectId,
-  schedule: WikiSchedule,
+  schedule: WikiSchedule | undefined,
   autoApply?: boolean,
 ): {
   readonly projectId: ProjectId;
-  readonly schedule: WikiSchedule;
+  readonly schedule?: WikiSchedule;
   readonly autoApply?: boolean;
 } {
-  return autoApply === undefined ? { projectId, schedule } : { projectId, schedule, autoApply };
+  return {
+    projectId,
+    ...(schedule === undefined ? {} : { schedule }),
+    ...(autoApply === undefined ? {} : { autoApply }),
+  };
 }
 
 export interface WikiScheduleState {
@@ -120,12 +126,12 @@ export interface WikiScheduleState {
   readonly autoApply: boolean;
 }
 
-/** A Compile daily change turns auto-apply off, even when daily is turned back on. */
+/** A Compile daily change keeps the saved auto-apply setting the server returns. */
 export function wikiScheduleAfterChange(value: {
   readonly schedule: WikiSchedule;
   readonly autoApply?: boolean;
 }): WikiScheduleState {
-  return { schedule: value.schedule, autoApply: false };
+  return { schedule: value.schedule, autoApply: value.autoApply ?? false };
 }
 
 /** An Apply automatically change stores the autoApply value the server returns, absent meaning off. */

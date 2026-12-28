@@ -71,7 +71,7 @@ function WikiGroupSection({ group }: { readonly group: HomeWikiGroup }) {
           {suite.title}
         </button>
         <span className="shrink-0 text-xs text-muted-foreground">{pageCountLabel}</span>
-        {group.pendingClaims > 0 ? (
+        {group.pendingClaims > 0 && suite.wiki?.autoApply !== true ? (
           <Badge variant="warning" size="sm">
             {gt`${{ count: group.pendingClaims }} to review`}
           </Badge>

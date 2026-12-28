@@ -181,6 +181,7 @@ export function weavePage<E, R>(input: {
     prompt: string,
     repair?: string,
   ) => Effect.Effect<string | { readonly rejected: string } | null, E, R>;
+  tolerateDropped?: boolean;
 }): Effect.Effect<PagePlanRecord, E, R> {
   return Effect.gen(function* () {
     const { slug, claims, existing, context } = input;
@@ -302,6 +303,7 @@ export function weavePage<E, R>(input: {
         applied: appliedSoFar,
         nextMarkerNumber,
         omittedSections,
+        ...(input.tolerateDropped === true ? { tolerateDropped: true } : {}),
       });
       if (!verification.ok) {
         record.findings.push(...verification.findings);

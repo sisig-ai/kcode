@@ -92,7 +92,7 @@ export function WikiSettingsSheet(props: {
     setPending("autoApply");
     const result = await setSchedule({
       environmentId: props.environmentId,
-      input: wikiScheduleInput(props.projectId, "daily", next),
+      input: wikiScheduleInput(props.projectId, undefined, next),
     });
     setPending(null);
     if (result._tag === "Success") {
@@ -124,7 +124,7 @@ export function WikiSettingsSheet(props: {
           <ListToggleRow
             icon="brain"
             label={gt`Wiki`}
-            description={gt`KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it unless Apply automatically is on.`}
+            description={gt`KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.`}
             value={enabledValue}
             disabled={!props.canSetEnabled || pending !== null}
             onValueChange={(next) => void changeEnabled(next)}
@@ -144,7 +144,7 @@ export function WikiSettingsSheet(props: {
           <ListToggleRow
             icon="bolt.circle"
             label={gt`Apply automatically`}
-            description={gt`Daily runs apply the pages that pass every check. A change that could override one of your decisions, has sources that disagree, or fails a check waits for your review. You can undo a run until a later change touches its pages.`}
+            description={gt`Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.`}
             value={autoApply.value}
             disabled={autoApply.disabled}
             onValueChange={(next) => void changeAutoApply(next)}

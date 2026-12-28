@@ -2478,7 +2478,7 @@
   "2ed828f101ee52bf": "레이블별 필터",
   "2edf612e1024f060": "KCode는 하루에 한 번 새 메모리와 아티팩트를 제안된 위키 변경으로 컴파일하고 검토를 기다립니다. 모델 호출을 사용합니다.",
   "8b01c2e2bea116e2": "자동 적용",
-  "e4607152e6dcce79": "매일 실행은 모든 검사를 통과한 페이지를 적용합니다. 사용자의 결정 중 하나를 덮어쓸 수 있는 변경, 소스가 서로 다른 변경 또는 검사에 실패한 변경은 검토를 기다립니다. 후속 변경이 해당 페이지에 닿기 전까지는 실행을 되돌릴 수 있습니다.",
+  "a0a227c41f822bcc": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -11793,6 +11793,7 @@
   "d1ae06d118e8dfc1": "이 실행 되돌리기",
   "6454e5d76e22158f": "자동 적용됨",
   "a2263909be76576d": [["count"], "개 검토 대기 중"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "d1b3eb8864c7054e": "스킬 만들기",
   "d1b3f4aa69283c36": [
     ["account"],
@@ -12443,7 +12444,7 @@
   "db330a304b3c7a17": "연결되지 않음",
   "db33e42cde6e999b": "예약된 작업 실행",
   "db3b826f35c677a6": "위키 일정을 변경하지 못했습니다.",
-  "ab51c4e575d5eaad": "KCode는 요청할 때 이 프로젝트의 메모리와 아티팩트로 인용이 포함된 위키를 컴파일하며, 매일 컴파일이 켜져 있으면 하루에 한 번 컴파일합니다. 검토하기 전에는 아무것도 바뀌지 않습니다. 단, 자동 적용이 켜져 있으면 예외입니다.",
+  "ec3358cdb7da28bb": "KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "db435cff553147fd": "소스 제어 작업 실행 중",
   "db44555e00604086": [["duration"], " 동안 작업 중"],
   "db4b483af318c526": "릴레이에서 관리하는 환경 목록을 가져올 수 없습니다.",

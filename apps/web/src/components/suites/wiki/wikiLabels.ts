@@ -55,6 +55,9 @@ export const WIKI_RUN_AUTO_APPLIED_LABEL = msg("Auto-applied");
 export const WIKI_RUN_PAGES_HELD_LABEL = ({ count }: { count: number }) =>
   msg`${{ count }} held for review`;
 
+export const WIKI_RUN_PAGES_SKIPPED_LABEL = ({ count }: { count: number }) =>
+  msg`${{ count }} skipped`;
+
 export const WIKI_PAGE_HELD_TITLE = msg("Held for review");
 
 export const WIKI_PAGE_HELD_REASON_LABELS: Record<WikiPagePlanHeldReason, Label> = {
@@ -108,6 +111,9 @@ const PAGE_REJECTED_PART = ({ count }: { count: number }) =>
 const PAGE_RESTORED_PART = ({ count }: { count: number }) =>
   msg`${plural({ count }, { one: part`${{ count }} page restored`, other: part`${{ count }} pages restored` })}`;
 
+const PAGE_SKIPPED_PART = ({ count }: { count: number }) =>
+  msg`${plural({ count }, { one: part`${{ count }} page skipped`, other: part`${{ count }} pages skipped` })}`;
+
 const CLAIM_WAITING_PART = ({ count }: { count: number }) =>
   msg`${plural({ count }, { one: part`${{ count }} claim waiting`, other: part`${{ count }} claims waiting` })}`;
 
@@ -151,6 +157,8 @@ export function wikiRunSummaryText(
       if (counts.pagesRejected > 0)
         parts.push(resolve(PAGE_REJECTED_PART({ count: counts.pagesRejected })));
     }
+    if ((counts.pagesSkipped ?? 0) > 0)
+      parts.push(resolve(PAGE_SKIPPED_PART({ count: counts.pagesSkipped ?? 0 })));
   }
   return parts.length === 0 ? null : parts.join(", ");
 }

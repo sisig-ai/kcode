@@ -89,42 +89,8 @@ export type ParsePagePlanResult =
   | { ok: true; plan: ParsedPagePlan }
   | { ok: false; problem: string };
 
+/** Legacy review-hold reasons stored on plans by older builds. New runs never set one. */
 export type HeldReason = "owner" | "contradiction" | "checks" | "undone" | "waiting";
-
-export function autoHoldReason(
-  plan: { findings: ReadonlyArray<Finding>; droppedParagraphs: number },
-  context: {
-    removedOwnerClaim: boolean;
-    leavesOutOwnerClaim: boolean;
-    mixesOwnerWithOther: boolean;
-    pageHasOwnerClaim: boolean;
-    usesUndoneClaim: boolean;
-    usesWaitingClaim: boolean;
-  },
-): HeldReason | null {
-  if (
-    context.removedOwnerClaim ||
-    context.leavesOutOwnerClaim ||
-    context.mixesOwnerWithOther ||
-    (context.pageHasOwnerClaim &&
-      plan.findings.some((finding) => finding.kind === "owner_conflict"))
-  ) {
-    return "owner";
-  }
-  if (plan.findings.some((finding) => finding.kind === "contradiction")) {
-    return "contradiction";
-  }
-  if (context.usesUndoneClaim) {
-    return "undone";
-  }
-  if (context.usesWaitingClaim) {
-    return "waiting";
-  }
-  if (plan.findings.length > 0 || plan.droppedParagraphs > 0) {
-    return "checks";
-  }
-  return null;
-}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -258,6 +224,8 @@ interface VerifyInput {
   applied: ReadonlyArray<AppliedClaim>;
   nextMarkerNumber: number;
   omittedSections?: ReadonlyArray<string>;
+  /** Autonomous runs apply whatever verified content remains, so dropping most paragraphs is not fatal. */
+  tolerateDropped?: boolean;
 }
 
 function unique<T>(values: ReadonlyArray<T>): T[] {
@@ -369,7 +337,7 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
     staged.push({ edit, text: text.trim(), labels: unique(labels) });
   }
 
-  if (totalNeeding > 0 && totalDropped / totalNeeding > 0.3) {
+  if (!input.tolerateDropped && totalNeeding > 0 && totalDropped / totalNeeding > 0.3) {
     return { ok: false, reason: "too_many_dropped", findings };
   }
 
@@ -400,6 +368,17 @@ export function verifyPagePlan(input: VerifyInput): PagePlanVerification {
   });
 
   for (const { edit, text, labels } of staged) {
+    if (text === "") {
+      reject(labels);
+      if (edit.op === "replace_section") {
+        findings.push({
+          kind: "stale",
+          slug,
+          detail: `replace_section refused because the verified text was empty`,
+        });
+      }
+      continue;
+    }
     if (edit.op === "replace_section" && omittedSections.has(edit.path)) {
       staleCount += 1;
       reject(labels);

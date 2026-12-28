@@ -211,7 +211,7 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
     setSchedulePending(true);
     const result = await setSchedule({
       environmentId: suite.environmentId,
-      input: { suiteId: suite.id, schedule: "daily", autoApply: next },
+      input: { suiteId: suite.id, autoApply: next },
     });
     setSchedulePending(false);
     if (isAtomCommandInterrupted(result)) return;
@@ -265,12 +265,12 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
           checked={schedule === "daily"}
           disabled={!canSetSchedule || !enabled || schedulePending}
           ariaLabel={gt`Compile daily for ${{ suite: suite.title }}`}
-          autoApply={autoApply && schedule === "daily"}
+          autoApply={autoApply}
           onChange={(checked) => void toggleSchedule(checked)}
         />
         <WikiAutoApplySwitch
-          checked={schedule === "daily" && autoApply}
-          disabled={!canSetSchedule || !enabled || schedulePending || schedule !== "daily"}
+          checked={autoApply}
+          disabled={!canSetSchedule || !enabled || schedulePending}
           ariaLabel={gt`Apply automatically for ${{ suite: suite.title }}`}
           onChange={(checked) => void toggleAutoApply(checked)}
         />
@@ -375,7 +375,7 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
     setPending(true);
     const result = await setSchedule({
       environmentId,
-      input: { projectId, schedule: "daily", autoApply: next },
+      input: { projectId, autoApply: next },
     });
     setPending(false);
     if (isAtomCommandInterrupted(result)) return;
@@ -453,14 +453,12 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
                   checked={index.schedule === "daily"}
                   disabled={!canSetSchedule || !index.enabled || pending}
                   ariaLabel={gt`Compile daily for ${{ project: project.title }}`}
-                  autoApply={index.schedule === "daily" && (index.autoApply ?? false)}
+                  autoApply={index.autoApply ?? false}
                   onChange={(checked) => void toggleSchedule(checked)}
                 />
                 <WikiAutoApplySwitch
-                  checked={index.schedule === "daily" && (index.autoApply ?? false)}
-                  disabled={
-                    !canSetSchedule || !index.enabled || pending || index.schedule !== "daily"
-                  }
+                  checked={index.autoApply ?? false}
+                  disabled={!canSetSchedule || !index.enabled || pending}
                   ariaLabel={gt`Apply automatically for ${{ project: project.title }}`}
                   onChange={(checked) => void toggleProjectAutoApply(checked)}
                 />
@@ -876,7 +874,7 @@ export function WikiSettingsPanel() {
       <SettingsSection id="wiki-suites" title={gt`Suites`}>
         <SettingsRow
           title={gt`Compiled wiki`}
-          description={gt`KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Nothing changes until you review it, unless Apply automatically is on.`}
+          description={gt`KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.`}
         />
         {listEnvironmentId === null ? (
           <SettingsRow
@@ -898,7 +896,7 @@ export function WikiSettingsPanel() {
       <SettingsSection id="wiki-projects" title={gt`Projects`}>
         <SettingsRow
           title={gt`Compiled wiki`}
-          description={gt`KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Nothing changes until you review it, unless Apply automatically is on.`}
+          description={gt`KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.`}
         />
         {wikiProjects.length === 0 ? (
           <SettingsRow

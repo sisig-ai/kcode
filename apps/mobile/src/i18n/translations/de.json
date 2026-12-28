@@ -2568,7 +2568,7 @@
   "2ed828f101ee52bf": "Nach Label filtern",
   "2edf612e1024f060": "Einmal am Tag kompiliert KCode neue Erinnerungen und Artefakte zu vorgeschlagenen Wiki-Änderungen und wartet auf deine Prüfung. Verwendet Modellaufrufe.",
   "8b01c2e2bea116e2": "Automatisch anwenden",
-  "e4607152e6dcce79": "Tägliche Läufe wenden die Seiten an, die jede Prüfung bestehen. Eine Änderung, die eine deiner Entscheidungen überschreiben könnte, deren Quellen sich widersprechen oder die eine Prüfung nicht besteht, wartet auf deine Prüfung. Du kannst einen Lauf rückgängig machen, bis eine spätere Änderung seine Seiten betrifft.",
+  "a0a227c41f822bcc": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "2ee673f4bfdda8d7": [
     [
       "status",
@@ -12460,6 +12460,7 @@
   "d1ae06d118e8dfc1": "Diese Bereinigung rückgängig machen",
   "6454e5d76e22158f": "Automatisch angewendet",
   "a2263909be76576d": [["count"], " zur Prüfung zurückgehalten"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "d1b3eb8864c7054e": "Fähigkeit erstellen",
   "d1b3f4aa69283c36": [
     "Verbunden als ",
@@ -13142,7 +13143,7 @@
   "db330a304b3c7a17": "Nicht verbunden",
   "db33e42cde6e999b": "Geplante Aufgabe ausführen",
   "db3b826f35c677a6": "Der Wiki-Zeitplan konnte nicht geändert werden.",
-  "ab51c4e575d5eaad": "KCode kompiliert aus den Erinnerungen und Artefakten dieses Projekts ein belegtes Wiki, wenn du es anforderst, oder einmal täglich, wenn Täglich kompilieren aktiviert ist. Nichts ändert sich, bis du es prüfst, außer Automatisch anwenden ist aktiviert.",
+  "ec3358cdb7da28bb": "KCode compiles a cited wiki from this project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "db435cff553147fd": "Versionskontrollaktion wird ausgeführt",
   "db44555e00604086": ["Arbeitet seit ", ["duration"]],
   "db4b483af318c526": "Vom Relay verwaltete Umgebungen konnten nicht aufgelistet werden.",

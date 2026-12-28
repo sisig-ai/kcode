@@ -211,7 +211,7 @@ export function WikiView({
     if (changingSchedule) return;
     setFailure(null);
     setChangingSchedule(true);
-    const result = await setScheduleCommand("daily", next);
+    const result = await setScheduleCommand(undefined, next);
     setChangingSchedule(false);
     if (result._tag === "Failure") {
       fail(gt`Couldn't change the wiki schedule.`, result);
@@ -250,6 +250,7 @@ export function WikiView({
   const showBanner =
     !bannerDismissed &&
     runId === null &&
+    !source.autoApply &&
     index?.enabled === true &&
     (source.lastRunState === undefined ? plannedRun !== null : source.lastRunState === "planned") &&
     bannerRunId !== null;
@@ -364,14 +365,12 @@ export function WikiView({
               checked={schedule === "daily"}
               disabled={!source.canSetSchedule || changingSchedule || !index.enabled}
               ariaLabel={gt`Compile daily`}
-              autoApply={source.autoApply && schedule === "daily"}
+              autoApply={source.autoApply}
               onChange={(checked) => void changeSchedule(checked)}
             />
             <WikiAutoApplySwitch
-              checked={schedule === "daily" && source.autoApply}
-              disabled={
-                !source.canSetSchedule || changingSchedule || !index.enabled || schedule !== "daily"
-              }
+              checked={source.autoApply}
+              disabled={!source.canSetSchedule || changingSchedule || !index.enabled}
               ariaLabel={gt`Apply automatically`}
               onChange={(checked) => void changeAutoApply(checked)}
             />
@@ -379,8 +378,9 @@ export function WikiView({
           <span className="min-w-0 grow basis-64 text-pretty">
             {source.autoApply ? (
               <T>
-                Once a day KCode compiles new memory and Artifacts into wiki changes and applies the
-                pages that pass every check. Uses model calls.
+                Every build applies verified pages automatically, including Synthesize now. Secrets
+                are stripped, quotes checked, and your decisions and conflict blocks kept. A page
+                that cannot apply safely is skipped, not queued for review.
               </T>
             ) : (
               <T>

@@ -1216,8 +1216,8 @@
   ],
   "0d056a98f0a43182": "Sammanslagningsnyckeln måste innehålla en giltig platshållare för begäran.",
   "0d0cbeed36c0889b": "Kompilerad wiki",
-  "806e04bda4618e77": "KCode kompilerar en citerad wiki från en Suite:s minne, artefakter och avslutade trådrapporter när du ber om det, eller en gång om dagen när Kompilera dagligen är på. Inget ändras förrän du granskar, om inte Tillämpa automatiskt är på.",
-  "1fcf872934f06ff5": "KCode kompilerar en citerad wiki från ett projekts minne och artefakter när du ber om det, eller en gång om dagen när Kompilera dagligen är på. Inget ändras förrän du granskar, om inte Tillämpa automatiskt är på.",
+  "15ef240e847e74b9": "KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
+  "af4b941410264ec4": "KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "0d0ebe731397aaf5": "Utdata",
   "0d0fd3bb336d51c8": [
     ["count"],
@@ -7256,7 +7256,7 @@
   "4afab85ec995a8cb": "Aktuell träff",
   "4afd8160a8fd8615": "En gång om dagen kompilerar KCode nytt minne och nya artefakter till föreslagna wikiändringar och väntar på din granskning. Använder modellanrop.",
   "dd019b12c9275539": "Tillämpa automatiskt",
-  "0c8c4cf1757e1d14": "Dagliga körningar tillämpar sidorna som klarar alla kontroller. En ändring som kan åsidosätta ett av dina beslut, har källor som är oeniga eller misslyckas med en kontroll väntar på din granskning. Du kan ångra en körning tills en senare ändring berör dess sidor.",
+  "a45e5c8211933a64": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -12645,7 +12645,7 @@
   "7f8baa751c911108": "Detaljer om meddelandet",
   "7f9082282b6178fe": "Varning",
   "7f950e8526e232e5": "Slå av wiki",
-  "5a6326717a20ee5b": "En gång om dagen kompilerar KCode nytt minne och nya artefakter till wikiändringar och tillämpar sidorna som klarar alla kontroller. Använder modellanrop.",
+  "63b736d51be8c322": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review.",
   "7f9ba1635ae9dda1": "Arbetsflödeskörningar",
   "7fa9827113b721e0": "Uppdatera tillägget",
   "7faa182e9651f8ac": [
@@ -15856,6 +15856,16 @@
       {
         "one": [["count"], " sida återställd"],
         "other": [["count"], " sidor återställda"]
+      }
+    ]
+  ],
+  "c472b1fd2cb705c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page skipped"],
+        "other": [["count"], " pages skipped"]
       }
     ]
   ],
@@ -19101,6 +19111,7 @@
   "c1e34dbee6fcc5d3": "Ångrad",
   "6454e5d76e22158f": "Tillämpad automatiskt",
   "a2263909be76576d": [["count"], " väntar på granskning"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "b9ec4ef8cef47ae9": "Väntar på granskning",
   "9df03f8cde9af06d": "Den här ändringen kan åsidosätta ett av dina beslut, så den tillämpades inte automatiskt.",
   "4dbe2495194c59aa": "Källorna är oeniga här, så ändringen tillämpades inte automatiskt.",
@@ -23507,6 +23518,7 @@
   "ece098da718ddc46": [["first"], " och ", ["last"]],
   "ece5fac73f96beae": "Ljust",
   "ece7534c496f3c1c": "Kompilera dagligen",
+  "d672df406a4278e2": "Once a day KCode compiles new memory and Artifacts into wiki changes and applies verified pages automatically. Uses model calls.",
   "ece7c08d198323df": "Fråga om det här stoppet",
   "ece7c59acc26a52f": "Löser deltan",
   "eced1f84abab0149": "Den här pull requesten ingår inte längre i en stack.",

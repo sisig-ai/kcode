@@ -831,7 +831,7 @@ it.effect(
         );
         assert.isTrue(retried);
         const first = (yield* runRows(sql))[0];
-        assert.equal(first?.state, "planned");
+        assert.equal(first?.state, "applied");
         assert.notInclude(first?.summary ?? "", "daily cap reached");
         assert.notInclude(first?.summary ?? "", "call limit reached");
         assert.lengthOf(yield* claimRows(sql), 30);
@@ -1435,7 +1435,7 @@ it.effect("setSchedule refuses unknown, archived and read-only Suites", () => {
       `;
       assert.lengthOf(beforeRows, 0);
       yield* sql`DELETE FROM control_plane_leases WHERE scope_id = 'suite:suite-1'`;
-      assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
+      assert.equal((yield* wiki.setSchedule(SUITE, "daily")).schedule, "daily");
       const afterRows = yield* sql<{ readonly schedule: string }>`
         SELECT schedule FROM suite_wiki_schedules WHERE suite_id = 'suite-1'
       `;
@@ -1445,7 +1445,7 @@ it.effect("setSchedule refuses unknown, archived and read-only Suites", () => {
 });
 
 it.effect(
-  "setSchedule stores daily build-and-apply and clears it when autoApply is omitted",
+  "setSchedule stores auto-apply independently and keeps it across schedule changes",
   () => {
     const test = makeTest();
     return test.run(({ wiki, sql }) =>
@@ -1453,24 +1453,26 @@ it.effect(
         yield* seedSuite(sql, true);
         yield* TestClock.setTime(BASE_MS);
         const stored = () =>
-          sql<{ readonly schedule: string }>`
-          SELECT schedule FROM suite_wiki_schedules WHERE suite_id = 'suite-1'
+          sql<{ readonly schedule: string; readonly autoApply: number }>`
+          SELECT schedule, auto_apply AS "autoApply"
+          FROM suite_wiki_schedules WHERE suite_id = 'suite-1'
         `;
-        assert.equal(yield* wiki.setSchedule(SUITE, "daily", true), "daily");
-        assert.deepEqual(yield* stored(), [{ schedule: "daily-apply" }]);
+        assert.equal((yield* wiki.setSchedule(SUITE, "daily", true)).autoApply, true);
+        assert.deepEqual(yield* stored(), [{ schedule: "daily", autoApply: 1 }]);
         const auto = yield* wiki.index(SUITE);
         assert.equal(auto.schedule, "daily");
         assert.equal(auto.autoApply, true);
-        assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
-        assert.deepEqual(yield* stored(), [{ schedule: "daily" }]);
-        const review = yield* wiki.index(SUITE);
-        assert.equal(review.schedule, "daily");
-        assert.equal(review.autoApply, false);
-        assert.equal(yield* wiki.setSchedule(SUITE, "off", true), "off");
-        assert.deepEqual(yield* stored(), [{ schedule: "off" }]);
+        assert.equal((yield* wiki.setSchedule(SUITE, "daily")).autoApply, true);
+        assert.deepEqual(yield* stored(), [{ schedule: "daily", autoApply: 1 }]);
+        assert.equal((yield* wiki.setSchedule(SUITE, "off", false)).autoApply, true);
+        assert.deepEqual(yield* stored(), [{ schedule: "off", autoApply: 1 }]);
         const off = yield* wiki.index(SUITE);
         assert.equal(off.schedule, "off");
-        assert.equal(off.autoApply, false);
+        assert.equal(off.autoApply, true);
+        assert.equal((yield* wiki.setSchedule(SUITE, undefined, false)).autoApply, false);
+        const review = yield* wiki.index(SUITE);
+        assert.equal(review.schedule, "off");
+        assert.equal(review.autoApply, false);
       }),
     );
   },
@@ -1532,7 +1534,7 @@ it.effect(
         yield* seedSuite(sql, true);
         yield* seedMemory(sql, "fact", "One durable fact goes here.");
         yield* TestClock.setTime(BASE_MS);
-        assert.equal(yield* wiki.setSchedule(SUITE, "daily", true), "daily");
+        assert.equal((yield* wiki.setSchedule(SUITE, "daily", true)).schedule, "daily");
         yield* sql`
         INSERT INTO control_plane_leases (scope_id, epoch, owner_environment_id, state, updated_at)
         VALUES ('suite:suite-1', 1, 'environment', 'standby', ${iso(BASE_MS)})
@@ -1971,25 +1973,29 @@ it.effect("the Suite wiki summary carries the schedule and moves its stamp when 
       assert.equal(before.schedule, "off");
       assert.equal(before.autoApply, false);
       assert.equal(before.pageCount, 0);
-      assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
+      assert.equal((yield* wiki.setSchedule(SUITE, "daily")).schedule, "daily");
       const scheduled = yield* read();
       assert.equal(scheduled.schedule, "daily");
       assert.equal(scheduled.autoApply, false);
       assert.notEqual(before.stamp, scheduled.stamp);
-      assert.equal(yield* wiki.setSchedule(SUITE, "daily", true), "daily");
+      assert.equal((yield* wiki.setSchedule(SUITE, "daily", true)).schedule, "daily");
       const auto = yield* read();
       assert.equal(auto.schedule, "daily");
       assert.equal(auto.autoApply, true);
       assert.notEqual(scheduled.stamp, auto.stamp);
-      assert.equal(yield* wiki.setSchedule(SUITE, "daily"), "daily");
+      assert.equal((yield* wiki.setSchedule(SUITE, "daily")).autoApply, true);
+      const kept = yield* read();
+      assert.equal(kept.schedule, "daily");
+      assert.equal(kept.autoApply, true);
+      assert.equal((yield* wiki.setSchedule(SUITE, undefined, false)).autoApply, false);
       const review = yield* read();
       assert.equal(review.schedule, "daily");
       assert.equal(review.autoApply, false);
       assert.notEqual(auto.stamp, review.stamp);
-      assert.equal(yield* wiki.setSchedule(SUITE, "off", true), "off");
+      assert.equal((yield* wiki.setSchedule(SUITE, "off", true)).schedule, "off");
       const off = yield* read();
       assert.equal(off.schedule, "off");
-      assert.equal(off.autoApply, false);
+      assert.equal(off.autoApply, true);
       assert.notEqual(scheduled.stamp, off.stamp);
     }),
   );

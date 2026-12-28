@@ -11,6 +11,7 @@ export interface WikiProjectRow {
   readonly deletedAt: string | null;
   readonly wikiEnabled: number;
   readonly schedule: string;
+  readonly autoApply: number | null;
 }
 
 export const readProjectRow = Effect.fn("ProjectWikiStore.readProjectRow")(function* (
@@ -20,7 +21,8 @@ export const readProjectRow = Effect.fn("ProjectWikiStore.readProjectRow")(funct
   const rows = yield* sql<WikiProjectRow>`
       SELECT p.workspace_root AS "workspaceRoot", p.deleted_at AS "deletedAt",
              COALESCE(k.wiki_enabled, 0) AS "wikiEnabled",
-             COALESCE(k.wiki_schedule, 'off') AS "schedule"
+             COALESCE(k.wiki_schedule, 'off') AS "schedule",
+             k.wiki_auto_apply AS "autoApply"
       FROM projection_projects p
       LEFT JOIN project_knowledge k ON k.project_id = p.project_id
       WHERE p.project_id = ${projectId}
@@ -63,12 +65,13 @@ export const setWikiSchedule = Effect.fn("ProjectWikiStore.setWikiSchedule")(fun
   readonly updatedAt: string;
 }) {
   const sql = yield* SqlClient.SqlClient;
-  const stored = toStoredSchedule(input.schedule, input.autoApply);
+  const stored = toStoredSchedule(input.schedule);
   yield* sql`
-      INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, updated_at)
-      VALUES (${input.projectId}, 0, ${stored}, ${input.updatedAt})
+      INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, wiki_auto_apply, updated_at)
+      VALUES (${input.projectId}, 0, ${stored}, ${input.autoApply ? 1 : 0}, ${input.updatedAt})
       ON CONFLICT (project_id) DO UPDATE SET
         wiki_schedule = excluded.wiki_schedule,
+        wiki_auto_apply = excluded.wiki_auto_apply,
         updated_at = excluded.updated_at
     `;
 });

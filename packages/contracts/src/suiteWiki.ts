@@ -106,6 +106,7 @@ export const WikiRunCounts = Schema.Struct({
   pagesApplied: Schema.Number,
   pagesRejected: Schema.Number,
   pagesRestored: Schema.Number,
+  pagesSkipped: Schema.optionalKey(Schema.Number),
   claimsWaiting: Schema.Number,
   pagesHeld: Schema.optionalKey(Schema.Number),
 });
@@ -123,7 +124,7 @@ export const WikiRunSummary = Schema.Struct({
   summary: Schema.NullOr(Schema.String),
   undoesRunId: Schema.NullOr(Schema.String),
   counts: Schema.optional(WikiRunCounts),
-  /** True when a daily run applied at least one page without a review. */
+  /** True when a run applied at least one page without a review. */
   autoApplied: Schema.optionalKey(Schema.Boolean),
 });
 export type WikiRunSummary = typeof WikiRunSummary.Type;
@@ -160,7 +161,7 @@ export const WikiPagePlanView = Schema.Struct({
   citations: Schema.Array(WikiCitation),
   outcome: WikiPagePlanOutcome,
   problems: Schema.Array(Schema.String),
-  /** Set on a pending page that an auto-apply run left for review. */
+  /** Legacy: set on a pending page an older auto-apply build left for review. */
   heldReason: Schema.optionalKey(WikiPagePlanHeldReason),
 });
 export type WikiPagePlanView = typeof WikiPagePlanView.Type;
@@ -252,7 +253,9 @@ export type SuiteWikiSetEnabledResult = typeof SuiteWikiSetEnabledResult.Type;
 
 export const SuiteWikiSetScheduleInput = Schema.Struct({
   suiteId: SuiteId,
-  schedule: WikiSchedule,
+  /** Omitted leaves the stored schedule unchanged; auto-apply is independent of it. */
+  schedule: Schema.optionalKey(WikiSchedule),
+  /** Omitted keeps the saved auto-apply setting. */
   autoApply: Schema.optionalKey(Schema.Boolean),
 });
 export type SuiteWikiSetScheduleInput = typeof SuiteWikiSetScheduleInput.Type;

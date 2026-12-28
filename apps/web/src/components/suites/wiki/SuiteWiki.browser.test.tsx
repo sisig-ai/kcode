@@ -618,22 +618,20 @@ it("toggles a Suite wiki's Apply automatically and reflects the refreshed schedu
   await using screen = await mount({ schedule: "daily", autoApply: false });
   state.wikiSetSchedule.mockImplementation(
     async (request: {
-      readonly input: { readonly schedule: WikiSchedule; readonly autoApply?: boolean };
+      readonly input: { readonly schedule?: WikiSchedule; readonly autoApply?: boolean };
     }) => {
-      const nextAutoApply = request.input.autoApply ?? false;
       const current = state.suite as ScopedSuite;
+      const schedule = request.input.schedule ?? current.wiki?.schedule ?? "off";
+      const autoApply = request.input.autoApply ?? current.wiki?.autoApply ?? false;
       state.suite = {
         ...current,
         wiki: {
           ...current.wiki!,
-          schedule: request.input.schedule,
-          autoApply: nextAutoApply,
+          schedule,
+          autoApply,
         },
       };
-      return AsyncResult.success({
-        schedule: request.input.schedule,
-        autoApply: nextAutoApply,
-      });
+      return AsyncResult.success({ schedule, autoApply });
     },
   );
 
@@ -644,7 +642,7 @@ it("toggles a Suite wiki's Apply automatically and reflects the refreshed schedu
   await userEvent.click(toggle);
   expect(state.wikiSetSchedule).toHaveBeenCalledWith({
     environmentId,
-    input: { suiteId, schedule: "daily", autoApply: true },
+    input: { suiteId, autoApply: true },
   });
   await screen.rerender(rerenderView());
   await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeChecked();
@@ -652,7 +650,7 @@ it("toggles a Suite wiki's Apply automatically and reflects the refreshed schedu
   await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
   expect(state.wikiSetSchedule).toHaveBeenLastCalledWith({
     environmentId,
-    input: { suiteId, schedule: "daily", autoApply: false },
+    input: { suiteId, autoApply: false },
   });
   await screen.rerender(rerenderView());
   await expect
@@ -660,10 +658,10 @@ it("toggles a Suite wiki's Apply automatically and reflects the refreshed schedu
     .not.toBeChecked();
 });
 
-it("disables Apply automatically while Compile daily is off", async () => {
+it("keeps Apply automatically enabled while Compile daily is off", async () => {
   await using screen = await mount({ schedule: "off", autoApply: false });
 
-  await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeDisabled();
+  await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeEnabled();
 });
 
 it("turning Compile daily on does not send Apply automatically", async () => {
@@ -896,7 +894,7 @@ function makeProjectSource(commands: {
     enabled: boolean,
   ) => Promise<AtomCommandResult<{ readonly enabled: boolean }, unknown>>;
   readonly setSchedule?: (
-    schedule: "off" | "daily",
+    schedule: "off" | "daily" | undefined,
     autoApply?: boolean,
   ) => Promise<
     AtomCommandResult<{ readonly schedule: "off" | "daily"; readonly autoApply?: boolean }, unknown>
@@ -1120,8 +1118,8 @@ it("compiles and applies a project run, and shows a server model error with sett
 it("toggles a project wiki's Compile daily and reflects the refreshed schedule", async () => {
   reset();
   let schedule: WikiSchedule = "daily";
-  const setSchedule = vi.fn(async (next: WikiSchedule) => {
-    schedule = next;
+  const setSchedule = vi.fn(async (next: WikiSchedule | undefined) => {
+    schedule = next ?? schedule;
     return AsyncResult.success({ schedule });
   });
   const source = makeProjectSource({
@@ -1173,9 +1171,9 @@ it("toggles a project wiki's Apply automatically and reflects the stored flag af
   reset();
   let schedule: WikiSchedule = "daily";
   let autoApply = false;
-  const setSchedule = vi.fn(async (next: WikiSchedule, nextAutoApply?: boolean) => {
-    schedule = next;
-    autoApply = nextAutoApply ?? false;
+  const setSchedule = vi.fn(async (next: WikiSchedule | undefined, nextAutoApply?: boolean) => {
+    schedule = next ?? schedule;
+    autoApply = nextAutoApply ?? autoApply;
     return AsyncResult.success({ schedule, autoApply });
   });
   const source = () =>
@@ -1193,7 +1191,7 @@ it("toggles a project wiki's Apply automatically and reflects the stored flag af
     .not.toBeChecked();
 
   await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
-  expect(setSchedule).toHaveBeenCalledWith("daily", true);
+  expect(setSchedule).toHaveBeenCalledWith(undefined, true);
   await screen.rerender(
     <RegistryContext.Provider value={appAtomRegistry}>
       <WikiView source={source()} slug={null} runId={null} embedded />
@@ -1202,7 +1200,7 @@ it("toggles a project wiki's Apply automatically and reflects the stored flag af
   await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeChecked();
 
   await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
-  expect(setSchedule).toHaveBeenLastCalledWith("daily", false);
+  expect(setSchedule).toHaveBeenLastCalledWith(undefined, false);
   await screen.rerender(
     <RegistryContext.Provider value={appAtomRegistry}>
       <WikiView source={source()} slug={null} runId={null} embedded />

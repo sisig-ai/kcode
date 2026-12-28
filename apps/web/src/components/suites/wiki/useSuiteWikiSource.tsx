@@ -62,11 +62,16 @@ export function useSuiteWikiSource(environmentId: EnvironmentId, suite: ScopedSu
   const setEnabled = useStableCallback((enabled: boolean) =>
     setEnabledCommand({ environmentId: environmentId, input: { suiteId, enabled } }),
   );
-  const setSchedule = useStableCallback((schedule: "off" | "daily", autoApply?: boolean) =>
-    setScheduleCommand({
-      environmentId: environmentId,
-      input: { suiteId, schedule, ...(autoApply === undefined ? {} : { autoApply }) },
-    }),
+  const setSchedule = useStableCallback(
+    (schedule: "off" | "daily" | undefined, autoApply?: boolean) =>
+      setScheduleCommand({
+        environmentId: environmentId,
+        input: {
+          suiteId,
+          ...(schedule === undefined ? {} : { schedule }),
+          ...(autoApply === undefined ? {} : { autoApply }),
+        },
+      }),
   );
   const synthesize = useStableCallback(() =>
     synthesizeCommand({ environmentId: environmentId, input: { suiteId } }),

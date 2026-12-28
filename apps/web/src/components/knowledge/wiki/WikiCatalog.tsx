@@ -17,6 +17,7 @@ import {
   WIKI_RUN_AUTO_APPLIED_LABEL,
   WIKI_RUN_KIND_LABELS,
   WIKI_RUN_PAGES_HELD_LABEL,
+  WIKI_RUN_PAGES_SKIPPED_LABEL,
   WIKI_RUN_STATE_LABELS,
   wikiRunSummaryText,
 } from "../../suites/wiki/wikiLabels";
@@ -224,6 +225,7 @@ export function WikiCatalog({
             {runs.map((run) => {
               const summary = wikiRunSummaryText(run, m) ?? run.summary;
               const held = run.counts?.pagesHeld ?? 0;
+              const skipped = run.counts?.pagesSkipped ?? 0;
               return (
                 <li key={run.runId}>
                   <button
@@ -243,6 +245,11 @@ export function WikiCatalog({
                       {held > 0 ? (
                         <Badge size="sm" variant="warning">
                           {m(WIKI_RUN_PAGES_HELD_LABEL({ count: held }))}
+                        </Badge>
+                      ) : null}
+                      {skipped > 0 ? (
+                        <Badge size="sm" variant="outline">
+                          {m(WIKI_RUN_PAGES_SKIPPED_LABEL({ count: skipped }))}
                         </Badge>
                       ) : null}
                       <Badge size="sm" variant={RUN_STATE_VARIANTS[run.state]}>

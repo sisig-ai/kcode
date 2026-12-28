@@ -1282,8 +1282,8 @@
   ],
   "0d056a98f0a43182": "Ключ объединения должен содержать допустимую подстановку запроса.",
   "0d0cbeed36c0889b": "Скомпилированное вики",
-  "806e04bda4618e77": "KCode компилирует вики с цитатами из памяти, артефактов и завершённых отчётов потоков Suite, когда вы попросите, или раз в день, когда включён параметр «Собирать ежедневно». Ничего не меняется, пока вы не проверите, если не включён параметр «Применять автоматически».",
-  "1fcf872934f06ff5": "KCode собирает вики с цитатами из памяти и артефактов проекта, когда вы попросите, или раз в день, когда включён параметр «Собирать ежедневно». Ничего не изменится, пока вы не проверите, если не включён параметр «Применять автоматически».",
+  "15ef240e847e74b9": "KCode compiles a cited wiki from a Suite's memory, Artifacts and finished thread reports when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
+  "af4b941410264ec4": "KCode compiles a cited wiki from a project's memory and Artifacts when you ask, or once a day when Compile daily is on. Apply automatically is independent of Compile daily: it applies verified pages on every build, including Synthesize now, and skips what cannot apply safely instead of queueing it for review.",
   "0d0ebe731397aaf5": "Вывод",
   "0d0fd3bb336d51c8": [
     ["count"],
@@ -7652,7 +7652,7 @@
   "4afab85ec995a8cb": "Текущее совпадение",
   "4afd8160a8fd8615": "Раз в день KCode собирает новую память и артефакты в предложенные изменения вики и ждёт вашей проверки. Использует вызовы модели.",
   "dd019b12c9275539": "Применять автоматически",
-  "0c8c4cf1757e1d14": "Ежедневные запуски применяют страницы, прошедшие все проверки. Изменение, которое может переопределить одно из ваших решений, имеет противоречивые источники или не прошло проверку, ждёт вашей проверки. Запуск можно отменить, пока более позднее изменение не затронет его страницы.",
+  "a45e5c8211933a64": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review. You can undo a run until a later change touches its pages.",
   "4aff4e6968acdaf6": [
     [
       "rerun",
@@ -13438,7 +13438,7 @@
   "7f8baa751c911108": "Подробности уведомления",
   "7f9082282b6178fe": "Предупреждение",
   "7f950e8526e232e5": "Выключить вики",
-  "5a6326717a20ee5b": "Раз в день KCode собирает новую память и артефакты в изменения вики и применяет страницы, прошедшие все проверки. Использует вызовы модели.",
+  "63b736d51be8c322": "Every build applies verified pages automatically, including Synthesize now. Secrets are stripped, quotes checked, and your decisions and conflict blocks kept. A page that cannot apply safely is skipped, not queued for review.",
   "7f9ba1635ae9dda1": "Запуски воркфлоу",
   "7fa9827113b721e0": "Обновите расширение",
   "7faa182e9651f8ac": [
@@ -16829,6 +16829,16 @@
         "few": [["count"], " страницы восстановлены"],
         "many": [["count"], " страниц восстановлено"],
         "other": [["count"], " страниц восстановлено"]
+      }
+    ]
+  ],
+  "c472b1fd2cb705c2": [
+    [
+      "count",
+      "plural",
+      {
+        "one": [["count"], " page skipped"],
+        "other": [["count"], " pages skipped"]
       }
     ]
   ],
@@ -20375,6 +20385,7 @@
   "c1e34dbee6fcc5d3": "Отменено",
   "6454e5d76e22158f": "Применено автоматически",
   "a2263909be76576d": [["count"], " отложено на проверку"],
+  "cc6f76cf9427ef96": [["count"], " skipped"],
   "b9ec4ef8cef47ae9": "Отложено на проверку",
   "9df03f8cde9af06d": "Это изменение может переопределить одно из ваших решений, поэтому оно не было применено автоматически.",
   "4dbe2495194c59aa": "Здесь источники противоречат друг другу, поэтому изменение не было применено автоматически.",
@@ -25133,6 +25144,7 @@
   "ece098da718ddc46": [["first"], " и ", ["last"]],
   "ece5fac73f96beae": "Светлое",
   "ece7534c496f3c1c": "Собирать ежедневно",
+  "d672df406a4278e2": "Once a day KCode compiles new memory and Artifacts into wiki changes and applies verified pages automatically. Uses model calls.",
   "ece7c08d198323df": "Спросить об этой остановке",
   "ece7c59acc26a52f": "Разрешение дельт",
   "eced1f84abab0149": "Этот пул-реквест больше не в стеке.",

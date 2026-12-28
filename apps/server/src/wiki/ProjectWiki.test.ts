@@ -622,53 +622,68 @@ it.effect(
   },
 );
 
-it.effect("setSchedule stores the schedule without clearing enabled", () => {
-  const test = makeTest();
-  return test.run(({ wiki, sql, harness }) =>
-    Effect.gen(function* () {
-      yield* seedProject(sql, PROJECT);
-      harness.setThread(PROJECT, THREAD, CODEX);
-      yield* TestClock.setTime(BASE_MS);
-      yield* wiki.setEnabled(PROJECT, true);
-      const readRow = () =>
-        sql<{
-          readonly wikiEnabled: number;
-          readonly wikiSchedule: string;
-        }>`
-          SELECT wiki_enabled AS "wikiEnabled", wiki_schedule AS "wikiSchedule"
+it.effect(
+  "setSchedule stores auto-apply independently and keeps it across schedule changes",
+  () => {
+    const test = makeTest();
+    return test.run(({ wiki, sql, harness }) =>
+      Effect.gen(function* () {
+        yield* seedProject(sql, PROJECT);
+        harness.setThread(PROJECT, THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* wiki.setEnabled(PROJECT, true);
+        const readRow = () =>
+          sql<{
+            readonly wikiEnabled: number;
+            readonly wikiSchedule: string;
+            readonly wikiAutoApply: number;
+          }>`
+          SELECT wiki_enabled AS "wikiEnabled", wiki_schedule AS "wikiSchedule",
+                 wiki_auto_apply AS "wikiAutoApply"
           FROM project_knowledge WHERE project_id = ${PROJECT}
         `;
-      assert.equal(yield* wiki.setSchedule(PROJECT, "daily"), "daily");
-      const index = yield* wiki.index(PROJECT);
-      assert.equal(index.schedule, "daily");
-      assert.equal(index.autoApply, false);
-      assert.isTrue(index.enabled);
-      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "daily" }]);
+        assert.equal((yield* wiki.setSchedule(PROJECT, "daily")).schedule, "daily");
+        const index = yield* wiki.index(PROJECT);
+        assert.equal(index.schedule, "daily");
+        assert.equal(index.autoApply, false);
+        assert.isTrue(index.enabled);
+        assert.deepEqual(yield* readRow(), [
+          { wikiEnabled: 1, wikiSchedule: "daily", wikiAutoApply: 0 },
+        ]);
 
-      assert.equal(yield* wiki.setSchedule(PROJECT, "daily", true), "daily");
-      const autoIndex = yield* wiki.index(PROJECT);
-      assert.equal(autoIndex.schedule, "daily");
-      assert.equal(autoIndex.autoApply, true);
-      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "daily-apply" }]);
+        assert.equal((yield* wiki.setSchedule(PROJECT, "daily", true)).autoApply, true);
+        const autoIndex = yield* wiki.index(PROJECT);
+        assert.equal(autoIndex.schedule, "daily");
+        assert.equal(autoIndex.autoApply, true);
+        assert.deepEqual(yield* readRow(), [
+          { wikiEnabled: 1, wikiSchedule: "daily", wikiAutoApply: 1 },
+        ]);
 
-      assert.equal(yield* wiki.setSchedule(PROJECT, "daily"), "daily");
-      const reviewIndex = yield* wiki.index(PROJECT);
-      assert.equal(reviewIndex.schedule, "daily");
-      assert.equal(reviewIndex.autoApply, false);
-      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "daily" }]);
+        // Omitting autoApply keeps the saved setting; an older client's false on a schedule change does too.
+        assert.equal((yield* wiki.setSchedule(PROJECT, "daily")).autoApply, true);
+        assert.equal((yield* wiki.setSchedule(PROJECT, "off", false)).autoApply, true);
+        const offAutoIndex = yield* wiki.index(PROJECT);
+        assert.equal(offAutoIndex.schedule, "off");
+        assert.equal(offAutoIndex.autoApply, true);
+        assert.deepEqual(yield* readRow(), [
+          { wikiEnabled: 1, wikiSchedule: "off", wikiAutoApply: 1 },
+        ]);
 
-      yield* wiki.setEnabled(PROJECT, false);
-      yield* wiki.setEnabled(PROJECT, true);
-      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "daily" }]);
+        assert.equal((yield* wiki.setSchedule(PROJECT, undefined, false)).autoApply, false);
+        const reviewIndex = yield* wiki.index(PROJECT);
+        assert.equal(reviewIndex.schedule, "off");
+        assert.equal(reviewIndex.autoApply, false);
 
-      assert.equal(yield* wiki.setSchedule(PROJECT, "off", true), "off");
-      const offIndex = yield* wiki.index(PROJECT);
-      assert.equal(offIndex.schedule, "off");
-      assert.equal(offIndex.autoApply, false);
-      assert.deepEqual(yield* readRow(), [{ wikiEnabled: 1, wikiSchedule: "off" }]);
-    }),
-  );
-});
+        yield* wiki.setSchedule(PROJECT, "daily");
+        yield* wiki.setEnabled(PROJECT, false);
+        yield* wiki.setEnabled(PROJECT, true);
+        assert.deepEqual(yield* readRow(), [
+          { wikiEnabled: 1, wikiSchedule: "daily", wikiAutoApply: 0 },
+        ]);
+      }),
+    );
+  },
+);
 
 it.effect("default synthesis uses the newest run across the project's threads", () => {
   const test = makeTest();
