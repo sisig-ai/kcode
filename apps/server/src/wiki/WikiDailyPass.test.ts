@@ -3417,93 +3417,91 @@ it.effect("a daily run after undo applies a new claim and drops the undone claim
   );
 });
 
-it.effect("an auto run retries a failed page weave on the next day without a review queue", () => {
-  const test = makeTest();
-  const SUITE = SuiteId.make("suite-held-failed-skip");
-  const THREAD = ThreadId.make("thread:suite-held-failed-skip");
-  return test.run(({ sql, harness, suiteWiki }) =>
-    Effect.gen(function* () {
-      yield* seedSuite(sql, SUITE);
-      harness.setSuiteThread(THREAD, CODEX);
-      yield* TestClock.setTime(BASE_MS);
-      yield* suiteWiki.setEnabled(SUITE, true);
-      yield* suiteWiki.setSchedule(SUITE, "daily", true);
-      yield* seedPageWithAppliedClaim(sql, {
-        tables: SUITE_WIKI_TEST_TABLES,
-        scopeId: String(SUITE),
-        pageId: "page-facts",
-        slug: "facts",
-        body: "## Facts\n\nThe cache is cold. [^s1]",
-        quote: "The cache is cold.",
-        claimId: "seed-claim-facts",
-      });
-      yield* seedSuiteArtifact(sql, SUITE, "suite-facts-a", "The cache is warm.");
-      yield* seedSuiteArtifact(sql, SUITE, "suite-other-a", "Other fact is durable.");
-      let validOther = false;
-      harness.fallback = (prompt) => {
-        if (prompt.startsWith("# Extract claims")) {
-          return extractReply(
-            promptUnits(prompt).map(({ id, ref, text }) => ({
-              unit: id,
-              claims: [
-                claim({
-                  text,
-                  quote: text,
-                  ...(ref === "suite-other-a"
-                    ? { newPage: { slug: "other", title: "Other", category: "entities" } }
-                    : { target: "facts" }),
-                }),
-              ],
-            })),
-          );
-        }
-        if (prompt.includes("Page: [[facts]]")) {
-          return weaveReply({
-            edits: [{ op: "replace_section", path: "Facts", text: "The cache is warm. [^c1]" }],
-          });
-        }
-        if (prompt.includes('"slug":"other"')) {
-          return weaveReply({
-            edits: [
-              validOther
-                ? { op: "add_section", path: "Notes", text: "Other fact. [^c1]" }
-                : { op: "replace_section", path: "Missing", text: "Other fact. [^c1]" },
-            ],
-          });
-        }
-        return fallbackReply(prompt);
-      };
-      yield* WikiDailyPass.runDailyWikiPass();
-      yield* drain();
-      const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
-      assert.equal(day1.state, "applied");
-      const detail = yield* suiteWiki.readRun(SUITE, day1.runId);
-      const held = detail.pages.find((page) => page.slug === "facts");
-      const failed = detail.pages.find((page) => page.slug === "other");
-      assert.equal(held?.outcome, "applied");
-      assert.isUndefined(held?.heldReason);
-      assert.equal(failed?.outcome, "skipped");
-      assert.deepEqual(failed?.problems, ["edit_failed"]);
-      const callsAfterDay1 = harness.calls.length;
-      validOther = true;
-      yield* TestClock.setTime(BASE_MS + 86_400_000);
-      yield* WikiDailyPass.runDailyWikiPass();
-      yield* drain();
-      assert.isAbove(harness.calls.length, callsAfterDay1);
-      const runs = yield* suiteRuns(sql, SUITE);
-      assert.lengthOf(runs, 2);
-      const day2 = yield* suiteWiki.readRun(SUITE, runs[1]!.runId);
-      assert.equal(day2.pages.find((page) => page.slug === "other")?.outcome, "applied");
-      assert.isUndefined(day2.pages.find((page) => page.slug === "other")?.heldReason);
-      assert.equal((yield* suiteWiki.index(SUITE)).pendingClaims, 0);
-      const callsAfterDay2 = harness.calls.length;
-      yield* TestClock.setTime(BASE_MS + 2 * 86_400_000);
-      yield* WikiDailyPass.runDailyWikiPass();
-      yield* drain();
-      assert.equal(harness.calls.length, callsAfterDay2);
-    }),
-  );
-});
+it.effect(
+  "an auto run retries a transient weave failure on the next day without a review queue",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-held-failed-skip");
+    const THREAD = ThreadId.make("thread:suite-held-failed-skip");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* seedPageWithAppliedClaim(sql, {
+          tables: SUITE_WIKI_TEST_TABLES,
+          scopeId: String(SUITE),
+          pageId: "page-facts",
+          slug: "facts",
+          body: "## Facts\n\nThe cache is cold. [^s1]",
+          quote: "The cache is cold.",
+          claimId: "seed-claim-facts",
+        });
+        yield* seedSuiteArtifact(sql, SUITE, "suite-facts-a", "The cache is warm.");
+        yield* seedSuiteArtifact(sql, SUITE, "suite-other-a", "Other fact is durable.");
+        let validOther = false;
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, ref, text }) => ({
+                unit: id,
+                claims: [
+                  claim({
+                    text,
+                    quote: text,
+                    ...(ref === "suite-other-a"
+                      ? { newPage: { slug: "other", title: "Other", category: "entities" } }
+                      : { target: "facts" }),
+                  }),
+                ],
+              })),
+            );
+          }
+          if (prompt.includes("Page: [[facts]]")) {
+            return weaveReply({
+              edits: [{ op: "replace_section", path: "Facts", text: "The cache is warm. [^c1]" }],
+            });
+          }
+          if (prompt.includes('"slug":"other"')) {
+            if (!validOther) return "not json";
+            return weaveReply({
+              edits: [{ op: "add_section", path: "Notes", text: "Other fact. [^c1]" }],
+            });
+          }
+          return fallbackReply(prompt);
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
+        assert.equal(day1.state, "applied");
+        const detail = yield* suiteWiki.readRun(SUITE, day1.runId);
+        const failed = detail.pages.find((page) => page.slug === "other");
+        assert.equal(failed?.outcome, "skipped");
+        assert.equal(detail.run.counts?.pagesHeld, 0);
+        const callsAfterDay1 = harness.calls.length;
+        validOther = true;
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.isAbove(harness.calls.length, callsAfterDay1);
+        const runs = yield* suiteRuns(sql, SUITE);
+        assert.lengthOf(runs, 2);
+        const day2 = yield* suiteWiki.readRun(SUITE, runs[1]!.runId);
+        assert.equal(day2.run.state, "applied");
+        assert.equal(day2.pages.find((page) => page.slug === "other")?.outcome, "applied");
+        assert.isUndefined(day2.pages.find((page) => page.slug === "other")?.heldReason);
+        assert.equal((yield* suiteWiki.index(SUITE)).pendingClaims, 0);
+        const callsAfterDay2 = harness.calls.length;
+        yield* TestClock.setTime(BASE_MS + 2 * 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.equal(harness.calls.length, callsAfterDay2);
+      }),
+    );
+  },
+);
 
 it.effect("a later weave does not re-add a claim already applied in a conflict block", () => {
   const test = makeTest();
@@ -4302,3 +4300,139 @@ it.effect("turning Compile daily off and on keeps a saved auto-apply setting", (
     }),
   );
 });
+
+it.effect(
+  "an autonomous daily pass does not retry a terminally skipped claim every day without a source change",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-skip-churn");
+    const THREAD = ThreadId.make("thread:suite-skip-churn");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily", true);
+        yield* seedSuiteMemory(sql, SUITE, "fact-1", "Fact one is durable and recorded.");
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, text }) => ({
+                unit: id,
+                claims: [
+                  claim({
+                    text,
+                    quote: text,
+                    newPage: { slug: "bad-page", title: "Bad page", category: "entities" },
+                  }),
+                ],
+              })),
+            );
+          }
+          return weaveReply({
+            edits: [{ op: "replace_section", path: "Missing", text: "Fact one. [^c1]" }],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const day1 = (yield* suiteRuns(sql, SUITE))[0]!;
+        assert.equal(day1.state, "noop");
+        const detail = yield* suiteWiki.readRun(SUITE, day1.runId);
+        const skipped = detail.pages.find((page) => page.slug === "bad-page");
+        assert.equal(skipped?.outcome, "skipped");
+        assert.equal(detail.run.counts?.pagesHeld, 0);
+        const callsAfterDay1 = harness.calls.length;
+        assert.isAbove(callsAfterDay1, 0);
+
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.equal(harness.calls.length, callsAfterDay1);
+        assert.lengthOf(yield* suiteRuns(sql, SUITE), 1);
+
+        yield* TestClock.setTime(BASE_MS + 2 * 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.equal(harness.calls.length, callsAfterDay1);
+        assert.lengthOf(yield* suiteRuns(sql, SUITE), 1);
+      }),
+    );
+  },
+);
+
+it.effect(
+  "enabling auto-apply after an undo under manual review drops the undone claims and starts no run",
+  () => {
+    const test = makeTest();
+    const SUITE = SuiteId.make("suite-undo-then-auto");
+    const THREAD = ThreadId.make("thread:suite-undo-then-auto");
+    return test.run(({ sql, harness, suiteWiki }) =>
+      Effect.gen(function* () {
+        yield* seedSuite(sql, SUITE);
+        harness.setSuiteThread(THREAD, CODEX);
+        yield* TestClock.setTime(BASE_MS);
+        yield* suiteWiki.setEnabled(SUITE, true);
+        yield* suiteWiki.setSchedule(SUITE, "daily");
+        yield* seedSuiteMemory(sql, SUITE, "fact-1", "Fact one is durable and recorded.");
+        harness.fallback = (prompt) => {
+          if (prompt.startsWith("# Extract claims")) {
+            return extractReply(
+              promptUnits(prompt).map(({ id, text }) => ({
+                unit: id,
+                claims: [
+                  claim({
+                    text,
+                    quote: text,
+                    newPage: { slug: "fact-page", title: "Fact page", category: "entities" },
+                  }),
+                ],
+              })),
+            );
+          }
+          const label = pendingLabelFor(prompt, "Fact one is durable and recorded.");
+          return weaveReply({
+            edits: [{ op: "add_section", path: "Notes", text: `Fact one. [^${label}]` }],
+            uses: [{ marker: label, claim: label }],
+            unused: [],
+          });
+        };
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        const run = (yield* suiteRuns(sql, SUITE))[0]!;
+        assert.equal(run.state, "planned");
+        yield* suiteWiki.applyRun(SUITE, run.runId);
+        yield* suiteWiki.undoRun(SUITE, run.runId);
+        assert.equal((yield* suiteWiki.index(SUITE)).pendingClaims, 1);
+
+        yield* suiteWiki.setSchedule(SUITE, undefined, true);
+        yield* drain();
+        assert.equal((yield* suiteWiki.index(SUITE)).pendingClaims, 0);
+        const claimRow = (yield* sql<{
+          readonly state: string;
+          readonly dropReason: string | null;
+        }>`
+          SELECT state, drop_reason AS "dropReason" FROM wiki_claims
+          WHERE suite_id = ${SUITE} AND target_slug = 'fact-page'
+        `)[0];
+        assert.deepEqual(claimRow, { state: "dropped", dropReason: "undone" });
+
+        const callsBefore = harness.calls.length;
+        yield* TestClock.setTime(BASE_MS + 86_400_000);
+        yield* WikiDailyPass.runDailyWikiPass();
+        yield* drain();
+        assert.equal(harness.calls.length, callsBefore);
+        assert.lengthOf(
+          (yield* suiteRuns(sql, SUITE)).filter((entry) => entry.trigger === "daily"),
+          1,
+        );
+        assert.lengthOf(
+          yield* sql<{ readonly slug: string }>`
+            SELECT slug FROM wiki_pages WHERE suite_id = ${SUITE} AND slug = 'fact-page'
+          `,
+          0,
+        );
+      }),
+    );
+  },
+);

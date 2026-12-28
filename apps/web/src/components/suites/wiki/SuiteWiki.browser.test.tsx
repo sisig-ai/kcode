@@ -642,7 +642,7 @@ it("toggles a Suite wiki's Apply automatically and reflects the refreshed schedu
   await userEvent.click(toggle);
   expect(state.wikiSetSchedule).toHaveBeenCalledWith({
     environmentId,
-    input: { suiteId, autoApply: true },
+    input: { suiteId, schedule: "daily", autoApply: true },
   });
   await screen.rerender(rerenderView());
   await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeChecked();
@@ -650,7 +650,7 @@ it("toggles a Suite wiki's Apply automatically and reflects the refreshed schedu
   await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
   expect(state.wikiSetSchedule).toHaveBeenLastCalledWith({
     environmentId,
-    input: { suiteId, autoApply: false },
+    input: { suiteId, schedule: "daily", autoApply: false },
   });
   await screen.rerender(rerenderView());
   await expect
@@ -1191,7 +1191,7 @@ it("toggles a project wiki's Apply automatically and reflects the stored flag af
     .not.toBeChecked();
 
   await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
-  expect(setSchedule).toHaveBeenCalledWith(undefined, true);
+  expect(setSchedule).toHaveBeenCalledWith("daily", true);
   await screen.rerender(
     <RegistryContext.Provider value={appAtomRegistry}>
       <WikiView source={source()} slug={null} runId={null} embedded />
@@ -1200,7 +1200,7 @@ it("toggles a project wiki's Apply automatically and reflects the stored flag af
   await expect.element(screen.getByRole("switch", { name: "Apply automatically" })).toBeChecked();
 
   await userEvent.click(screen.getByRole("switch", { name: "Apply automatically" }));
-  expect(setSchedule).toHaveBeenLastCalledWith(undefined, false);
+  expect(setSchedule).toHaveBeenLastCalledWith("daily", false);
   await screen.rerender(
     <RegistryContext.Provider value={appAtomRegistry}>
       <WikiView source={source()} slug={null} runId={null} embedded />

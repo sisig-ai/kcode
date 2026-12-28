@@ -395,6 +395,34 @@ it.effect("reads default wiki settings and summary", () => {
   );
 });
 
+it.effect("reads an independent wiki auto-apply setting", () => {
+  const test = makeTest();
+  return test.run(
+    Effect.fnUntraced(function* ({ service, sql }) {
+      yield* seedProject(sql, PROJECT);
+      yield* sql`
+        INSERT INTO project_knowledge (project_id, wiki_enabled, wiki_schedule, wiki_auto_apply, updated_at)
+        VALUES (${PROJECT}, 1, 'off', 1, '2026-01-01T00:00:00.000Z')
+      `;
+      assert.deepEqual(yield* service.readSettings(PROJECT), {
+        wikiEnabled: true,
+        wikiSchedule: "off",
+        wikiAutoApply: true,
+      });
+      assert.equal((yield* service.readSummary(PROJECT)).wikiAutoApply, true);
+      yield* sql`
+        UPDATE project_knowledge SET wiki_schedule = 'daily-apply', wiki_auto_apply = 0
+        WHERE project_id = ${PROJECT}
+      `;
+      assert.deepEqual(yield* service.readSettings(PROJECT), {
+        wikiEnabled: true,
+        wikiSchedule: "daily",
+        wikiAutoApply: true,
+      });
+    }),
+  );
+});
+
 it.effect("refuses unknown and deleted projects on every operation", () => {
   const test = makeTest();
   return test.run(

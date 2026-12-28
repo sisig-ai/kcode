@@ -211,7 +211,7 @@ function SuiteWikiSettingsRow({ suite }: { readonly suite: ScopedSuite }) {
     setSchedulePending(true);
     const result = await setSchedule({
       environmentId: suite.environmentId,
-      input: { suiteId: suite.id, autoApply: next },
+      input: { suiteId: suite.id, schedule, autoApply: next },
     });
     setSchedulePending(false);
     if (isAtomCommandInterrupted(result)) return;
@@ -375,7 +375,7 @@ function ProjectWikiSettingsRow({ project }: { readonly project: EnvironmentProj
     setPending(true);
     const result = await setSchedule({
       environmentId,
-      input: { projectId, autoApply: next },
+      input: { projectId, schedule: index.schedule ?? "off", autoApply: next },
     });
     setPending(false);
     if (isAtomCommandInterrupted(result)) return;

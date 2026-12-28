@@ -561,13 +561,13 @@ it("shows and toggles a Suite's Apply automatically setting", async () => {
   await userEvent.click(toggle);
   expect(state.wikiSetSchedule).toHaveBeenCalledWith({
     environmentId,
-    input: { suiteId: SuiteId.make("suite-1"), autoApply: true },
+    input: { suiteId: SuiteId.make("suite-1"), schedule: "daily", autoApply: true },
   });
   await expect.element(toggle).toBeChecked();
   await userEvent.click(toggle);
   expect(state.wikiSetSchedule).toHaveBeenLastCalledWith({
     environmentId,
-    input: { suiteId: SuiteId.make("suite-1"), autoApply: false },
+    input: { suiteId: SuiteId.make("suite-1"), schedule: "daily", autoApply: false },
   });
   await expect.element(toggle).not.toBeChecked();
 });
@@ -700,7 +700,7 @@ it("shows a Suite's Apply automatically switch off when an older server omits au
   await userEvent.click(toggle);
   expect(state.wikiSetSchedule).toHaveBeenCalledWith({
     environmentId,
-    input: { suiteId: SuiteId.make("suite-1"), autoApply: true },
+    input: { suiteId: SuiteId.make("suite-1"), schedule: "daily", autoApply: true },
   });
   await expect.element(toggle).not.toBeChecked();
 });
@@ -726,13 +726,13 @@ it("shows and toggles a Project's Apply automatically setting", async () => {
   await userEvent.click(toggle);
   expect(state.projectWikiSetSchedule).toHaveBeenCalledWith({
     environmentId,
-    input: { projectId: ProjectId.make("project-1"), autoApply: false },
+    input: { projectId: ProjectId.make("project-1"), schedule: "daily", autoApply: false },
   });
   await expect.element(toggle).not.toBeChecked();
   await userEvent.click(toggle);
   expect(state.projectWikiSetSchedule).toHaveBeenLastCalledWith({
     environmentId,
-    input: { projectId: ProjectId.make("project-1"), autoApply: true },
+    input: { projectId: ProjectId.make("project-1"), schedule: "daily", autoApply: true },
   });
   await expect.element(toggle).toBeChecked();
 });
@@ -753,7 +753,7 @@ it("shows a Project's Apply automatically switch off when an older server omits 
   await userEvent.click(toggle);
   expect(state.projectWikiSetSchedule).toHaveBeenCalledWith({
     environmentId,
-    input: { projectId: ProjectId.make("project-1"), autoApply: true },
+    input: { projectId: ProjectId.make("project-1"), schedule: "daily", autoApply: true },
   });
   await expect.element(toggle).not.toBeChecked();
 });

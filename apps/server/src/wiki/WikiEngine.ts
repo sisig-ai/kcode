@@ -245,6 +245,12 @@ export const runLimits = (
     maxCreatedPages: wiki.unattendedMaxCreatedPages,
   };
 };
+const TERMINAL_SKIP_PROBLEMS: ReadonlySet<string> = new Set([
+  "edit_failed",
+  "stale_replace",
+  "duplicate_headings",
+  "too_many_dropped",
+]);
 const MAX_RUNS = 100;
 const MAX_SEARCH_HITS = 20;
 const KEPT_REVISIONS = 5;
@@ -1349,10 +1355,24 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         const latestIngest = yield* WikiStore.readLatestIngestRun(scopeOf(scopeId)).pipe(
           Effect.mapError(() => new SuiteWikiError({ reason: "Could not start the wiki run." })),
         );
+        // With auto-apply on, a verification failure is terminal until a source changes, so it
+        // must not restart a daily run every day; a transient failure stays retryable.
         const attemptedSlugs =
-          latestIngest?.state === "planned"
-            ? new Set(parsePlans(latestIngest.planJson).map((plan) => plan.slug))
-            : new Set<string>();
+          latestIngest === null
+            ? new Set<string>()
+            : latestIngest.state === "planned"
+              ? new Set(parsePlans(latestIngest.planJson).map((plan) => plan.slug))
+              : info.autoApply
+                ? new Set(
+                    parsePlans(latestIngest.planJson)
+                      .filter(
+                        (plan) =>
+                          plan.outcome === "skipped" &&
+                          plan.problems.some((problem) => TERMINAL_SKIP_PROBLEMS.has(problem)),
+                      )
+                      .map((plan) => plan.slug),
+                  )
+                : new Set<string>();
         const waitingWork = [...pendingWork.bySlug.values()]
           .flat()
           .filter(
@@ -2779,6 +2799,34 @@ export const makeWikiEngine = Effect.fn("WikiEngine.make")(function* (adapter: W
         ),
       );
     if (info === null || info.archived || !info.wikiEnabled || !info.autoApply) return;
+    const allRuns = yield* WikiStore.listAllRuns(scopeOf(scopeId)).pipe(
+      Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
+    );
+    const reviewOwned = reviewOwnedClaims(allRuns, null);
+    if (reviewOwned.excluded.size > 0) {
+      const pendingClaims = yield* WikiStore.listPendingClaims(scopeOf(scopeId)).pipe(
+        Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki claims." })),
+      );
+      const drops: WikiStore.ClaimUpdate[] = [];
+      for (const claim of pendingClaims) {
+        const reason = reviewOwned.excluded.get(claim.claimId);
+        if (reason === undefined) continue;
+        drops.push({
+          claimId: claim.claimId,
+          state: "dropped",
+          pageId: null,
+          marker: null,
+          dropReason: reason,
+        });
+      }
+      if (drops.length > 0) {
+        yield* WikiStore.updateClaims(scopeOf(scopeId), drops).pipe(
+          Effect.mapError(
+            () => new SuiteWikiError({ reason: "Could not drop the undone wiki claims." }),
+          ),
+        );
+      }
+    }
     const plannedRuns = yield* WikiStore.listPlannedRuns(scopeOf(scopeId)).pipe(
       Effect.mapError(() => new SuiteWikiError({ reason: "Could not read the wiki runs." })),
     );

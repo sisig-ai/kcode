@@ -15,7 +15,7 @@ import {
   toMemoryKind,
   toMemoryOrigin,
 } from "../suite/SuiteService.ts";
-import { parseStoredSchedule } from "../wiki/schedule.ts";
+import { parseStoredSettings } from "../wiki/schedule.ts";
 
 interface MemoryRow {
   readonly key: string;
@@ -302,14 +302,19 @@ export const readProjectKnowledgeSettings = (
   sql: SqlClient.SqlClient,
   projectId: ProjectId,
 ): Effect.Effect<ProjectKnowledgeSettings, SqlError.SqlError> =>
-  sql<{ readonly wikiEnabled: number; readonly wikiSchedule: string }>`
-    SELECT wiki_enabled AS "wikiEnabled", wiki_schedule AS "wikiSchedule"
+  sql<{
+    readonly wikiEnabled: number;
+    readonly wikiSchedule: string;
+    readonly wikiAutoApply: number | null;
+  }>`
+    SELECT wiki_enabled AS "wikiEnabled", wiki_schedule AS "wikiSchedule",
+           wiki_auto_apply AS "wikiAutoApply"
     FROM project_knowledge
     WHERE project_id = ${projectId}
   `.pipe(
     Effect.map((rows) => {
       const row = rows[0];
-      const { schedule, autoApply } = parseStoredSchedule(row?.wikiSchedule);
+      const { schedule, autoApply } = parseStoredSettings(row?.wikiSchedule, row?.wikiAutoApply);
       return {
         wikiEnabled: row?.wikiEnabled === 1,
         wikiSchedule: schedule,

@@ -92,7 +92,7 @@ export function WikiSettingsSheet(props: {
     setPending("autoApply");
     const result = await setSchedule({
       environmentId: props.environmentId,
-      input: wikiScheduleInput(props.projectId, undefined, next),
+      input: wikiScheduleInput(props.projectId, scheduleValue, next),
     });
     setPending(null);
     if (result._tag === "Success") {

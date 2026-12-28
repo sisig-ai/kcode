@@ -182,13 +182,15 @@ describe("wiki schedule toggles", () => {
     ).toBe(true);
   });
 
-  it("sends autoApply alone for Apply automatically and the schedule alone for Compile daily", () => {
-    expect(wikiScheduleInput(projectId, undefined, true)).toEqual({
+  it("sends the current schedule with autoApply for Apply automatically and the schedule alone for Compile daily", () => {
+    expect(wikiScheduleInput(projectId, "daily", true)).toEqual({
       projectId,
+      schedule: "daily",
       autoApply: true,
     });
-    expect(wikiScheduleInput(projectId, undefined, false)).toEqual({
+    expect(wikiScheduleInput(projectId, "off", false)).toEqual({
       projectId,
+      schedule: "off",
       autoApply: false,
     });
     const compileOff = wikiScheduleInput(projectId, "off");

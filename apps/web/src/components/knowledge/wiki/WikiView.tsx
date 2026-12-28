@@ -211,7 +211,7 @@ export function WikiView({
     if (changingSchedule) return;
     setFailure(null);
     setChangingSchedule(true);
-    const result = await setScheduleCommand(undefined, next);
+    const result = await setScheduleCommand(schedule, next);
     setChangingSchedule(false);
     if (result._tag === "Failure") {
       fail(gt`Couldn't change the wiki schedule.`, result);
